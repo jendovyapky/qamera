@@ -1609,6 +1609,7 @@ window.__qCtl = (k, v) => {
   else if (k === 'lens') { const b = $$('#zoomGrp button')[v]; if (b && !b.classList.contains('on')) { setZoom(+b.dataset.z); ctlHud('OBJEKTIV ' + b.textContent.trim(), 'camera'); } }
   else if (k === 'str') { const B = filmBase(S.film), o = CAMSET[S.film] || (CAMSET[S.film] = {}), s = clamp(+v, 0, 100) / 100;
     if (Math.abs(s - (B.str ?? 1)) < .005) delete o.str; else o.str = s; store.set('camSet', CAMSET); updTune(); if ($('#filmSheet').classList.contains('tune')) renderCamTune(); ctlHud('SÍLA FILMU ' + Math.round(s * 100) + ' %', 'sliders'); }
+  else if (k === 'focus') { NCAM.mf = +v; hud('raw', [v ? 'OSTŘENÍ ' + (v < 34 ? 'BLÍZKO' : v < 75 ? 'STŘED' : 'DÁLKA') : 'OSTŘENÍ AF', v ? (v - 1) / 99 : 1, 'camera']); clearTimeout(window.__qEvT); window.__qEvT = setTimeout(() => hud(null), 1100); }
   else if (k === 'iso') { NCAM.iso = +v; ctlHud(v ? 'ISO ' + v : 'ISO AUTO', 'sun'); }
   else if (k === 'dur') { NCAM.dur = +v; ctlHud(v ? 'ČAS ' + durTxt(+v) : 'ČAS AUTO', 'clock'); }
   else if (k === 'expo') { const [iso, d] = v || []; if (iso && d) { NCAM.expo = [iso, d]; ctlHud('ISO ' + iso + ' · ' + durTxt(d), 'sun'); qlog('ruční expozice', iso, durTxt(d)); } }
@@ -1658,12 +1659,13 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D uTex, uCurve, uHL;
 uniform vec2 uCover, uOff, uRes; uniform float uZoom, uRot, uTime, uBypass, uStatic;
 uniform float uExp,uTemp,uTint,uCon,uSat,uStr,uHal,uBloom,uVig,uFade,uSharp,uShad,uHil;
-uniform float uGrain,uGFreq,uGSharp,uGChroma,uGClump,uGMot,uGN; uniform vec3 uGE;
+uniform float uGrain,uGFreq,uGSharp,uGChroma,uGClump,uGMot,uGN,uGP; uniform vec3 uGE;
 uniform vec3 uSh,uHi; uniform float uFCon,uFSat,uFFade, uChar, uFSoft, uIRHue; uniform vec3 uBW, uBTone; uniform float uBToe, uBWL;
 uniform vec3 uHsl[8]; uniform vec3 uGSh,uGMid,uGHi;
 uniform vec3 uTrMs,uTrSs,uTrMr,uTrSr; uniform float uTr;
 uniform float uSeed, uGlow, uIR, uStyle, uCells, uLevels, uPalN, uZebra;
 uniform vec3 uLF; uniform float uPol, uLat, uHR, uFBlur, uGV, uFV, uNeg, uApl, uEst, uHV;
+uniform float uNV, uUmF, uHE, uDirA; uniform vec4 uNH;
 uniform vec3 uPal[6];
 uniform highp sampler3D uLut3; uniform float uLut;
 uniform sampler2D uDepth; uniform float uDOn, uDMode, uDAmt, uFocus, uVFlash; uniform vec2 uPar; uniform int uSampN;
@@ -1682,8 +1684,23 @@ const mat2 R1 = mat2(.8,-.6,.6,.8), R2 = mat2(-.47,-.88,.88,-.47), R3 = mat2(.31
    uGN = zrn na výšku obrazu (nejvýš rozlišení výstupu), uGE = σ v EV po kanálech (už zmenšená, když jeden pixel průměruje víc zrn) */
 vec3 cellN(vec2 i){ ivec2 q = ivec2(i) + 65536; uint h = pcg(uint(q.x) + pcg(uint(q.y) + pcg(uint(uSeed) + 977u))); uint h2 = pcg(h), h3 = pcg(h2);
   return (vec3(float(h), float(h2), float(h3)) * (1./4294967295.) - .5) * 3.4641; }
-vec3 negGrain(){ float t = uStatic > .5 ? 0. : floor(uTime*24.); vec2 p = vUv*vec2(uRes.x/uRes.y, 1.)*uGN + vec2(mod(t*37., 911.), mod(t*91., 673.)); vec2 i = floor(p), f = fract(p);
-  vec3 n = mix(mix(cellN(i), cellN(i+vec2(1,0)), f.x), mix(cellN(i+vec2(0,1)), cellN(i+vec2(1,1)), f.x), f.y) * 1.5;
+/* grv 4: zrno z částic. Každá vrstva má dvě populace zrn (jemná pomalá emulze, hrubší rychlá ×2,3), zrno = kotouček s ostrým okrajem
+   (vyhlazený na velikost pixelu), poloměr náhodný. Zrno je vyvolané, když jeho náhodný práh < P = podíl vyvolaných zrn podle expozice
+   vrstvy → ve stínech řídká izolovaná zrna (nejdřív hrubá), ve světlech hustá s mezerami. Šum = Σ kotouček·(vyvolané − P) / √(P(1−P)),
+   tj. rozptyl nezávisí na expozici – průběh síly podle expozice a σ zůstávají ze zkalibrovaného grv 3 (GPN srovná σ na šedé). */
+#define GPN 1.08
+float gLayer(vec2 p, float lg, float sz, uint salt){ float acc = 0., gpp = uGN / uRes.y;
+  for (int pop = 0; pop < 2; pop++) { float s = pop == 0 ? sz : sz * 2.3, P = clamp(.5 + .11 * (lg + (pop == 0 ? 0. : 1.6)), .07, .93), aa = max(gpp / s, .06);
+    vec2 q = p / s, i0 = floor(q); float a = 0.;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 c = i0 + vec2(float(x), float(y)); ivec2 ci = ivec2(c) + 65536;
+      uint h = pcg(uint(ci.x) + pcg(uint(ci.y) + pcg(salt + uint(pop) * 7919u + uint(uSeed)))), h2 = pcg(h), h3 = pcg(h2);
+      vec2 ctr = c + vec2(float(h & 65535u), float(h >> 16u)) * (1. / 65535.); float r = .42 * exp(.7 * (float(h2 & 65535u) * (1. / 65535.) - .5));
+      a += clamp((r - length(q - ctr)) / aa + .5, 0., 1.) * ((float(h3) * (1. / 4294967295.) < P ? 1. : 0.) - P); }
+    acc += a * inversesqrt(P * (1. - P)) * (pop == 0 ? 1. : .6); }
+  return acc * GPN; }
+vec3 negGrain(vec3 lg){ float t = uStatic > .5 ? 0. : floor(uTime*24.); vec2 p = vUv*vec2(uRes.x/uRes.y, 1.)*uGN + vec2(mod(t*37., 911.), mod(t*91., 673.)); vec3 n;
+  if (uGP > .5) n = vec3(gLayer(p, lg.r, 1.3, 11u), gLayer(p + 17.3, lg.g, 1.17, 23u), gLayer(p + 41.9, lg.b, 1.56, 37u));
+  else { vec2 i = floor(p), f = fract(p); n = mix(mix(cellN(i), cellN(i+vec2(1,0)), f.x), mix(cellN(i+vec2(0,1)), cellN(i+vec2(1,1)), f.x), f.y) * 1.5; }
   return vec3(n.r + n.g*.12 + n.b*.1, n.g + n.r*.10 + n.b*.12, n.b + n.g*.1 + n.r*.1) * uGE; }
 float grainN(vec2 p){ return vnoise(R1*p)*.5 + vnoise(R2*p*1.37+vec2(5.2,1.3))*.32 + vnoise(R3*p*2.71+vec2(9.7,3.1))*.18; }
 vec3 rgb2hsv(vec3 c){ vec4 K=vec4(0.,-1./3.,2./3.,-1.); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g)); vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x); }
@@ -1702,8 +1719,16 @@ vec3 unShoulder(vec3 x){ float m = max(x.r, max(x.g, x.b)); if (m <= .55) return
 /* Světla / Stíny: zesvětlení nebo ztmavení podle jasu v EV kolem střední šedé (odstín zůstává);
    světla −100 % stáhnou nejsvětlejší místa až o 1,8 EV (u RAW se vrátí kresba v obloze), stíny +100 % zvednou hluboké stíny o 1,6 EV */
 float gShL = 0.; // jas okolí v EV kolem šedé (nastaví main z mipmapy)
+/* nv 1 – prostorové jevy v negativu podle spektrafilmu: světlo zdroje (lineární, rameno vrácené) a jeho gaussovské rozmazání
+   (střed + 8 vzorků na kružnici z mipmapy; σ v texelech) */
+vec3 nLin(vec2 uv, float L){ return unShoulder(pow(max(textureLod(uTex, uv, L).rgb, 0.), vec3(2.2))); }
+vec3 nGb(vec2 uv, float s, vec2 tsz){ if (s < .3) return nLin(uv, 0.); float L = max(0., log2(s) + .4); vec2 d = vec2(s * 1.2) / tsz; vec3 a = nLin(uv, L) * .2;
+  for (int i = 0; i < 8; i++) { float an = float(i) * .7854 + .39; a += nLin(uv + vec2(cos(an), sin(an)) * d, L) * .1; } return a; }
+vec3 nLg(vec2 uv, float L, vec3 K){ return log2(max(nLin(uv, L) * K, vec3(1e-5)) / .18); }
+float nSl(float lg){ return smoothstep(-7.5, -4.5, lg) * (1. - smoothstep(5., 7.5, lg)); } // DIR jen tam, kde negativ tvoří hustotu (ne pod patou / nad ramenem)
 vec3 shTone(vec3 x){ if (uShad == 0. && uHil == 0.) return x; float lg = mix(log2(max(luma(x), 1e-5) / .18), gShL, .7);
   float ws = 1. - smoothstep(-4.5, .3, lg), wh = smoothstep(0., 3.2, lg); return x * exp2(uShad * ws * 1.6 + uHil * wh * 1.8); }
+vec3 gDir = vec3(0.); /* nv 1: oprava log expozice od DIR couplerů (nastaví main) */
 float gLgT = 0., gLgD = 0.; /* log expozice negativu v EV kolem šedé (zrno podle hustoty u filmů V2) */
 /* teplá pleť (filmy V2): jen oranžové odstíny se střední sytostí – trochu k broskvové, sytější a hutnější */
 vec3 skinWarm(vec3 c){ vec3 h = rgb2hsv(clamp(c, 0., 1.)); float d = abs(h.x - .065); d = min(d, 1. - d);
@@ -1723,7 +1748,7 @@ vec3 aplFwd(vec3 x, float k){ float lx = log2(max(luma(x), 1e-5)), lg = lx; lg =
   x *= exp2(-aplEv(lg) * k); float L = max(luma(x), 1e-5); return max(vec3(L) + (x - vec3(L)) / mix(1., aplSat(lg), k), 0.); }
 vec3 filmLog(vec3 lin){ vec3 x = unShoulder(max(lin * exp2(-uExp), 0.)); if (uApl > 0.) x = aplInv(x, uApl); else if (uApl < 0.) x = aplFwd(x, -uApl); x = shTone(x * exp2(uExp));
   x = max(mix(vec3(luma(x)), x, 1. + uSat), 0.);
-  vec3 lg = log2(max(x, vec3(1e-6)) / .18) * (1. + uCon * .5); if (uGE.g > 0.) { float gm = dot(lg, vec3(.3, .5, .2)); lg += negGrain() * (1. + .75 * smoothstep(-1.3, -3.6, gm)) * (1. - .8 * smoothstep(3., 5., gm)); }
+  vec3 lg = log2(max(x, vec3(1e-6)) / .18) * (1. + uCon * .5); lg += gDir; if (uGE.g > 0.) { float gm = dot(lg, vec3(.3, .5, .2)); lg += negGrain(lg) * (1. + .75 * smoothstep(-1.3, -3.6, gm)) * (1. - .8 * smoothstep(3., 5., gm)); }
   gLgT = dot(lg, vec3(.3, .5, .2)); vec3 t = clamp((lg - FLO) / (FHI - FLO), 0., 1.);
   vec3 o = texture(uLut3, t * (32./33.) + .5/33.).rgb; return uNeg > .5 ? skinWarm(o) : o; }
 vec3 lookOf(vec3 s){ vec3 l = pow(max(s, 0.), vec3(2.2)) * exp2(uExp) * vec3(1.+uTemp*.22, 1.+uTint*.1, 1.-uTemp*.22); vec3 c = pow(l/(1.+l*.06*uStr), vec3(1./2.2));
@@ -1769,9 +1794,33 @@ void main(){
   if (uVFlash > 0.) { float far0 = uRes.x/uRes.y; vec2 fq = q*vec2(far0>1.?far0:1., far0>1.?1.:1./far0); float fall = exp(-dot(fq,fq)*3.4); // vintage blesk: tvrdé světlo zepředu, teplý střed, tmavé kraje
     lin *= mix(1., .5 + 1.35*fall, uVFlash); lin *= mix(vec3(1.), vec3(1.12,1.,.8), uVFlash*(.4+.6*fall)); }
   if (uDOn > .5 && uDMode > 1.5 && uDMode < 2.5) { float fg = pow(clamp((uFocus - dep) / max(uFocus, .05), 0., 1.), 1.15) * uDAmt; lin = mix(lin, vec3(.74,.76,.8) * exp2(uExp) * .85, fg); } // mlha do hloubky
+  if (uNV > .5) { /* nv 1: jako spektrafilm (model/diffusion.py, couplers.py) v µm políčka filmu: uUmF = výška výstupu v µm */
+    vec2 tsz = vec2(textureSize(uTex,0)); float ppu = tsz.y / (uUmF * uZoom / uCover.y); // texelů zdroje na µm filmu
+    vec3 K = exp2(uExp) * vec3(1.+uTemp*.22, 1.+uTint*.1, 1.-uTemp*.22) * uLF;
+    /* 1) rozptyl světla v emulzi (zachová energii): jádro ~2 µm + exponenciální ohon λ 9,4 µm s vahou .78 / .65 / .67 (dvě gaussovky) */
+    float s1 = .94 * 9.4 * ppu, s2 = 3.3 * 9.4 * ppu; // ohon o 30 % širší než fit spektrafilmu (kružnice vzorků gaussovku podhodnotí)
+    if (s2 > .35) { vec3 t = (nGb(uv, s1, tsz) * .6235 + nGb(uv, s2, tsz) * .3765) * K; lin = mix(lin, t, vec3(.78, .65, .67) * min(uStr, 1.)); }
+    /* 2) halation = odraz od podložky: 3 odrazy σ·√k (váhy 1 : ½ : ¼), síla po vrstvách podle protihalační vrstvy filmu, energie srovnaná;
+       světla nad bílou z mapy světel (RAW: skutečný jas) */
+    if (uHal > .001 && uNH.r + uNH.g > 0.) { vec3 hb = vec3(0.); vec2 hs = vec2(textureSize(uHL,0));
+      for (int k = 1; k <= 3; k++) { float sk = uNH.w * sqrt(float(k)), wk = k == 1 ? .5714 : (k == 2 ? .2857 : .1429), sh = sk * ppu * hs.y / tsz.y, hv = 0.;
+        float Lh = max(0., log2(max(sh, 1.)) - .6); vec2 dh = vec2(sh * 1.2) / hs;
+        for (int i = 0; i < 6; i++) { float an = float(i) * 1.0472 + float(k); hv += textureLod(uHL, uv + vec2(cos(an), sin(an)) * dh, Lh).a; }
+        hv /= 6.; if (uEst > .5) hv *= 1. - smoothstep(.04, .22, textureLod(uHL, uv, Lh + 2.).a);
+        hb += (nGb(uv, sk * ppu, tsz) + vec3(hv * uHE)) * K * wk; }
+      vec3 a = uNH.rgb * uHal; lin = (lin + a * hb) / (1. + a); }
+    /* 3) DIR couplery: inhibitor z hustoty se rozptýlí (σ 20 µm + ohon 200 µm 6 %) → kde je okolí řidší, vyvolá se víc (zvýraznění hran,
+       mikrokontrast) a vrstvy se ovlivňují navzájem (matice spektrafilmu). Tabulka filmu má místní část už v sobě, tady jen rozdíl proti okolí */
+    float sd = 23. * ppu; // 20 µm na obrazu už rozptýleném v emulzi (≈ 23 µm od zdroje)
+    if (sd > .25 && uDirA > 0.) { vec3 lc = log2(max(lin, vec3(1e-5)) / .18); float L = max(0., log2(sd) - .6); vec2 d = vec2(sd * 1.2) / tsz; vec3 lb = nLg(uv, L, K) * .2;
+      for (int i = 0; i < 8; i++) { float an = float(i) * .7854 + .39; lb += nLg(uv + vec2(cos(an), sin(an)) * d, L, K) * .1; }
+      float st = 300. * ppu, Lt = max(0., log2(st) - .6); vec2 dt = vec2(st) / tsz; vec3 lt = vec3(0.);
+      for (int i = 0; i < 4; i++) { float an = float(i) * 1.5708 + .78; lt += nLg(uv + vec2(cos(an), sin(an)) * dt, Lt, K) * .25; }
+      vec3 dl = (lc - mix(lb, lt, .06)) * vec3(nSl(lc.r), nSl(lc.g), nSl(lc.b));
+      gDir = .65 * uDirA * vec3(dot(dl, vec3(.341, .154, .171)), dot(dl, vec3(.355, .324, .225)), dot(dl, vec3(.305, .358, .273))); } }
   /* halation = červenooranžová záře kolem světel (odraz od podložky filmu), bloom = měkká bílá záře světel */
   bool dHal = uDOn > .5 && uDMode > 2.5 && uDMode < 3.5;
-  if (uGV > 1.5 && (uHal > .001 || dHal)) { /* halation: nejdřív práh (jen opravdová světla), pak rozmazání – 3 prstence vzorků kolem pixelu;
+  if (uGV > 1.5 && ((uHal > .001 && uNV < .5) || dHal)) { /* halation: nejdřív práh (jen opravdová světla), pak rozmazání – 3 prstence vzorků kolem pixelu;
        mipmapa by malá světla (lampy, slunce v listí) rozmazala pod práh a záře by zmizela */
     vec2 tsz = vec2(textureSize(uHL,0)), ak = vec2(tsz.y / tsz.x, 1.); float hr = 0.;
     float L1 = log2(max(1., .005 * uHR * tsz.y)), L2 = log2(max(1., .012 * uHR * tsz.y)), L3 = log2(max(1., .026 * uHR * tsz.y)); // větší políčko = relativně menší záře // rozmazání vzorku ≈ rozestup vzorků → hladká záře bez „duchů“
@@ -1879,7 +1928,7 @@ void main(){
     if (Lz > .9) c = mix(c, vec3(1.,.77,.24), .85*st); if (Lz < .07) c = mix(c, vec3(.2,.45,1.), .7*st); }
   o = vec4(clamp(c,0.,1.), 1.);
 }`;
-const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 3, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
+const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
   curve: { rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] }, hsl: Array.from({ length: 8 }, () => [0, 0, 0]),
   grade: { sh: [0, 0], mid: [0, 0], hi: [0, 0] }, tr: 0, crop: { ar: 0, s: 1, x: 0, y: 0, rot: 0 } });
 
@@ -1974,7 +2023,11 @@ class Engine {
     // grv 3: zrno v negativu před tabulkou filmu (jen filmy s log LUT); 35mm políčko = 4250 zrn na delší stranu (pixel 8,2 µm, na kterém je změřená σ), větší formát / menší zrno = víc
     const g3 = (P.grv || 1) >= 3 && fv > 1 && !!L && (!f.bw || bwL), gW = this.c.width, gH = this.c.height;
     const gNf = o.gn || 4250 * gH / Math.max(gW, gH) * fk / (P.gsize * vm.gsize) / (.84 + .16 * isoK) / (o.zoom || 1), gNe = Math.min(gNf, gH), gA = g3 ? P.grain / .5 * vm.grain * (.84 + .16 * isoK) * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0; // ČB: tři vrstvy se sečtou do jedné → šum by se zprůměroval
-    gl.uniform3f(u.uGE, .232 * gA, .152 * gA, .208 * gA); gl.uniform1f(u.uGN, gNe);
+    gl.uniform3f(u.uGE, .232 * gA, .152 * gA, .208 * gA); gl.uniform1f(u.uGN, gNe); gl.uniform1f(u.uGP, (P.grv || 1) >= 4 ? 1 : 0); // grv 4: zrno z částic (jen nové úpravy)
+    /* nv 1: rozptyl, halation a DIR v negativu jako spektrafilm (jen film v2 s log LUT); políčko 35mm = 36 mm na delší stranu × formát */
+    const nv = (P.nv || 0) >= 1 && fv > 1 && !!L && (!f.bw || bwL), nh = negHal(fb);
+    gl.uniform1f(u.uNV, nv ? 1 : 0); gl.uniform1f(u.uUmF, o.pxum ? o.pxum * gH : 36000 * fk * gH / Math.max(gW, gH)); gl.uniform4f(u.uNH, nh[0], nh[1], nh[2], nh[3]);
+    gl.uniform1f(u.uHE, this.hasE ? 4 : 2); gl.uniform1f(u.uDirA, nv ? k : 0); if (nv) gl.uniform1f(u.uHal, P.hal * k);
     gl.uniform1f(u.uGrain, g3 ? 0 : P.grain * vm.grain * G.a * (g2 ? (.74 + .16 * isoK) * (gNeg ? .7 : .85) : .6 + .4 * isoK) * k * latG / Math.sqrt(fk)); gl.uniform1f(u.uGFreq, 560 / (P.gsize * vm.gsize) * G.f / (g2 ? .86 + .24 * isoK : .72 + .38 * isoK) * fk);
     const lt = LFS[P.lf], lw = f.bw || [.2126, .7152, .0722], ln = lt ? lt[0] * lw[0] + lt[1] * lw[1] + lt[2] * lw[2] : 1;
     gl.uniform3fv(u.uLF, lt ? lt.map(x => x / ln) : [1, 1, 1]); gl.uniform1f(u.uPol, P.lf === 'POL' ? 1 : 0); gl.uniform1f(u.uLat, nx); gl.uniform1f(u.uHR, 1 / fk); gl.uniform1f(u.uGV, P.gv || 2); gl.uniform1f(u.uEst, !this.hasE && (P.hv || 1) >= 2 ? 1 : 0); gl.uniform1f(u.uApl, clamp(+P.apl || 0, -1, 1)); gl.uniform1f(u.uHV, P.hv || 1); gl.uniform1f(u.uFBlur, P.ffmt === 'half' ? .55 : 0); // hv 2: odhad světel z 8bit obrazu (hledáček, JPEG) je slabší – bílý monitor / papír není lampa
@@ -2838,7 +2891,7 @@ function clipLut(P, sh, st) { const n = CLUTN;
   if (!clutSrc) { clutSrc = mk(n * n, n); const g = clutSrc.getContext('2d'), im = g.createImageData(n * n, n), d = im.data, q = 255 / (n - 1);
     for (let y = 0; y < n; y++) for (let b = 0; b < n; b++) for (let x = 0; x < n; x++) { const i = (y * n * n + b * n + x) * 4; d[i] = Math.round(x * q); d[i + 1] = Math.round(y * q); d[i + 2] = Math.round(b * q); d[i + 3] = 255; }
     g.putImageData(im, 0, 0); }
-  clutSrc._sh = !!sh; const P2 = Object.assign({}, P, { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, sharp: 0, shad: 0, hil: 0, ffmt: '35', depth: null, frame: null, style: null, dx: null }); delete P2.vflash;
+  clutSrc._sh = !!sh; const P2 = Object.assign({}, P, { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, nv: 0, sharp: 0, shad: 0, hil: 0, ffmt: '35', depth: null, frame: null, style: null, dx: null }); delete P2.vflash;
   if (!util.e || util.e.dead) utilReset(); util.e.size(n * n, n); util.e.setSource(clutSrc); if (st) util.e.st = st; util.e.render(P2, { seed: 7 });
   return util.e.c.toDataURL('image/png'); }
 /* parametry vyvolání klipu z receptu P (stejné hodnoty, jaké dostane shader fotky): film, síla, zrno (citlivost, velikost, ČB), EV, kontrast, sytost, záře, vinětace */
@@ -4278,7 +4331,13 @@ function useDxOther(ph) { const cur = S.cur; S.dxReturn = null; $('#camBanner').
    Recepty: uložený vzhled (film + grain + úpravy), sdílení odkazem a QR
    ===================================================================== */
 /* úpravy uložené před 0.18 nemají gv → záře se jim počítá postaru (vypadají pořád stejně) */
-const oldGv = P => { if (P && P.gv == null) P.gv = 1; if (P && P.fv == null) P.fv = 1; if (P && P.hv == null) P.hv = 1; if (P && P.grv == null) P.grv = 1; if (P && P.film === 'G200C') P.film = 'G200'; return P; }; // uložené úpravy si nechají starou záři / starý film
+/* halation podle protihalační vrstvy negativu (spektrafilm _HALATION_PRESETS): síla R, G, B a σ prvního odrazu v µm.
+   Slabá vrstva: Gold, UltraMax, C200, Superia, Kodachrome; kinofilm (Vision3, Verita) tenčí podložka → menší σ */
+const negHal = c => { const b = (FILM[c] && FILM[c].base) || c, k = (FILM[b] && FILM[b].base) || b;
+  if (/^(G200|G200P|UM400|C200|C200C|SX400|KC64)$/.test(k)) return [.08, .02, 0, 65];
+  if (/^(V3-|VR200)/.test(k)) return [.015, .005, 0, 50];
+  return [.015, .005, 0, 65]; };
+const oldGv = P => { if (P && P.gv == null) P.gv = 1; if (P && P.fv == null) P.fv = 1; if (P && P.hv == null) P.hv = 1; if (P && P.grv == null) P.grv = 1; if (P && P.nv == null) P.nv = 0; if (P && P.film === 'G200C') P.film = 'G200'; return P; }; // uložené úpravy si nechají starou záři / starý film
 let RECIPES = store.get('recipes', []); RECIPES.forEach(r => oldGv(r.P));
 /* kopírovat / vložit úpravy mezi fotkami: všechno kromě ořezu a druhé fotky z Double */
 let CLIP = oldGv(store.get('clip', null));

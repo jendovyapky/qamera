@@ -7,12 +7,12 @@ const { chromium } = require('playwright-core'); const fs = require('fs');
   const p = await b.newPage({ serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://localhost:8765/docs/preview/#nahled'); await p.waitForTimeout(4000);
-  const res = await p.evaluate(async film => {
+  const res = await p.evaluate(async ([film, grv]) => {
     const BH = 112, W = 1024, EV = []; for (let e = -7; e <= 5; e++) EV.push(e);
     const src = mk(W, BH * EV.length), g = src.getContext('2d');
     EV.forEach((e, i) => { let v = .18 * Math.pow(2, e); v = v > .55 ? .55 + .45 * (1 - Math.exp(-(v - .55) / .45)) : v; const s = Math.round(255 * (v <= .0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - .055)); g.fillStyle = `rgb(${s},${s},${s})`; g.fillRect(0, i * BH, W, BH); });
     src._sh = true;
-    const P = Object.assign(DEF(), { film, hal: 0, bloom: 0, glow: 0, vig: 0 });
+    const P = Object.assign(DEF(), { film, grv, hal: 0, bloom: 0, glow: 0, vig: 0 });
     if (!util.e || util.e.dead) utilReset(); let c = copyCanvas(utilRender(src, P, src.width, src.height, { seed: 7, gn: src.height })); await new Promise(r => setTimeout(r, 1500));
     c = copyCanvas(utilRender(src, P, src.width, src.height, { seed: 7, gn: src.height }));
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, rows = [];
@@ -24,7 +24,7 @@ const { chromium } = require('playwright-core'); const fs = require('fs');
       const sd = v.map(x => Math.sqrt(x / n));
       rows.push(`EV ${e > 0 ? '+' : ''}${e} mean [${m.map(x => x.toFixed(1))}] sd [${sd.map(x => x.toFixed(2))}] corr RG ${(cc[0] / n / sd[0] / sd[1]).toFixed(2)} RB ${(cc[1] / n / sd[0] / sd[2]).toFixed(2)} GB ${(cc[2] / n / sd[1] / sd[2]).toFixed(2)} ac1 [${ac.map((x, k) => (x / v[k]).toFixed(2))}]`); });
     return { rows, img: c.toDataURL('image/png') };
-  }, film);
+  }, [film, +(process.env.GRV || 4)]);
   if (out) fs.writeFileSync(out, Buffer.from(res.img.split(',')[1], 'base64'));
   console.log(res.rows.join('\n')); console.log('chyby', errs); await b.close();
 })();

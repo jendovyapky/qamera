@@ -76,8 +76,9 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 try dev.lockForConfiguration()
                 dev.activeFormat = fmt
                 if log { dev.activeColorSpace = .appleLog } else if fmt.supportedColorSpaces.contains(.sRGB) { dev.activeColorSpace = .sRGB }
-                dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-                dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                let f0: Int32 = fmt.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 24 }) ? 24 : 30 // klip = filmových 24 snímků/s
+                dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: f0)
+                dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: f0)
                 if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
                 if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
                 if o.zoom > lensZoom * 1.01 { dev.videoZoomFactor = min(dev.activeFormat.videoMaxZoomFactor, o.zoom / lensZoom) }

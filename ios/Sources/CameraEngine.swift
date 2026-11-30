@@ -39,7 +39,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var audioOut: AVCaptureAudioDataOutput?
     private var audioIn: AVCaptureDeviceInput?
     private var wantAudio = false
-    func setAudio(_ on: Bool) { q.async { self.wantAudio = on; self.applyAudio() } }
+    func setAudio(_ on: Bool) { q.async { self.wantAudio = on; self.applyAudio(); self.applyFps() } }
+    // režim KLIP (= mikrofon zapnutý) jede filmových 24 snímků/s (hledáček i záznam), foto 30
+    private var fps: Int32 { wantAudio ? 24 : 30 }
+    private func applyFps() {
+        guard let d = device, d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(fps) + 0.01 && $0.maxFrameRate >= Double(fps) - 0.01 }),
+              d.activeVideoMinFrameDuration != CMTime(value: 1, timescale: fps), (try? d.lockForConfiguration()) != nil else { return }
+        let e = QCatch.run { d.activeVideoMinFrameDuration = CMTime(value: 1, timescale: self.fps); d.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: self.fps) }
+        d.unlockForConfiguration()
+        Ladeni.log("kamera \(fps) fps\(e.map { " CHYBA " + $0 } ?? "")")
+    }
     // jen na frontě q
     private func applyAudio() {
         guard let s = session else { return }
@@ -87,6 +96,11 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // ruční expozice (nil = AUTO); když je nastavená jen jedna hodnota, druhá se dopočítá ze stejné expozice
     private var manIso: Float?
     private var manDur: Double?
+    // ruční ostření: poloha čočky 0 (nejblíž) … 1 (dálka), nil = AF; peaking svítí, když se ostří ručně a ovládání je otevřené (nebo chvíli po změně)
+    private var manFocus: Float?
+    private var peakUntil = 0.0
+    private var ctlActive = false
+    var peakNow: Float { (manFocus != nil && (ctlActive || CACurrentMediaTime() < peakUntil)) ? 1 : 0 }
     private var isoTitles: [Float] = []
     private var durTitles: [Double] = []
     var onCtl: ((String, Any) -> Void)?
@@ -242,9 +256,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                         try dev.lockForConfiguration()
                         dev.activeFormat = fmt
                         if log { dev.activeColorSpace = .appleLog } else if fmt.supportedColorSpaces.contains(.sRGB) { dev.activeColorSpace = .sRGB }
-                        if fmt.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }) {
-                            dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-                            dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+                        let f0 = self.fps
+                        if fmt.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= Double(f0) && $0.maxFrameRate >= Double(f0) }) {
+                            dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: f0)
+                            dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: f0)
                         }
                         if dev.isFocusModeSupported(.continuousAutoFocus) { dev.focusMode = .continuousAutoFocus }
                         if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
@@ -275,6 +290,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 if let e2 = QCatch.run({ s.startRunning() }) { throw QError(message: e2) }
                 guard s.isRunning else { throw QError(message: "kamera se nespustila") }
                 if self.manIso != nil || self.manDur != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyExposure() } }
+                if self.manFocus != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyFocus() } }
                 if self.wantAudio { self.applyAudio() }
                 Ladeni.log("kamera barvy \(dev.localizedName): " + fmt.supportedColorSpaces.map { String($0.rawValue) }.joined(separator: ",") + " (3 = Apple Log, 4 = nejspíš Apple Log 2)")
                 Ladeni.log("kamera start \(lens)\(full ? " full" : "") fov\(Int(fmt.videoFieldOfView)) \(dev.localizedName) \(dm.width)x\(dm.height) log=\(log) lensZoom=\(String(format: "%.2f", lz)) pix=\(self.videoOut?.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] ?? "?")")
@@ -394,6 +410,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         Ladeni.log("expozice ručně iso=\(Int(iso)) čas=1/\(Int((1 / dur).rounded()))")
         onCtl?("expo", "[\(Int(iso.rounded())), \(dur)]")
     }
+    // jen na frontě q: ruční poloha čočky, nebo zpět průběžné ostření
+    private func applyFocus() {
+        guard let d = device, (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        if let p = manFocus, d.isLockingFocusWithCustomLensPositionSupported { d.setFocusModeLocked(lensPosition: max(0, min(1, p)), completionHandler: nil) }
+        else if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+    }
     static func durLabel(_ s: Double) -> String { s >= 0.3 ? String(format: "%.1f s", s) : "1/\(Int((1 / s).rounded()))" }
 
     func setZoom(_ z: Double) {
@@ -406,13 +429,17 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
     // ťuknutí do hledáčku: x, y 0…1 v obraze na výšku → bod v senzoru (na šířku, otočený o 90°)
     func focus(x: Double, y: Double) {
+        if manFocus != nil { // ťuknutí = zpět AF (posuvník Ostření na bočním tlačítku na AF)
+            manFocus = nil
+            DispatchQueue.main.async { if #available(iOS 18.0, *) { self.syncCtl() }; self.onCtl?("focus", 0) }
+        }
         q.async { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
             let p = CGPoint(x: y, y: 1 - x)
             if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = p; if d.isFocusModeSupported(.autoFocus) { d.focusMode = .autoFocus } }
             if d.isExposurePointOfInterestSupported, self.manIso == nil, self.manDur == nil { d.exposurePointOfInterest = p; if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
             d.unlockForConfiguration()
             // po zaostření zpět na průběžné ostření (až se scéna změní)
-            self.q.asyncAfter(deadline: .now() + 3) { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
+            self.q.asyncAfter(deadline: .now() + 3) { guard self.manFocus == nil, let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
                 if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }; d.unlockForConfiguration() }
         }
     }
@@ -442,7 +469,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if sent == 90 { CameraEngine.markOk() } // ~3 s snímků bez pádu = kamera appky v pořádku
         // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
         let mv = MetalViewfinder.current
-        mv?.frame(img, log: log)
+        mv?.frame(img, log: log, peak: peakNow)
         let now = CACurrentMediaTime(), minDt = (mv?.live ?? false) ? 1.0 / 8 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
@@ -557,6 +584,21 @@ extension CameraEngine: AVCaptureSessionControlsDelegate {
             }
             if s.canAddControl(p) { s.addControl(p); objs.append(p) }
         }
+        if let d = s.inputs.compactMap({ ($0 as? AVCaptureDeviceInput)?.device }).first, d.isLockingFocusWithCustomLensPositionSupported {
+            // 0 = AF, 1…100 = poloha čočky od nejbližší po dálku
+            let f = AVCaptureSlider("Ostření", symbolName: "scope", in: 0...100, step: 1)
+            f.prominentValues = [0]
+            f.value = manFocus.map { 1 + $0 * 99 } ?? 0
+            f.setActionQueue(.main) { [weak self] v in
+                guard let self else { return }
+                let p: Float? = v < 0.5 ? nil : (v - 1) / 99
+                guard p != self.manFocus else { return }
+                self.manFocus = p; self.peakUntil = CACurrentMediaTime() + 1.5
+                self.q.async { self.applyFocus() }
+                self.onCtl?("focus", Int(v.rounded()))
+            }
+            if s.canAddControl(f) { s.addControl(f); objs.append(f) }
+        }
         if ctlLenses.count > 1 {
             let l = AVCaptureIndexPicker("Objektiv", symbolName: "camera.aperture", localizedIndexTitles: ctlLenses)
             l.selectedIndex = min(max(0, ctlLens), ctlLenses.count - 1)
@@ -618,10 +660,11 @@ extension CameraEngine: AVCaptureSessionControlsDelegate {
             if let p = o as? AVCaptureIndexPicker, p.localizedTitle == "Objektiv", ctlLens >= 0, ctlLens < p.localizedIndexTitles.count, p.selectedIndex != ctlLens { p.selectedIndex = ctlLens }
             if let e = o as? AVCaptureSlider, e.localizedTitle == "EV", abs(Double(e.value) - ctlEv) > 0.01 { e.value = Float(ctlEv) }
             if let e = o as? AVCaptureSlider, e.localizedTitle == "Síla filmu", abs(Double(e.value) - ctlStr) > 0.5 { e.value = Float(ctlStr) }
+            if let e = o as? AVCaptureSlider, e.localizedTitle == "Ostření" { let v = manFocus.map { 1 + $0 * 99 } ?? 0; if abs(e.value - v) > 0.5 { e.value = v } }
         }
     }
-    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) { ctlActive = true }
     func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {}
     func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {}
-    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {}
+    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) { ctlActive = false; peakUntil = CACurrentMediaTime() + 0.6 }
 }

@@ -9,7 +9,7 @@ const { chromium } = require('playwright-core'); const fs = require('fs');
   await p.goto('http://localhost:8765/docs/preview/#nahled'); await p.waitForTimeout(4000);
   const res = await p.evaluate(async film => {
     const src = await decodeTo(await (await fetch('/__f')).blob(), 4096); src._sh = true; const o = {};
-    for (const grv of [2, 3]) { const P = Object.assign(DEF(), { film, grv, hal: 0, bloom: 0, glow: 0, vig: 0 }); if (!util.e || util.e.dead) utilReset();
+    for (const grv of [3, 4]) { const P = Object.assign(DEF(), { film, grv, hal: 0, bloom: 0, glow: 0, vig: 0 }); if (!util.e || util.e.dead) utilReset();
       utilRender(src, P, src.width, src.height, { seed: 7 }); await new Promise(r => setTimeout(r, 1200));
       o['g' + grv] = copyCanvas(utilRender(src, P, src.width, src.height, { seed: 7 })).toDataURL('image/png'); }
     return o; }, film);

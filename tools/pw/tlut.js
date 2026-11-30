@@ -13,7 +13,7 @@ const { chromium } = require('playwright-core'); const fs = require('fs');
     const s0 = await decodeTo(await (await fetch('/__f')).blob(), 4096), src = mk(640, Math.round(640 * s0.height / s0.width)); src.getContext('2d').drawImage(s0, 0, 0, src.width, src.height); src._sh = true;
     const sd = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, n = CLUTN, out = [];
     try { await ensureScan('frontier'); } catch {}
-    const off = { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0 };
+    const off = { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, nv: 0 };
     const V = { 'P800C výchozí': { film: 'P800C' }, 'P400 síla 50 %': { film: 'P400', str: .5 }, 'P400 síla 0 %': { film: 'P400', str: 0 }, 'G200 EV +1': { film: 'G200', exp: 1 }, 'C200 kontrast +, sytost −': { film: 'C200', con: .3, sat: -.3 },
       'P400 teplota': { film: 'P400', temp: .5, tint: -.3 }, 'P400 filtr 85': { film: 'P400', lf: '85' }, 'P400 polarizační': { film: 'P400', lf: 'POL' }, 'P400 exp. negativu −2': { film: 'P400', nexp: -2 }, 'P400 sken Frontier': { film: 'P400', scan: 'frontier' },
       'P400 fade': { film: 'P400', fade: .5 }, 'P400 měkkost': { film: 'P400', fsoft: .6 }, 'V3-500T (pleť)': { film: 'V3-500T' }, 'TX400 nové ČB': { film: 'TX400' }, 'ORTHO': { film: 'ORTHO' }, 'P400U': { film: 'P400U' }, 'bez filmu': { film: 'NONE' } };
