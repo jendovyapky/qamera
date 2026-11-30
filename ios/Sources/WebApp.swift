@@ -8,11 +8,18 @@ import WebKit
 // Webová Qamera zabalená v appce (soubory z balíčku přes LocalServer, bez internetu a bez jendovyapky.eu).
 // Most JS → Swift: navigator.share (soubory → nabídka sdílení / Uložit do Fotek), navigator.vibrate (haptika).
 struct WebAppView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> WebAppController { WebAppController() }
+    func makeUIViewController(context: Context) -> WebAppController {
+        if WebAppController.made { Ladeni.log("scéna znovu – stejný kontroler") }
+        WebAppController.made = true
+        return WebAppController.shared
+    }
     func updateUIViewController(_ vc: WebAppController, context: Context) {}
 }
 
 final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    static let shared = WebAppController()
+    static var made = false
+    private var picker: ImportPicker?
     private var web: WKWebView!
     private var server: LocalServer?
     private let thump = UIImpactFeedbackGenerator(style: .light)
@@ -38,7 +45,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let s = LocalServer(root: webRoot)
             s.start()
             server = s
-            let gs = GalleryStore.summary(); Ladeni.log("galerie v appce: \(gs.n) záznamů, \(gs.bytes / 1_000_000) MB")
+            let gs = GalleryStore.summary(); Ladeni.log("start appky \(UIDevice.current.systemName) \(UIDevice.current.systemVersion), galerie v appce: \(gs.n) záznamů, \(gs.bytes / 1_000_000) MB")
             // vlastní kamera appky: snímky hledáčku jdou rovnou do /__live
             let cam = CameraEngine.shared
             cam.onFrame = { [weak s] d in s?.pushFrame(d) }
@@ -125,6 +132,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
 
     @objc private func background() {
         Ladeni.log("do pozadí, kamera běžela=\(CameraEngine.shared.isOn)")
+        CameraEngine.markOk()
         vol?.pause()
         motionOn(false)
         if CameraEngine.shared.isOn { CameraEngine.shared.stop(); camWasOn = true }
@@ -163,6 +171,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
 
     // Webový obsah spadl (paměť) → načíst znovu
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Ladeni.log("WEB SPADL (webový obsah ukončen – nejspíš paměť), načítám znovu")
         server?.ensureRunning()
         load()
     }
@@ -196,6 +205,22 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             thump.impactOccurred(intensity: min(1, max(0.3, CGFloat((m["ms"] as? Double) ?? 6) / 20)))
         case "share":
             share(m)
+        case "pick":
+            let id = m["id"] as? Int ?? 0
+            let ip = ImportPicker()
+            picker = ip
+            ip.onStart = { [weak self] n in DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'start', \(n))") } }
+            ip.onItem = { [weak self] it in
+                let json = (try? JSONSerialization.data(withJSONObject: it)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'item', \(json))") }
+            }
+            ip.onDone = { [weak self] ok, bad, e in
+                DispatchQueue.main.async {
+                    self?.js("window.__qPick && window.__qPick(\(id), 'done', {ok: \(ok), bad: \(bad), err: \(Self.jsStr(e ?? ""))})")
+                    self?.picker = nil
+                }
+            }
+            ip.present(from: self)
         case "shareStored":
             let id = m["id"] as? Int ?? 0
             guard let name = m["name"] as? String, let src = GalleryStore.file(name) else { return finish(id, ok: false, abort: false) }
@@ -228,9 +253,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             case "stop": cam.stop(); server?.liveClose()
             case "audio": // režim KLIP: mikrofon do session + audio session na nahrávání
                 let on = (m["on"] as? Bool) ?? false
-                vol?.setRecord(on)
-                if on { try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .videoRecording, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]); try? AVAudioSession.sharedInstance().setActive(true) }
-                cam.setAudio(on)
+                if let vol { vol.setRecord(on) { cam.setAudio(on) } } else { cam.setAudio(on) }
             case "vf": mvf?.configure(m)
             case "uni": mvf?.setUni(m)
             case "zoom": cam.setZoom((m["z"] as? Double) ?? 1)
@@ -514,7 +537,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ store: 1, raw: 2, rawf: 1, mvf: 1, bayer: true, clip: 1, crec: 1, cedit: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, bayer: true, clip: 1, crec: 1, cedit: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

@@ -33,6 +33,7 @@ const { chromium } = require('playwright-core');
   await p.evaluate(() => __qOrient(270)); console.log('doleva 270°', JSON.stringify(await shot()));
   // klip: režim KLIP zapne mikrofon, spoušť start, za 2 s znovu spoušť = stop
   await p.evaluate(() => { S.nclip = true; S.nraw = false; updModes(); });
+  await p.waitForTimeout(2000); // po přepnutí režimu se spoušť z tlačítek 1,8 s ignoruje (audio session pohne hlasitostí)
   const n0 = await p.evaluate(() => S.photos.length);
   await p.evaluate(() => __qShutter()); await p.waitForTimeout(2200);
   const hudTxt = await p.evaluate(() => { const e = document.querySelector('#hud'); return e ? e.textContent.trim() : '?'; });

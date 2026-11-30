@@ -1533,7 +1533,7 @@ if (window.__qNcamOff) setTimeout(() => toast('Kamera appky minule spadla – fo
 window.__qCam = (id, ok, a) => { const w = NCAM.wait; if (!w || w.id !== id) return; NCAM.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
 /* oživení hledáčku kamery appky (návrat z pozadí, přerušení kamery, spadlé spojení): nejvýš jednou za 5 s a nikdy přes rozjetý start */
 function natRevive() { const now = performance.now(); if (!NATCAM || S.screen !== 'camera' || !CAM.live || CAM.switching || S.busy || document.hidden || now - (NCAM.wd || 0) < 5000) return; NCAM.wd = now; qlog('oživení hledáčku, bez snímku', Math.round(now - NCAM.last), 'ms', 'pokus', (NCAM.fails || 0) + 1); natLiveOn(true); }
-window.__qCamResume = () => setTimeout(natRevive, 250);
+window.__qCamResume = () => { shQuiet(1500); setTimeout(natRevive, 250); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && CAM.nat) setTimeout(() => { if (performance.now() - NCAM.last > 1200) natRevive(); }, 700); });
 const natPost = m => { try { window.webkit.messageHandlers.qamera.postMessage(m); } catch {} };
 function natTrack(info) { const st = { zoom: 1 };
@@ -1580,7 +1580,7 @@ async function natLiveOn(revive) {
     LIVE.w = nw; LIVE.h = nh; LIVE.canvas = (nw === LIVE.canvas.width && nh === LIVE.canvas.height) ? LIVE.canvas : mk(nw, nh);
     CAM.live = true; CAM.switching = false; drawLive(0);
     spring(1, 0, x => cc.style.filter = x > .01 ? `blur(${x * 14}px) brightness(${1 - x * .35})` : '', { k: 140, c: 22 });
-    CAM.err = ''; NCAM.fails = 0; store.set('cam', true); updLive(); syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
+    CAM.err = ''; NCAM.fails = 0; store.set('cam', true); shQuiet(1500); updLive(); syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
   } catch (e) {
     /* oživení po přerušení (jiná appka, Ovládací centrum, uspání): kamera ještě nemusí být volná → foťák zůstane zapnutý s rozmazaným
        posledním snímkem a hlídač to za 5 s zkusí znovu; hlášku ukáže až po několika marných pokusech */
@@ -1615,7 +1615,7 @@ window.__qCtl = (k, v) => {
 };
 /* RAW a KLIP jsou dva režimy spouště: když je zapnutý KLIP, spoušť točí a RAW se nepoužije → svítí jen jeden */
 function updModes() { const r = $('#tRaw'), c = $('#tClip'); if (c) c.classList.toggle('on', !!S.nclip); if (r) r.classList.toggle('on', !!S.nraw && !S.nclip); natAudio(); }
-let natAudioOn = null; function natAudio() { const on = !!(S.nclip && CAM.nat && window.QNATIVE && QNATIVE.clip); if (on === natAudioOn) return; natAudioOn = on; natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
+let natAudioOn = null; function natAudio() { const on = !!(S.nclip && CAM.nat && window.QNATIVE && QNATIVE.clip); if (on === natAudioOn) return; natAudioOn = on; shQuiet(1800); natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
 function natStop() { if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' }); CAM.nat = false; }
 // ťuknutí do hledáčku = ostření a expozice na to místo (x, y 0…1 v obraze)
 function natFocus(x, y) { if (CAM.nat && CAM.live) natPost({ kind: 'ncam', op: 'focus', x: clamp(x, 0, 1), y: clamp(y, 0, 1) }); }
@@ -2745,7 +2745,9 @@ const rotOk = () => S.fmt !== 'half' && !S.dbl && !S.dispo;
 function rotCanvas(c, deg) { if (!c || !deg) return c; const sw = deg % 180 !== 0, o = mk(sw ? c.height : c.width, sw ? c.width : c.height), g = o.getContext('2d');
   g.translate(o.width / 2, o.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(c, -c.width / 2, -c.height / 2); return o; }
 setTimeout(natCam, 600);
-window.__qShutter = () => { if (S.screen === 'camera' && (!S.busy || S.busy === 'clip')) shoot(); }; // boční tlačítko / hlasitost (i konec klipu)
+const SHQ = { until: 0, last: 0 }; const shQuiet = ms => { SHQ.until = Math.max(SHQ.until, performance.now() + ms); };
+window.__qShutter = () => { const t = performance.now(); if (t < SHQ.until || t - SHQ.last < 400) { qlog('spoušť z tlačítka ignorovaná', t < SHQ.until ? 'hned po startu / přepnutí' : 'dvakrát'); return; } SHQ.last = t;
+  if (S.screen === 'camera' && (!S.busy || S.busy === 'clip')) shoot(); }; // boční tlačítko / hlasitost (i konec klipu)
 function liveMean() {
   if (!(CAM.nat && CAM.nlog && LIVE.canvas)) return null;
   const n = 48, c = mk(n, Math.round(n * LIVE.canvas.height / LIVE.canvas.width)), g = c.getContext('2d', { willReadFrequently: true });
@@ -3244,7 +3246,7 @@ function deletePhoto(ph, el) {
 function galleryAdd() {
   openActs(`<h4>Přidat</h4>${actBtn('imp', 'gallery', 'Importovat fotky z telefonu')}${actBtn('dispo', 'film', 'Jednorázovka')}${actBtn('arch', 'sheet', 'Arch')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
-      if (a === 'imp') $('#fileImport').click();
+      if (a === 'imp') pickImport();
       if (a === 'dispo') setTimeout(dispoPick, 260);
       if (a === 'arch') setTimeout(archActs, 260); });
   });
@@ -3270,6 +3272,32 @@ async function importRaw(f, el, i, N) {
   if (r.hl) { ph.hl = r.hl; ph.hlBlob = await new Promise(res => r.hl.toBlob(res, 'image/png')); rethumb(ph); }
   keep(ph); return ph;
 }
+/* Import v appce (QNATIVE.pick): systémový výběr fotek; appka každou fotku zmenší na ≤ 4096 px (HEIC, JPEG…) nebo vyvolá RAW / ProRAW
+   v Core Image a pošle JPEG (+ mapu světel) přes /__cap/… – webový obsah dřív na velkých HEIC a 48 Mpx ProRAW padal na paměť */
+const NPICK = { seq: 0, id: 0 };
+function pickImport() { if (window.QNATIVE && QNATIVE.pick) return natPick(); $('#fileImport').click(); }
+const exifDate = s => { const m = /^(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d):(\d\d)/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null; };
+function natPick() { const id = ++NPICK.seq; Object.assign(NPICK, { id, n: 0, got: 0, ok: 0, fail: '', q: Promise.resolve(), el: null }); natPost({ kind: 'pick', id }); }
+function pickModal(n) { const host = $('#phone') || document.body, el = document.createElement('div'); el.className = 'xmod';
+  el.innerHTML = `<div class="xcard"><div class="xh"><b>Import</b><span id="xN">0 / ${n}</span></div><div class="xbar"><i id="xBar"></i></div><div class="xrow"><span id="xSt">Načítám fotky…</span><span id="xPct">0 %</span></div></div>`;
+  host.appendChild(el); requestAnimationFrame(() => el.classList.add('on')); return el; }
+function pickProg() { const el = NPICK.el; if (!el) return; const pc = Math.round(NPICK.got / Math.max(1, NPICK.n) * 100); $('#xN', el).textContent = `${NPICK.got} / ${NPICK.n}`; $('#xBar', el).style.width = pc + '%'; $('#xPct', el).textContent = pc + ' %'; }
+async function pickAdd(a) {
+  const [bj, bh] = await Promise.all([capGet(a.jpg), a.hl ? capGet(a.hl) : null]); natPost({ kind: 'rawDone', files: [a.jpg, a.hl].filter(Boolean) });
+  if (!bj || !bj.size) throw new Error('prázdný soubor');
+  const src = await decodeTo(bj, WORK), hl = bh ? await decodeTo(bh, 8192) : null;
+  const P = applyMyDef(Object.assign(DEF(), { film: S.film })); const ph = addPhoto(hl ? withHl(src, hl) : src, P, 'import', ['import', 'moje'].concat(a.raw ? ['raw'] : []), true, uid());
+  ph.date = exifDate(a.date) || new Date(); ph.blob = bj; if (a.raw) ph.raw = a.raw;
+  if (hl) { ph.hl = hl; ph.hlBlob = bh; rethumb(ph); }
+  keep(ph); NPICK.ok++; }
+window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
+  if (ev === 'start') { NPICK.n = a; NPICK.el = pickModal(a); return; }
+  if (ev === 'item') { NPICK.q = NPICK.q.then(() => pickAdd(a)).catch(e => { NPICK.fail = String((e && e.message) || e).slice(0, 120); qlog('import do galerie CHYBA', NPICK.fail); }).then(() => { NPICK.got++; pickProg(); }); return; }
+  if (ev === 'done') NPICK.q.then(() => { const el = NPICK.el, n = NPICK.ok, bad = (a && a.bad || 0) + (NPICK.got - n); NPICK.el = null;
+    if (el) { el.classList.remove('on'); setTimeout(() => el.remove(), 300); }
+    if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; if (S.view === 'pc' && S.photos[0]) pcSelect(S.photos[0]); }
+    if (n || bad) toast((n ? (n === 1 ? 'Fotka přidaná s filmem ' + S.film : `${n} fotek přidáno s filmem ${S.film}`) : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
+    if (bad) qlog('import hotový', n + ' ok, ' + bad + ' chyb', (a && a.err) || NPICK.fail); }); };
 async function importFiles(files) {
   let n = 0; const raws = files.filter(f => RAWX.test(f.name || '') || /dng/i.test(f.type || '')), rest = files.filter(f => !raws.includes(f));
   if (raws.length) { const host = document.body.classList.contains('pcapp') && !document.body.classList.contains('pcphone') ? document.body : $('#phone'), el = document.createElement('div'); el.className = 'xmod';
@@ -4667,7 +4695,7 @@ function openPc() {
     try { await navigator.clipboard.writeText(url); toast('Odkaz na recept zkopírovaný'); } catch { toast('Odkaz se nepodařilo zkopírovat'); } });
   $('#pcRSave').onclick = () => { const name = $('#pcRName').value.trim() || `Recept ${RECIPES.length + 1}`; RECIPES.unshift({ name, P: recipeOf(S.P) }); store.set('recipes', RECIPES); openPc(); toast(`Recept ${name} uložený`); };
   $('#pcStrip').innerHTML = `<button class="padd" id="pcAddTile" title="Importovat fotky">+</button>` + S.photos.map(p => `<button class="pst" data-id="${p.id}"><img src="${p.thumb}" data-id="${p.id}" class="${p === S.cur ? 'on' : ''}" style="width:${Math.round(90 * clamp(phAr(p), .5, 2.2))}px" alt="">${p.dirty ? '<i class="dirty"></i>' : ''}</button>`).join('');
-  $('#pcAddTile').onclick = () => $('#fileImport').click();
+  $('#pcAddTile').onclick = () => pickImport();
   const on = $('#pcStrip img.on'); if (on) requestAnimationFrame(() => on.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
   S.pcSel = S.pcSel || new Set();
   $$('#pcStrip img').forEach(im => { im.classList.toggle('sel', S.pcSel.has(+im.dataset.id)); im.oncontextmenu = e => { e.preventDefault(); pcMenu(e, S.photos.find(p => p.id === +im.dataset.id)); }; im.onclick = e => { const id = +im.dataset.id;
@@ -4821,7 +4849,7 @@ function pcScanOpen() { ensureRef(); PCS.ref = refSrc; PCS.st = stats(PCS.ref); 
 }
 function initPcApp() {
   $('#pcExport').onclick = () => exportMany(S.pcSel && S.pcSel.size ? S.photos.filter(p => S.pcSel.has(p.id)) : [S.cur]); $('#pcCube').onclick = () => exportLook('.cube');
-  $('#pcImport').onclick = () => $('#fileImport').click();
+  $('#pcImport').onclick = () => pickImport();
   $('#pcUndo').innerHTML = iconSVG('undo'); $('#pcRedo').innerHTML = iconSVG('redo'); $('#pcBefore').innerHTML = iconSVG('eye');
   $('#pcUndo').onclick = () => { undo(); if (S.view === 'pc') openPc(); }; $('#pcRedo').onclick = () => { redo(); if (S.view === 'pc') openPc(); };
   const bf = $('#pcBefore'); bf.onpointerdown = () => { pcBefore = true; bf.classList.add('on'); $('#pcBadge').classList.add('show'); renderPc(); };

@@ -436,12 +436,25 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // pojistka proti pádu: když appka spadne během startu kamery, příští spuštění jede postaru (kamera z WebKitu) – do dalšího buildu
     static let buildKey = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
     static func markStarting() { UserDefaults.standard.set(buildKey, forKey: "ncamPending") }
-    static func markOk() { UserDefaults.standard.removeObject(forKey: "ncamPending") }
-    // volá se jednou při startu appky: vrátí true, když kamera appky v tomhle buildu dřív spadla
+    static func markOk() { let d = UserDefaults.standard; d.removeObject(forKey: "ncamPending"); if crashChecked != nil { d.removeObject(forKey: "ncamCrashes") } }
+    // volá se při startu appky (výsledek platí pro celý proces): true = kamera appky minule spadla během startu → toto spuštění jede
+    // kamera z WebKitu; další spuštění to zkusí znovu. Natrvalo (do dalšího buildu) až po 3 pádech za sebou.
+    // 0.8.24: dřív stačil jeden „pád“ a kamera appky byla pryč až do nového buildu – i když appka nespadla, jen se znovu postavila scéna.
+    private static var crashChecked: Bool?
     static func crashedBefore() -> Bool {
+        if let c = crashChecked { return c }
         let d = UserDefaults.standard
-        if d.string(forKey: "ncamPending") == buildKey { d.removeObject(forKey: "ncamPending"); d.set(buildKey, forKey: "ncamOff") }
-        return d.string(forKey: "ncamOff") == buildKey
+        var off = d.string(forKey: "ncamOff") == buildKey
+        if d.string(forKey: "ncamPending") == buildKey {
+            d.removeObject(forKey: "ncamPending")
+            let n = d.integer(forKey: "ncamCrashes") + 1
+            d.set(n, forKey: "ncamCrashes")
+            off = true
+            if n >= 3 { d.set(buildKey, forKey: "ncamOff") }
+            Ladeni.log("kamera appky minule spadla během startu (\(n)× za sebou)\(n >= 3 ? " – vypnutá do dalšího buildu" : " – teď jednou postaru")")
+        }
+        crashChecked = off
+        return off
     }
 
     private func packet(_ img: CIImage) -> Data? {
