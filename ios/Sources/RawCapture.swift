@@ -59,7 +59,13 @@ final class RawCapture: NSObject {
     }
 
     private func candidates(zoom: Double, ultra: Bool, tele: Bool, bayer: Bool) -> [(AVCaptureDevice, Double)] {
-        if front { return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front).map { [($0, 1)] } ?? [] }
+        if front {
+            // Center Stage (přední ultraširokáč, celý čtvercový senzor), záloha přední širokáč
+            var l: [(AVCaptureDevice, Double)] = []
+            if let d = CameraEngine.frontDevice() { l.append((d, 1)) }
+            if let w = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front), !l.contains(where: { $0.0.uniqueID == w.uniqueID }) { l.append((w, 1)) }
+            return l
+        }
         let types: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera, .builtInLiDARDepthCamera]
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back).devices
         guard let wide = found.first(where: { $0.deviceType == .builtInWideAngleCamera }) else { return [] }
@@ -94,8 +100,10 @@ final class RawCapture: NSObject {
                          : dims.max(by: { px($0) < px($1) })
         if let d = pick { out.maxPhotoDimensions = d }
         out.maxPhotoQualityPrioritization = .quality
+        CameraEngine.noDeferred(s, "raw")
         s.commitConfiguration()
         let types = out.availableRawPhotoPixelFormatTypes
+        if device.position == .front { Ladeni.log("přední RAW \(device.localizedName): bayer \(types.contains(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })) proraw \(out.isAppleProRAWSupported) rozměry \(dims.map { "\($0.width)x\($0.height)" }.joined(separator: ","))") }
         let bay = types.first(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) })
         guard let fmt = bayer ? bay : (types.first(where: { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }) ?? bay) else {
             throw QError(message: bayer ? "tenhle objektiv RAW bez úprav neumí" : "tenhle objektiv RAW neumí")

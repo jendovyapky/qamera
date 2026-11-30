@@ -56,6 +56,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 o.setSampleBufferDelegate(self, queue: self.vq)
                 guard s.canAddOutput(o) else { s.removeInput(i); return }
                 s.addOutput(o)
+                Self.noDeferred(s, "mikrofon")
                 self.audioIn = i; self.audioOut = o
             }
             Ladeni.log("mikrofon zap=\(audioOut != nil)\(exc.map { " CHYBA " + $0 } ?? "")")
@@ -137,6 +138,17 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         } } }
         return (n, out.withUnsafeBufferPointer { Data(buffer: $0) })
     }
+    /* iOS 26+: odložený start výstupů (Deferred Start) – fotovýstup a zápis do souboru se standardně spustí až po prvním snímku náhledu.
+       Naše session (RAW, klip, kamera appky) chtějí všechno hned → vypnout na všech výstupech. Volat před commitConfiguration. */
+    static func noDeferred(_ s: AVCaptureSession, _ tag: String) {
+        let set = NSSelectorFromString("setDeferredStartEnabled:")
+        var n = 0
+        for o in s.outputs where o.responds(to: set) {
+            if let e = QCatch.run({ o.setValue(false, forKey: "deferredStartEnabled") }) { Ladeni.log("deferred start \(tag): \(e)") } else { n += 1 }
+        }
+        if n > 0 && !loggedDeferred { loggedDeferred = true; Ladeni.log("deferred start vypnutý (\(tag), výstupů \(n))") }
+    }
+    private static var loggedDeferred = false
     static func cubeFilter(_ c: (Int, Data)) -> CIFilter {
         let f = CIFilter(name: "CIColorCube")!
         f.setValue(c.0, forKey: "inputCubeDimension"); f.setValue(c.1, forKey: "inputCubeData")
@@ -158,9 +170,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return CGFloat(a)
     }
 
+    /// přední kamera: Center Stage (čtvercový senzor, iPhone 17 / Air) je v systému přední ultraširokáč → přednost; jinak přední širokáč
+    static func frontDevice() -> AVCaptureDevice? {
+        let found = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera], mediaType: .video, position: .front).devices
+        if !loggedFront { loggedFront = true; Ladeni.log("přední zařízení: " + found.map { "\($0.localizedName) (\($0.deviceType.rawValue.replacingOccurrences(of: "AVCaptureDeviceTypeBuiltIn", with: "")))" }.joined(separator: ", ")) }
+        return found.first(where: { $0.deviceType == .builtInUltraWideCamera }) ?? found.first(where: { $0.deviceType == .builtInWideAngleCamera })
+    }
+    private static var loggedFront = false
     private func pick(_ lens: String) -> (AVCaptureDevice, Double)? {
         if lens == "front" {
-            guard let d = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else { return nil }
+            guard let d = Self.frontDevice() else { return nil }
             return (d, 1)
         }
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera],
@@ -239,6 +258,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                             out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: pf]
                         }
                         if #available(iOS 18.0, *) { self.addControls(s) }
+                        Self.noDeferred(s, "kamera")
                         if let c = out.connection(with: .video) {
                             let ang = Self.portraitAngle(dev)
                             if c.isVideoRotationAngleSupported(ang) { c.videoRotationAngle = ang }
@@ -256,6 +276,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 guard s.isRunning else { throw QError(message: "kamera se nespustila") }
                 if self.manIso != nil || self.manDur != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyExposure() } }
                 if self.wantAudio { self.applyAudio() }
+                Ladeni.log("kamera barvy \(dev.localizedName): " + fmt.supportedColorSpaces.map { String($0.rawValue) }.joined(separator: ",") + " (3 = Apple Log, 4 = nejspíš Apple Log 2)")
                 Ladeni.log("kamera start \(lens)\(full ? " full" : "") fov\(Int(fmt.videoFieldOfView)) \(dev.localizedName) \(dm.width)x\(dm.height) log=\(log) lensZoom=\(String(format: "%.2f", lz)) pix=\(self.videoOut?.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] ?? "?")")
                 done(.success(["log": log, "lens": lens, "lensZoom": lz, "w": Int(self.size.width), "h": Int(self.size.height),
                                "maxZoom": Double(min(dev.activeFormat.videoMaxZoomFactor, 10)), "torch": dev.hasTorch,

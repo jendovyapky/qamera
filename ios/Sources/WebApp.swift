@@ -1,5 +1,6 @@
 import AVKit
 import CoreMotion
+import ImageIO
 import Photos
 import SwiftUI
 import UIKit
@@ -430,7 +431,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         let photoTypes: Set<String> = ["image/jpeg", "image/png", "image/heic"]
         if !files.isEmpty, m["url"] as? String == nil,
            files.allSatisfy({ photoTypes.contains(($0["type"] as? String) ?? "") }) {
-            let datas = files.compactMap { ($0["data"] as? String).flatMap { Data(base64Encoded: $0) } }
+            let datas = files.compactMap { f in (f["data"] as? String).flatMap { Data(base64Encoded: $0) }.map { Self.tagged($0, kw: (f["kw"] as? [String]) ?? []) } }
             return saveToPhotos(datas, id: id)
         }
         if files.count == 1, m["url"] as? String == nil, (files[0]["type"] as? String ?? "").hasPrefix("video/"),
@@ -468,6 +469,19 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         present(vc, animated: true)
     }
 
+    /* klíčová slova (Qamera, kód filmu, podtitul) a popisek do IPTC – Fotky popisek ukážou a dá se podle něj hledat.
+       CGImageDestinationCopyImageSource jen přepíše metadata, obraz se znovu nekomprimuje */
+    static func tagged(_ d: Data, kw: [String]) -> Data {
+        guard !kw.isEmpty, let src = CGImageSourceCreateWithData(d as CFData, nil), let type = CGImageSourceGetType(src) else { return d }
+        let out = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(out, type, 1, nil) else { return d }
+        let md = CGImageMetadataCreateMutable()
+        _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCKeywords, kw as CFArray)
+        _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract, kw.joined(separator: " · ") as CFString)
+        let opts: [CFString: Any] = [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true]
+        guard CGImageDestinationCopyImageSource(dst, src, opts as CFDictionary, nil) else { Ladeni.log("klíčová slova do fotky nešla"); return d }
+        return out as Data
+    }
     private func saveToPhotos(_ datas: [Data], id: Int) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
@@ -548,7 +562,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
       navigator.canShare = (d) => !!d && ((Array.isArray(d.files) && d.files.length > 0) || !!d.url || !!d.text);
       navigator.share = async (d = {}) => {
         const files = [];
-        for (const f of (d.files || [])) files.push({ name: f.name || 'qamera', type: f.type || '', data: await b64(f) });
+        for (const f of (d.files || [])) files.push({ name: f.name || 'qamera', type: f.type || '', data: await b64(f), kw: f._kw || null });
         const id = ++seq;
         return new Promise((res, rej) => { pend.set(id, { res, rej }); post({ kind: 'share', id, files, url: d.url || null, title: d.title || null }); });
       };

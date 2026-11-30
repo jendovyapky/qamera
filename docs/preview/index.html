@@ -3298,6 +3298,8 @@ window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
     if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; if (S.view === 'pc' && S.photos[0]) pcSelect(S.photos[0]); }
     if (n || bad) toast((n ? (n === 1 ? 'Fotka přidaná s filmem ' + S.film : `${n} fotek přidáno s filmem ${S.film}`) : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
     if (bad) qlog('import hotový', n + ' ok, ' + bad + ' chyb', (a && a.err) || NPICK.fail); }); };
+/* klíčová slova pro Fotky (appka je zapíše do IPTC): Qamera, kód filmu a jeho podtitul → ve Fotkách jde hledat podle filmu */
+const shareKw = P => { const c = P && P.film, f = c && FILM[c]; return ['Qamera'].concat(c && c !== 'NONE' ? [c] : [], f && f.sub ? [f.sub] : []); };
 async function importFiles(files) {
   let n = 0; const raws = files.filter(f => RAWX.test(f.name || '') || /dng/i.test(f.type || '')), rest = files.filter(f => !raws.includes(f));
   if (raws.length) { const host = document.body.classList.contains('pcapp') && !document.body.classList.contains('pcphone') ? document.body : $('#phone'), el = document.createElement('div'); el.className = 'xmod';
@@ -3689,7 +3691,7 @@ async function exportMany(list) {
     if (err || !blob) { el.classList.add('fail'); $('#xBar', el).style.width = '100%'; $('#xSt', el).textContent = 'Export se nepovedl'; $('#xPct', el).textContent = '';
       const why = document.createElement('div'); why.className = 'xerr'; why.textContent = String((err && err.message) || err || 'neznámá chyba').slice(0, 120); $('.xrow', el).after(why);
       $('#xCancel', el).textContent = 'Zavřít'; const go = $('#xGo', el); go.hidden = false; go.textContent = 'Zkusit znovu'; go.onclick = () => { el.remove(); exportMany(list); }; return; }
-    const u8 = new Uint8Array(await blob.arrayBuffer()); files.push(Object.assign(new File([blob], `qamera-${(P.film || 'foto').replace(/[^\w-]/g, '')}-${i + 1}-${Date.now()}.jpg`, { type: 'image/jpeg' }), { _u8: u8 }));
+    const u8 = new Uint8Array(await blob.arrayBuffer()); files.push(Object.assign(new File([blob], `qamera-${(P.film || 'foto').replace(/[^\w-]/g, '')}-${i + 1}-${Date.now()}.jpg`, { type: 'image/jpeg' }), { _u8: u8, _kw: shareKw(P) }));
     ph.dirty = false; dbPut(ph); setP((i + 1) / N); }
   if (cancel) return;
   if (S.screen === 'gallery') filterGallery(); if (S.view === 'pc') openPc();

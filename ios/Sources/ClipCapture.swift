@@ -89,6 +89,7 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                     if out.availableVideoCodecTypes.contains(.hevc) { out.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: c) }
                 }
                 out.maxRecordedDuration = CMTime(seconds: o.seconds, preferredTimescale: 600)
+                CameraEngine.noDeferred(s, "klip")
                 s.commitConfiguration()
                 self.session = s
                 s.startRunning()
