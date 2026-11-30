@@ -284,7 +284,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let manual = CameraEngine.shared.manualNow // ruční ISO / čas z bočního tlačítka → RAW stejně
             CameraEngine.shared.stop() // RAW si zatím otevírá vlastní session (krok 2: ze stejné)
             let id = m["id"] as? Int ?? 0
-            let bayer = ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
+            let bayer = false // Honza 30. 11.: vždycky ProRAW (RAW bez úprav se střídal podle světla); dřív ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
+            _ = isoNow
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
                         flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual) { [weak self] result in
                 DispatchQueue.main.async {
@@ -551,7 +552,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, bayer: true, clip: 1, crec: 1, cedit: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, bayer: false, clip: 1, crec: 1, cedit: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
