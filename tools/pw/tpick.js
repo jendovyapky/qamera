@@ -1,3 +1,4 @@
+// Import v appce (i video → originál klipu → vyvolání s filmem)
 // Import v appce (QNATIVE.pick): podvržený most + /__cap/… (jako ImportPicker), 2 fotky + 1 RAW s mapou světel + 1 chyba.
 // Navíc: spoušť z tlačítka hned po přepnutí KLIP (audio session) se ignoruje.   node tpick.js
 const { chromium } = require('playwright-core');
@@ -15,12 +16,14 @@ const { chromium } = require('playwright-core');
   await p.addInitScript(() => {
     window.QNATIVE = { pick: 1, clip: 1 }; window.__msgs = [];
     window.webkit = { messageHandlers: { qamera: { postMessage: m => { window.__msgs.push(m.kind + (m.op ? ':' + m.op : '') + (m.kind === 'rawDone' ? ':' + m.files.length : ''));
+      if (m.kind === 'clip' && m.src) setTimeout(() => window.__qClipProg(m.id, .5), 50), setTimeout(() => window.__qClip(m.id, true, { mp4: '/__cap/v.mp4', jpg: '/__cap/v.jpg', log: false }), 150);
       if (m.kind === 'pick') { const id = m.id;
-        setTimeout(() => window.__qPick(id, 'start', 4), 200);
+        setTimeout(() => window.__qPick(id, 'start', 5), 200);
         setTimeout(() => window.__qPick(id, 'item', { i: 0, jpg: '/__cap/imp-a.jpg', date: '2026:11:20 14:05:09' }), 400);
         setTimeout(() => window.__qPick(id, 'item', { i: 1, jpg: '/__cap/imp-b.jpg' }), 500);
         setTimeout(() => window.__qPick(id, 'item', { i: 3, jpg: '/__cap/imp-c.jpg', hl: '/__cap/imp-c-hl.png', raw: 'RAW' }), 700);
-        setTimeout(() => window.__qPick(id, 'done', { ok: 3, bad: 1, err: 'fotka se nenačetla (iCloud?)' }), 800); } } } } };
+        setTimeout(() => window.__qPick(id, 'item', { i: 4, video: true, src: 'SRC-1', sjpg: '/__cap/imp-v-s.jpg', dur: 60, cut: true, date: '2026:11:21 10:00:00' }), 750);
+        setTimeout(() => window.__qPick(id, 'done', { ok: 4, bad: 1, err: 'fotka se nenačetla (iCloud?)' }), 800); } } } } };
   });
   await p.goto('http://localhost:8765/docs/preview/#nahled'); await p.waitForTimeout(3500);
   const n0 = await p.evaluate(() => S.photos.filter(x => x.kind === 'import').length);
@@ -29,6 +32,7 @@ const { chromium } = require('playwright-core');
   await p.screenshot({ path: 'tpick_modal.png' });
   await p.waitForTimeout(2500);
   const r = await p.evaluate(() => S.photos.filter(x => x.kind === 'import').map(x => ({ w: x.src.width, h: x.src.height, raw: x.raw || null, hl: !!x.hl, date: x.date.toISOString().slice(0, 16), blob: x.blob && x.blob.size })));
+  console.log('video', JSON.stringify(await p.evaluate(() => S.photos.filter(x => x.clip).map(x => ({ csrc: x.csrc, film: x.film, cf: x.P.cf, apl: x.P.cp && x.P.cp.apl, date: x.date.toISOString().slice(0, 10), clip: !!x.clip, saved: !!x.saved })))));
   console.log('import: před', n0, 'po', r.length, JSON.stringify(r.slice(0, 3)));
   console.log('stažené', served.join(','), 'zprávy', (await p.evaluate(() => __msgs)).filter(m => m.startsWith('rawDone') || m === 'pick').join(' '));
   console.log('toast', await p.evaluate(() => { const t = document.querySelector('.toast, #toast'); return t && t.textContent; }), 'okno pryč', await p.evaluate(() => !document.querySelector('.xmod')));

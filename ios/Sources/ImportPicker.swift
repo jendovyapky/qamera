@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import PhotosUI
 import UIKit
@@ -15,7 +16,7 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
 
     func present(from vc: UIViewController) {
         var c = PHPickerConfiguration()
-        c.filter = .images
+        c.filter = .any(of: [.images, .videos])
         c.selectionLimit = 0
         c.preferredAssetRepresentationMode = .current // RAW a HEIC beze změny (ne převod na JPEG)
         let p = PHPickerViewController(configuration: c)
@@ -36,10 +37,30 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
         for (i, r) in rs.enumerated() {
             let p = r.itemProvider, types = p.registeredTypeIdentifiers
             let rawT = types.first { UTType($0)?.conforms(to: .rawImage) == true }
-            let t = rawT ?? types.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.image.identifier
+            let movT = types.first { UTType($0)?.conforms(to: .movie) == true }
+            let t = movT ?? rawT ?? types.first { UTType($0)?.conforms(to: .image) == true } ?? UTType.image.identifier
             let sem = DispatchSemaphore(value: 0)
             var item: [String: Any]?, err: String?
             let t0 = CACurrentMediaTime()
+            if movT != nil {
+                // video: soubor platí jen v callbacku → zkopírovat, převod až potom (trvá)
+                var copy: URL?
+                p.loadFileRepresentation(forTypeIdentifier: t) { url, e in
+                    defer { sem.signal() }
+                    guard let url else { err = e?.localizedDescription ?? "video se nenačetlo"; return }
+                    try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
+                    let c = RawCapture.dir.appendingPathComponent("imp-in-" + UUID().uuidString + "." + (url.pathExtension.isEmpty ? "mov" : url.pathExtension))
+                    do { try FileManager.default.copyItem(at: url, to: c); copy = c } catch { err = error.localizedDescription }
+                }
+                if sem.wait(timeout: .now() + 300) == .timedOut { err = "video se nenačetlo (iCloud?)" }
+                if let c = copy {
+                    do { item = try Self.convertVideo(c) } catch { err = error.localizedDescription }
+                    try? FileManager.default.removeItem(at: c)
+                }
+                if var it = item { it["i"] = i; ok += 1; Ladeni.log("import \(i + 1)/\(rs.count) video \(String(format: "%.1f", CACurrentMediaTime() - t0)) s \(it["dur"] ?? "")"); onItem?(it) }
+                else { bad += 1; last = err; Ladeni.log("import \(i + 1)/\(rs.count) video CHYBA \(err ?? "?")") }
+                continue
+            }
             // soubor platí jen uvnitř callbacku → převod tady
             p.loadFileRepresentation(forTypeIdentifier: t) { url, e in
                 defer { sem.signal() }
@@ -60,6 +81,42 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
             }
         }
         onDone?(ok, bad, last)
+    }
+
+    /* Video z Fotek → originál klipu (ClipStore) jako u natočeného klipu: H.264 1080p (Apple při tom HDR / Dolby Vision převede na SDR),
+       nejvýš 60 s, zvuk zůstane. Film a efekty pak dá web stejně jako změna filmu u klipu (nové vyvolání z originálu). */
+    static func convertVideo(_ inURL: URL) throws -> [String: Any] {
+        let id = "imp-" + UUID().uuidString
+        let asset = AVURLAsset(url: inURL)
+        let dur = asset.duration.seconds
+        guard dur.isFinite, dur > 0 else { throw QError(message: "video nejde otevřít") }
+        guard let ex = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) else { throw QError(message: "video nejde převést") }
+        let out = RawCapture.dir.appendingPathComponent(id + "-v.mov")
+        ex.outputURL = out
+        ex.outputFileType = .mov
+        if dur > 60.5 { ex.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: 60, preferredTimescale: 600)) }
+        let sem = DispatchSemaphore(value: 0)
+        ex.exportAsynchronously { sem.signal() }
+        sem.wait()
+        guard ex.status == .completed else { try? FileManager.default.removeItem(at: out); throw QError(message: ex.error?.localizedDescription ?? "video se nepřevedlo") }
+        var o: [String: Any] = ["video": true, "dur": min(dur, 60), "cut": dur > 60.5]
+        if let d = asset.creationDate?.dateValue {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy:MM:dd HH:mm:ss"; o["date"] = f.string(from: d)
+        }
+        // první snímek (natočený jako video) = náhled pro výběr filmu
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: out))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 1280, height: 1280)
+        if let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
+            let sj = RawCapture.dir.appendingPathComponent(id + "-s.jpg")
+            if let d = CGImageDestinationCreateWithURL(sj as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(d, cg, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+                if CGImageDestinationFinalize(d) { o["sjpg"] = "/__cap/" + id + "-s.jpg" }
+            }
+        }
+        guard let kid = ClipStore.keep(out) else { throw QError(message: "video se neuložilo") }
+        o["src"] = kid
+        return o
     }
 
     static func convert(_ url: URL, raw: Bool) throws -> [String: Any] {
