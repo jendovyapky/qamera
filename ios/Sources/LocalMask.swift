@@ -8,7 +8,7 @@ import UIKit
    k hornímu okraji (záplava z horní řady), bez předmětu; měkký okraj. Pozadí = všechno mimo předmět (počítá shader z R).
    Výsledek má poměr stran fotky (extent od 0), shader si ho natáhne na zdroj. */
 enum LocalMask {
-    struct Result { let image: CIImage; let subj: Double; let sky: Double; let info: String }
+    struct Result { let subj: CGImage; let sky: CGImage; let w: Int; let h: Int; let subjA: Double; let skyA: Double; let info: String }
     private static let ctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
 
     static func build(_ cg: CGImage) -> Result? {
@@ -91,15 +91,10 @@ enum LocalMask {
                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
         let K = CIImage(cgImage: gcg).transformed(by: CGAffineTransform(scaleX: CGFloat(W) / CGFloat(gw), y: CGFloat(H) / CGFloat(gh)))
             .clampedToExtent().applyingGaussianBlur(sigma: Double(W) / Double(gw) * 0.8).cropped(to: ext)
-        // R = předmět, G = obloha
-        let R = S.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                                                              "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
-        let G = K.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                                                              "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
-        let img = G.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: R]).cropped(to: ext)
-        // render do pevného obrázku (ať se Vision a rozmazání nepočítají při každém snímku)
-        guard let fixed = ctx.createCGImage(img, from: ext, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()) else { return nil }
+        // šedé obrázky (editor z nich skládá kanály R předmět, G obloha, B pozadí a kreslí do nich štětcem)
+        let gray = CGColorSpaceCreateDeviceGray()
+        guard let sc = ctx.createCGImage(S, from: ext, format: .L8, colorSpace: gray), let kc = ctx.createCGImage(K, from: ext, format: .L8, colorSpace: gray) else { return nil }
         let subjA = Double(sp.reduce(0) { $0 + Int($1) }) / Double(n * 255)
-        return Result(image: CIImage(cgImage: fixed), subj: subjA, sky: skyA, info: "\(how), předmět \(Int(subjA * 100)) %, obloha \(Int(skyA * 100)) %")
+        return Result(subj: sc, sky: kc, w: W, h: H, subjA: subjA, skyA: skyA, info: "\(how), předmět \(Int(subjA * 100)) %, obloha \(Int(skyA * 100)) %")
     }
 }
