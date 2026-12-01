@@ -131,7 +131,10 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
         let jpg = RawCapture.dir.appendingPathComponent(id + ".jpg")
         if raw {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let out = try RawDevelop.develop(data, denoise: false)
+            // jas jako ve Fotkách (dřív strop +1 EV z kamery → import o 1–3 EV tmavší než originál ve Fotkách)
+            let am = RawDevelop.appleMean(data)
+            Ladeni.log("import RAW: jas podle Fotek \(am.map { String(format: "%.3f", $0) } ?? "nevyšel")")
+            let out = try RawDevelop.develop(data, targetMean: am, denoise: false)
             try out.jpg.write(to: jpg)
             if let hl = out.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(id + "-hl.png")); o["hl"] = "/__cap/" + id + "-hl.png" }
             o["raw"] = "RAW"

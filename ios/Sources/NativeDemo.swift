@@ -311,7 +311,7 @@ final class DemoModel: ObservableObject {
             guard let ci else { continue }
             func v(_ on: Bool) -> CIVector { CIVector(x: on ? 1 : 0, y: 0, z: 0, w: 0) }
             let c = ci.applyingFilter("CIColorMatrix", parameters: ["inputRVector": v(i == 0), "inputGVector": v(i == 1), "inputBVector": v(i == 2),
-                                                                   "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
+                                                                   "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: out == nil ? 1 : 0)])
             out = out.map { c.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? c
         }
         if let o = out { maskImage = o.cropped(to: CGRect(x: 0, y: 0, width: r.w, height: r.h)) }
@@ -490,6 +490,15 @@ final class DemoModel: ObservableObject {
     // MARK: kreslení
 
     /// hodnoty shaderu z webu → Metal; když se mezitím něco změnilo, hned znovu
+    private var maskLogKey = ""
+    /// deník: dostane se maska do shaderu? (jednou za změnu stavu)
+    private func logMask(_ m: [String: Any]) {
+        let u = (m["u"] as? [String: Any]) ?? [:], on = ((u["uMk"] as? Double) ?? 0) > 0.5
+        let key = "\(on) \(maskImage != nil) \(masks != nil)"
+        guard on, key != maskLogKey else { return }
+        maskLogKey = key
+        Ladeni.log("masky v shaderu: uMk \(on), textura \(maskImage != nil ? "ano" : "NE"), výpočet \(masks?.info ?? "ještě není"), obloha \(u["uMK"] ?? "-")")
+    }
     func render() {
         guard let canvas else { return }
         if busy { dirty = true; return }
@@ -498,11 +507,13 @@ final class DemoModel: ObservableObject {
         syncStrokes()
         var p = beforeP ?? P; if let f = peek { p["film"] = f }
         if let m = Self.swiftUni(p, Int(sz.width), Int(sz.height)) { // hodnoty shaderu ve Swiftu (bez webu)
+            logMask(m)
             canvas.draw(m, crop: crop, mask: maskImage); busy = false
             checkWeb(p, m, Int(sz.width), Int(sz.height))
             if dirty { dirty = false; render() }
             return
         }
+        if p["mask"] != nil { Ladeni.log("masky: Swift vrátil nil → web (bez masek)") }
         guard let uni else { busy = false; Ladeni.log("ukázka editoru: tohle nastavení Swift neumí a web není"); return }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }

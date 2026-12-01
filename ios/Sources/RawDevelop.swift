@@ -63,6 +63,26 @@ enum RawDevelop {
         return f
     }
 
+    /// Import: celkový jas, jaký RAW dostane ve Fotkách (výchozí vyvolání Applu ve zmenšenině, geometrický průměr jasu na lineárním světle).
+    /// Jen jako cíl expozice (targetMean) – tónovou křivku ani lokální úpravy Applu nepřebíráme.
+    static func appleMean(_ data: Data) -> Double? {
+        guard let f = CIRAWFilter(imageData: data, identifierHint: UTType("com.adobe.raw-image")?.identifier) else { return nil }
+        let n = f.nativeSize
+        f.scaleFactor = Float(min(1, 256 / Double(max(n.width, n.height, 1))))
+        guard let img = f.outputImage else { return nil }
+        let e = img.extent.integral, w = Int(e.width), h = Int(e.height)
+        guard w > 0, h > 0 else { return nil }
+        var b = [Float](repeating: 0, count: w * h * 4)
+        b.withUnsafeMutableBytes { p in ctx.render(img, toBitmap: p.baseAddress!, rowBytes: w * 16, bounds: e, format: .RGBAf, colorSpace: lin) }
+        var s = 0.0, c = 0.0
+        for i in stride(from: 0, to: w * h * 4, by: 4) {
+            let y = 0.2126 * Double(b[i]) + 0.7152 * Double(b[i + 1]) + 0.0722 * Double(b[i + 2])
+            s += log2(max(y, 1e-5)); c += 1 }
+        guard c > 0 else { return nil }
+        let m = pow(2, s / c)
+        return m.isFinite && m > 0 ? m : nil
+    }
+
     static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false) throws -> Output {
         let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
         guard let img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
