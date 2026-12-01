@@ -3425,7 +3425,7 @@ async function redevelopClip(ph, film, onProg) {
 async function captureNativeClip() {
   S.busy = 'clip'; drawShutter(0);
   const st = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {}, zoom = (st.zoom || 1) * (CAM.ultra ? 1 : S.zoom);
-  const P = camParams(), ciso = camIso(), cmsg = clipParams(P, ciso, CAM.nat && CAM.nlog ? 0 : APLK), film = cmsg.film; cmsg.rot = S.orient || 0;
+  const P = liveP(), ciso = camIso(), cmsg = clipParams(P, ciso, CAM.nat && CAM.nlog ? 0 : APLK), film = cmsg.film; cmsg.rot = S.orient || 0;
   const cc = $('#camCanvas'), same = !!(CAM.nat && CAM.nlog && QNATIVE.crec); // kamera appky v logu: klip se točí ze stejné běžící kamery, hledáček jede dál
   if (!same) { CAM.switching = true; spring(0, 1, v => cc.style.filter = `blur(${v * 14}px) brightness(${1 - v * .35})`, { k: 260, c: 30 }); liveStop(); }
   hud('raw', ['PŘIPRAVUJU', null, 'clip']);

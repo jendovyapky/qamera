@@ -482,10 +482,14 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if (manIso == nil) != (manDur == nil), abs(off) > 0.2, now - semiT > 0.3 { semiT = now; q.async { self.semiStep(off) } }
             return ebNow
         }
-        let lo = min(ebFrom, ebTo), hi = max(ebFrom, ebTo)
-        ebNow = (now - ebT < 2.5 && hi - lo > 0.01) ? min(hi, max(lo, ebTo + off)) : ebTo
+        // rozsah: od 0 (neutrální) po cíl EV, v přechodu i od staré hodnoty. Když kamera cíl nedosáhne (tma: ISO i čas na maximu, EV +1,7),
+        // zůstane offset záporný → chybějící část vrátí obraz (dřív po 2,5 s skok na cíl = obraz se sám ztmavil)
+        let tr = now - ebT < 2.5
+        let lo = min(0, ebTo, tr ? ebFrom : 0), hi = max(0, ebTo, tr ? ebFrom : 0)
+        let e = min(hi, max(lo, ebTo + off))
+        ebSm += (e - ebSm) * (tr ? 0.6 : 0.25)
+        ebNow = abs(ebSm - ebTo) < 0.02 ? ebTo : ebSm
         if sent % 10 == 3, abs(off) < 0.25 { aeNeutral = Double(d.iso) * d.exposureDuration.seconds / Double(exp2(ebTo + off)) }
-        ebSm = ebNow
         return ebNow
     }
     // jen q: ruční ISO → čas průběžně dorovná automatika (a naopak), plynule po krocích
@@ -601,7 +605,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             var mx = [Float](repeating: 0, count: 4)
             if log, let am = CIFilter(name: "CIAreaMaximum", parameters: [kCIInputImageKey: img, kCIInputExtentKey: CIVector(cgRect: img.extent)])?.outputImage {
                 ctx.render(am, toBitmap: &mx, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil) }
-            Ladeni.log("snímky \(sent) max kód \(String(format: "%.3f/%.3f/%.3f", mx[0], mx[1], mx[2])) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) zoom=\(String(format: "%.2f", Double(d.videoZoomFactor))) posláno=\(framesOut) převod=\(String(format: "%.1f", pktMs)) ms awb=\(Int(awbLast))K ochrana=\(String(format: "%.2f", mtProt)) strop=\(String(format: "%.3f", mtCeil))")
+            Ladeni.log("snímky \(sent) max kód \(String(format: "%.3f/%.3f/%.3f", mx[0], mx[1], mx[2])) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) zoom=\(String(format: "%.2f", Double(d.videoZoomFactor))) posláno=\(framesOut) převod=\(String(format: "%.1f", pktMs)) ms awb=\(Int(awbLast))K ochrana=\(String(format: "%.2f", mtProt)) cíl=\(String(format: "%+.2f", ebTo)) offset=\(String(format: "%+.2f", d.exposureTargetOffset)) jas=\(String(format: "%+.2f", ebNow)) strop=\(String(format: "%.3f", mtCeil))")
         }
         if sent == 90 { CameraEngine.markOk() } // ~3 s snímků bez pádu = kamera appky v pořádku
         // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
