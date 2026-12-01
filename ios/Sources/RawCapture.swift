@@ -42,8 +42,10 @@ final class RawCapture: NSObject {
     var targetMean: Double?
     var manual: (Float, Double)?   // ruční ISO a čas z bočního tlačítka (nil = AUTO)
     private var front = false
-    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
+    private var onShot: (() -> Void)?
+    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
         queue.async {
+            self.onShot = shot
             self.targetMean = mean
             self.front = front
             self.manual = manual
@@ -167,6 +169,7 @@ final class RawCapture: NSObject {
                 self.stop() // kamera se hned vrátí webu, vyvolání běží mezitím
                 switch result {
                 case .success(let shot):
+                    if let f = self.onShot { self.onShot = nil; f() } // web hned spustí hledáček (dřív až po vyvolání, ~3 s navíc)
                     var res = res
                     let id = UUID().uuidString
                     do {

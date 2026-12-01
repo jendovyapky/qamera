@@ -1708,7 +1708,7 @@ async function natLiveOn(revive, noOg) {
     LIVE.w = nw; LIVE.h = nh; LIVE.canvas = (nw === LIVE.canvas.width && nh === LIVE.canvas.height) ? LIVE.canvas : mk(nw, nh);
     CAM.live = true; CAM.switching = false; drawLive(0);
     spring(1, 0, x => cc.style.filter = x > .01 ? `blur(${x * 14}px) brightness(${1 - x * .35})` : '', { k: 140, c: 22 });
-    CAM.err = ''; NCAM.fails = 0; store.set('cam', true); shQuiet(1500); updLive(); syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
+    CAM.err = ''; NCAM.fails = 0; store.set('cam', true); shQuiet(1500); layoutVf(true); updLive(); syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
   } catch (e) {
     if (og) { (NCAM.ogBad || (NCAM.ogBad = {}))[lens] = true; if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' });
       qlog('open gate se nespustil', lens, e.message); toast('Open gate se nespustil, jede 16:9'); return natLiveOn(revive, true); }
@@ -2828,10 +2828,12 @@ function setCollapsed(c, instant) { // kriticky tlumená pružina (bez překmitu
   if (instant) { upd(to); if (!c) el.style.height = 'auto'; layoutVf(); return; }
   ctlSp = spring(from, to, upd, { k: 260, c: 33, onDone: () => { if (!c) el.style.height = 'auto'; layoutVf(); } });
 }
+const clipAr = () => !!(S.nclip && NATCAM && window.QNATIVE && QNATIVE.crec && CAM.nat && CAM.facing !== 'user');
+function vfAr() { return clipAr() ? (NCAM.info && NCAM.info.og ? 3 / 4 : 9 / 16) : FORMATS[S.fmt].ar; }
 /* hledáček má přesně poměr zvoleného formátu → co vidíš, to bude na fotce (žádné šedé masky) */
 let vfSp = null, vfCur = null;
 function layoutVf(animate) {
-  const wr = $('#vfWrap'), vf = $('#vf'); if (!wr) return; const W = wr.clientWidth - 24, H = wr.clientHeight - 4, ar = FORMATS[S.fmt].ar;
+  const wr = $('#vfWrap'), vf = $('#vf'); if (!wr) return; const W = wr.clientWidth - 24, H = wr.clientHeight - 4, ar = vfAr();
   if (W <= 0 || H <= 0) return;
   const w = Math.min(W, H * ar), h = w / ar, t = { w, h, x: (wr.clientWidth - w) / 2, y: (wr.clientHeight - h) / 2 };
   const apply = q => { Object.assign(vf.style, { width: q.w + 'px', height: q.h + 'px', left: q.x + 'px', top: q.y + 'px' }); vf.classList.toggle('narrow', q.w < 310); drawGrid(); };
@@ -2934,7 +2936,7 @@ const CTXO = {
   fmt: { ic: 'frame', lab: 'FORMÁT', vals: () => FMT_ORDER.filter(f => f !== 'half'), txt: f => FORMATS[f].l, get: () => S.fmt, set: f => setFmt(f, true) },
   time: { ic: 'len', lab: 'ČAS', vals: () => TIME_STOPS.map((_, i) => i).slice(1), txt: i => TIME_STOPS[i], get: () => S.timeIdx, set: i => { S.timeIdx = i; S.time0 = i; if (timApi) timApi.set(i); updLcd(); } },
   slow: { ic: () => SLOW_MODES[S.slowMode], lab: 'STYL', vals: () => [0, 1, 2], txt: i => SLOW_MODES[i], get: () => S.slowMode, set: i => { S.slowMode = i; updLcd(); } },
-  len: { ic: 'len', lab: 'DÉLKA', vals: () => [15, 30, 60], txt: v => mmss(v), get: () => NCLIP.max, set: v => { NCLIP.max = v; store.set('clen', v); } } };
+  len: { ic: 'len', lab: 'DÉLKA', vals: () => [5, 15, 30, 60], txt: v => mmss(v), get: () => NCLIP.max, set: v => { NCLIP.max = v; store.set('clen', v); } } };
 const CTX = { pk: null, hold: false, k: '' };
 const qIc = o => QSI(typeof o.ic === 'function' ? o.ic() : o.ic);
 function qChip(k) { const o = CTXO[k], v = o.get(); return `<button class="cell ch" data-pk="${k}" aria-label="${o.lab} ${o.txt(v)}">${qIc(o)}${k === 'slow' ? '' : `<span>${o.txt(v)}</span>`}</button>`; }
@@ -3211,6 +3213,7 @@ async function capture() {
 const NRAW = { seq: 0, wait: null };
 const nativeStillOk = () => !!(CAM.nat && CAM.nlog && CAM.live && CAM.facing !== 'user' && S.fmt !== 'half' && !S.dbl && !S.dispo);
 const nativeRawOk = () => !!(window.QNATIVE && QNATIVE.raw && S.nraw && CAM.live && (CAM.facing !== 'user' || (QNATIVE.rawf && CAM.nat)) && S.fmt !== 'half' && !S.dbl && !S.dispo);
+window.__qRawShot = id => { const w = NRAW.wait; if (!w || w.id !== id || NRAW.shot) return; NRAW.shot = true; qlog('RAW vyfocený, hledáček zpět'); if (S.screen === 'camera') liveOn(); hud('raw', ['VYVOLÁVÁM']); };
 window.__qRaw = (id, ok, a) => { const w = NRAW.wait; if (!w || w.id !== id) return; NRAW.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
 // appka hlídá tlačítka hlasitosti jen ve foťáku (jinak hlasitost funguje normálně)
 function natCam() { if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'cam', on: S.screen === 'camera' });
@@ -3258,7 +3261,7 @@ function applyGains(c, gn) { if (gn.every(v => Math.abs(v - 1) < .03)) return; c
   const g = c.getContext('2d', { willReadFrequently: true }), H = c.height, band = 512;
   for (let y = 0; y < H; y += band) { const im = g.getImageData(0, y, c.width, Math.min(band, H - y)), d = im.data; for (let i = 0; i < d.length; i += 4) { d[i] = lut[0][d[i]]; d[i + 1] = lut[1][d[i + 1]]; d[i + 2] = lut[2][d[i + 2]]; } g.putImageData(im, 0, y); } }
 async function captureNativeRaw(mode) {
-  const still = mode === 'still', rot = rotOk() ? S.orient : 0, mir = !still && CAM.facing === 'user'; S.busy = 'raw'; drawShutter(0);
+  const still = mode === 'still', rot = rotOk() ? S.orient : 0, mir = !still && CAM.facing === 'user'; S.busy = 'raw'; NRAW.shot = false; drawShutter(0);
   const st = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {}, zoom = st.zoom || 1, viewZoom = S.zoom, fmt = S.fmt, cc = $('#camCanvas'), mean = still ? null : liveMean(), nat = !!(CAM.nat && CAM.nlog), va = !still && nat && LIVE.canvas ? LIVE.canvas.width / LIVE.canvas.height : 0, ref = still ? null : viewRef(FORMATS[S.fmt].ar, S.zoom);
   if (still) { const ir = $('#iris'); spring(1, 0, v => ir.style.opacity = v * .85, { k: 160, c: 22 }); hud('raw', ['FOTÍM']); } // snímek z běžící kamery appky (už přiblížený), hledáček jede dál
   // RAW: kamera patří na chvíli jiné session: hledáček drží poslední snímek rozmazaný (jako přepnutí objektivu), ne demo
@@ -3267,8 +3270,8 @@ async function captureNativeRaw(mode) {
   let r;
   try { r = await new Promise((res, rej) => { const id = ++NRAW.seq; NRAW.wait = { id, res, rej }; setTimeout(() => { if (NRAW.wait && NRAW.wait.id === id) { NRAW.wait = null; rej(new Error('kamera neodpověděla')); } }, 20000);
       window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: !!QNATIVE.bayer }, mean ? { mean } : {})); }); }
-  catch (e) { done(); toast((still ? 'Fotka se nepovedla: ' : 'RAW se nepovedl: ') + e.message); if (still) return; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } return; }
-  if (still) {} else if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } // hledáček zpět hned, vyvolání běží mezitím
+  catch (e) { done(); toast((still ? 'Fotka se nepovedla: ' : 'RAW se nepovedl: ') + e.message); if (still || NRAW.shot) return; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } return; }
+  if (still || NRAW.shot) {} else if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } // hledáček zpět hned, vyvolání běží mezitím
   hud('raw', ['VYVOLÁVÁM']);
   try {
     const get = capGet, files = ['jpg', 'hl', 'depth', 'dng'].map(k => r[k]).filter(Boolean);

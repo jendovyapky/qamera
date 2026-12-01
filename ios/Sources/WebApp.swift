@@ -287,7 +287,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let bayer = false // Honza 30. 11.: vždycky ProRAW (RAW bez úprav se střídal podle světla); dřív ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
             _ = isoNow
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
-                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual) { [weak self] result in
+                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual,
+                        shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let r):
