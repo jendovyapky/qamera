@@ -232,6 +232,11 @@ enum FilmParams {
         let ir = or(f["ir"], 0)
         let st = (P["style"] as? [String: Any])?["type"] as? String, sty = st == "dither" || st == "pixel"
         u["uTr"] = 0.0; u["uTrMs"] = [0.0, 0, 0]; u["uTrSs"] = [1.0, 1, 1]; u["uTrMr"] = [0.0, 0, 0]; u["uTrSr"] = [1.0, 1, 1]
+        // masky lokálních úprav (jen nativní appka): P.mask = { subj | sky | bg: { exp, temp, sat, con } }
+        let mk = (P["mask"] as? [String: Any]) ?? [:]
+        func mv(_ n: String) -> [Double] { let m = (mk[n] as? [String: Any]) ?? [:]; return ["exp", "temp", "sat", "con"].map { nz(m[$0], 0) } }
+        let ms = mv("subj"), mkv = mv("sky"), mb = mv("bg")
+        u["uMk"] = (ms + mkv + mb).contains { $0 != 0 } ? 1.0 : 0; u["uMS"] = ms; u["uMK"] = mkv; u["uMB"] = mb
         // co Metal neumí → nil (jako shaderUni)
         if ir != 0 || sty || vflash != 0 || tf > 0 || gv < 1.5 { return nil }
         var r: [String: Any] = ["u": u, "curve": curve]

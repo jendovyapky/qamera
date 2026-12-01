@@ -75,6 +75,7 @@ struct PixelIcon: View {
 /// vlastní pixelové ikony Advanced (12×12): křivka, HSL (barevné body), grading (kolečko)
 enum AdvIcons {
     static let curve = ["", "..........#.", ".........#..", "........#...", ".......#....", "......#.....", ".....#......", "....#.......", "...#........", "..#.........", ".#..........", ""]
+    static let mask = ["", "....####....", "...######...", "...######...", "....####....", ".....##.....", "..########..", ".##########.", ".##########.", ".##########.", ".##########.", ""]
     static let wheel = ["", "....####....", "..##....##..", ".#........#.", ".#...##...#.", "#...####...#", "#...####...#", ".#...##...#.", ".#........#.", "..##....##..", "....####....", ""]
 }
 
@@ -182,6 +183,11 @@ final class DemoModel: ObservableObject {
     @Published var toastUndo = false
     @Published var exporting = false
     @Published var peek: String? { didSet { if peek != oldValue { render() } } }
+    /// masky lokálních úprav (Vision předmět + odhad oblohy), počítají se na pozadí po otevření editoru
+    @Published var masks: LocalMask.Result?
+    @Published var maskSel = DemoModel.ud.string(forKey: "demo.maskSel") ?? "subj" { didSet { Self.ud.set(maskSel, forKey: "demo.maskSel") } }
+    @Published var maskOverlay: UIImage?
+    private var overlayGen = 0
     private var hist: [[String: Any]] = [], fut: [[String: Any]] = []
     private var last: [String: Any]
     weak var canvas: DemoCanvasView?
@@ -206,10 +212,21 @@ final class DemoModel: ObservableObject {
         small = DemoModel.load(file, 320)?.cgImage.map { CIImage(cgImage: $0) }
         aspect = img.map { $0.size.width / max(1, $0.size.height) } ?? 0.75
         Ladeni.log("ukázka editoru v2: \(Int(img?.size.width ?? 0))x\(Int(img?.size.height ?? 0)) film \(film)")
+        let f = file
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let t0 = Date()
+            let r = DemoModel.load(f, 1024)?.cgImage.flatMap { LocalMask.build($0) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                Ladeni.log("masky: \(r?.info ?? "nejdou") \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                self.masks = r
+                if self.maskOn { self.render(); self.scheduleThumbs() }
+            }
+        }
     }
 
     /// originál z galerie appky zmenšený ImageIO (HEIC i JPEG, natočení podle EXIF)
-    static func load(_ url: URL, _ max: Int) -> UIImage? {
+    nonisolated static func load(_ url: URL, _ max: Int) -> UIImage? {
         guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                                                    kCGImageSourceThumbnailMaxPixelSize: max] as CFDictionary) else { return nil }
@@ -236,6 +253,34 @@ final class DemoModel: ObservableObject {
     func setGrade(_ k: String, _ v: [Double]) { var g = grade; g[k] = v; P["grade"] = g; render() }
     var curve: [String: [[Double]]] { (P["curve"] as? [String: [[Double]]]) ?? ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]] }
     func setCurve(_ pts: [[Double]]) { var c = curve; c[curveCh] = pts; P["curve"] = c; render() }
+
+    static let maskNames = ["subj": "Předmět", "sky": "Obloha", "bg": "Pozadí"]
+    var mask: [String: [String: Double]] { (P["mask"] as? [String: [String: Double]]) ?? [:] }
+    func maskVal(_ m: String, _ k: String) -> Double { mask[m]?[k] ?? 0 }
+    func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a; render() }
+    var maskOn: Bool { mask.values.contains { $0.values.contains { $0 != 0 } } }
+    func maskChanged(_ m: String) -> Bool { (mask[m] ?? [:]).values.contains { $0 != 0 } }
+    func maskFound(_ m: String) -> Bool { guard let r = masks else { return false }; return m == "sky" ? r.sky > 0 : r.subj > 0.003 }
+    /// maska v ořezu (jako zdroj) pro shader
+    func maskFor(_ w: Double, _ h: Double) -> CIImage? { masks.map { CropMath.apply($0.image, crop, w, h) } }
+    /// náhled vybrané masky červeně přes fotku (na chvíli po výběru)
+    func flashMask() {
+        guard let r = masks, let src = source else { return }
+        overlayGen += 1; let g = overlayGen
+        let (w, h) = outSize(Int(src.extent.width), Int(src.extent.height), 900)
+        let sel = maskSel, bg = sel == "bg"
+        let vx: CGFloat = sel == "sky" ? 0 : (bg ? -1 : 1), vy: CGFloat = sel == "sky" ? 1 : 0, b: CGFloat = bg ? 1 : 0
+        func row(_ k: CGFloat) -> CIVector { CIVector(x: vx * k, y: vy * k, z: 0, w: 0) }
+        let col = r.image.applyingFilter("CIColorMatrix", parameters: ["inputRVector": row(0.55), "inputGVector": row(0.14), "inputBVector": row(0.11), "inputAVector": row(0.55),
+                                                                      "inputBiasVector": CIVector(x: b * 0.55, y: b * 0.14, z: b * 0.11, w: b * 0.55)])
+        let im = CropMath.apply(col, crop, Double(w), Double(h))
+        guard let cg = bctx.createCGImage(im, from: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { maskOverlay = UIImage(cgImage: cg) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+            guard let self, g == self.overlayGen else { return }
+            withAnimation(.easeOut(duration: 0.5)) { self.maskOverlay = nil }
+        }
+    }
 
     // MARK: ořez (stejná čísla jako web: P.crop = { ar, s, x, y, rot })
     static let rotP = DemoParam(id: "rot", label: "Narovnání", icon: "level", min: -45, max: 45, step: 0.5, def: 0)
@@ -319,7 +364,8 @@ final class DemoModel: ObservableObject {
     /// reset jen aktuální sekce (jako web), vratné přes Zpět
     func resetSection() {
         let what: String
-        if adv != nil { P["curve"] = ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]]; P["hsl"] = Array(repeating: [0.0, 0, 0], count: 8); P["grade"] = ["sh": [0.0, 0], "mid": [0.0, 0], "hi": [0.0, 0]]; what = "Advanced" }
+        if adv == "mask" { P["mask"] = [String: [String: Double]](); what = "Masky" }
+        else if adv != nil { P["curve"] = ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]]; P["hsl"] = Array(repeating: [0.0, 0, 0], count: 8); P["grade"] = ["sh": [0.0, 0], "mid": [0.0, 0], "hi": [0.0, 0]]; what = "Advanced" }
         else if tab == 0 { P["film"] = "NONE"; P["str"] = 1.0; what = "Film" }
         else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def } }; what = "Úpravy" }
         else if tab == 2 { P["crop"] = ["ar": 0.0, "s": 1, "x": 0, "y": 0, "rot": 0]; what = "Ořez" }
@@ -348,7 +394,7 @@ final class DemoModel: ObservableObject {
         let sz = canvas.pixelSize
         var p = P; if let f = peek { p["film"] = f }
         if let m = Self.swiftUni(p, Int(sz.width), Int(sz.height)) { // hodnoty shaderu ve Swiftu (bez webu)
-            canvas.draw(m, crop: crop); busy = false
+            canvas.draw(m, crop: crop, mask: masks?.image); busy = false
             checkWeb(p, m, Int(sz.width), Int(sz.height))
             if dirty { dirty = false; render() }
             return
@@ -356,7 +402,7 @@ final class DemoModel: ObservableObject {
         guard let uni else { busy = false; Ladeni.log("ukázka editoru: tohle nastavení Swift neumí a web není"); return }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
-            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop) }
+            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop, mask: self.masks?.image) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
             self.busy = false
             if self.dirty { self.dirty = false; self.render() }
@@ -405,7 +451,7 @@ final class DemoModel: ObservableObject {
                 guard g == self.thumbGen else { return }
                 var p = self.P; p["film"] = f.id
                 guard let u = await self.uniAsync(p, tw, th), g == self.thumbGen else { continue }
-                if let im = self.off.image(src, u, tw, th) { self.thumbs[f.id] = im }
+                if let im = self.off.image(src, u, tw, th, mask: self.masks?.image) { self.thumbs[f.id] = im }
             }
         }
     }
@@ -418,7 +464,7 @@ final class DemoModel: ObservableObject {
             defer { self.exporting = false }
             guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
             let (w, h) = self.outSize(cg.width, cg.height, 4096)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true),
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h))),
                   let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
             do { try jd.write(to: url) } catch { self.say("Export se nepovedl"); return }
@@ -433,7 +479,7 @@ final class DemoModel: ObservableObject {
         Task { @MainActor in
             guard let src = self.source else { return }
             let (w, h) = self.outSize(Int(src.extent.width), Int(src.extent.height), 2048)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true) else { return }
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h))) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im }
         }
     }
@@ -489,7 +535,7 @@ enum CropMath {
 
 final class OffRenderer {
     private let fs = FilmShader()
-    func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false) -> UIImage? {
+    func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false, mask: CIImage? = nil) -> UIImage? {
         guard let fs else { return nil }
         fs.configure(uni)
         guard fs.ready else { return nil }
@@ -498,7 +544,7 @@ final class OffRenderer {
         guard let out = fs.gpu.dev.makeTexture(descriptor: td), let cb = fs.gpu.queue.makeCommandBuffer() else { return nil }
         var fail: String?
         let exc = QCatch.run {
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(w, h)) + 1, out: out, cb: cb, still: still) }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(w, h)) + 1, out: out, cb: cb, still: still, mask: mask) }
             catch { fail = error.localizedDescription }
         }
         if let m = exc ?? fail { Ladeni.log("ukázka editoru CHYBA kreslení: \(m)"); return nil }
@@ -543,15 +589,16 @@ final class DemoCanvasView: UIView {
         if p.width > 2, p != lastSize { lastSize = p; ml.drawableSize = p; onLayout?() }
     }
 
-    func draw(_ uni: [String: Any], crop: [String: Double]) {
+    func draw(_ uni: [String: Any], crop: [String: Double], mask: CIImage? = nil) {
         guard let fs, let src0 = source, ml.drawableSize.width > 2 else { return }
         let src = CropMath.apply(src0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height))
+        let mk = mask.map { CropMath.apply($0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height)) }
         fs.configure(uni)
         guard fs.ready else { return }
         var fail: String?
         let exc = QCatch.run {
             guard let d = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb) } catch { fail = error.localizedDescription; return }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb, mask: mk) } catch { fail = error.localizedDescription; return }
             cb.present(d)
             cb.commit()
         }
@@ -633,6 +680,7 @@ struct DemoView: View {
                 Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             }
             if model.tab == 2 { CropGrid().allowsHitTesting(false).transition(.opacity) }
+            if let mo = model.maskOverlay { Image(uiImage: mo).resizable().aspectRatio(contentMode: .fill).allowsHitTesting(false).transition(.opacity) }
             if let f = model.peek {
                 Text(f).font(QFont.pixel(11)).foregroundStyle(QC.amber).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
                     .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
@@ -658,7 +706,7 @@ struct DemoView: View {
         switch model.tab {
         case 0: return 186
         case 2: return 156
-        case 1: return model.adv == "grade" ? 176 : model.adv != nil ? 214 : 156
+        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? 238 : model.adv != nil ? 214 : 156
         default: return 70
         }
     }
@@ -795,6 +843,7 @@ struct DemoView: View {
                     chip(on: false, dotOn: curveChanged, label: "Křivka") { PixelIcon(rows: AdvIcons.curve, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("curve") }.id("curve")
                     chip(on: false, dotOn: model.hsl.contains { $0.contains { abs($0) > 1e-6 } }, label: "HSL") { HslIcon(on: false) } tap: { openAdv("hsl") }.id("hsl")
                     chip(on: false, dotOn: model.grade.values.contains { ($0.count > 1 ? $0[1] : 0) > 1e-6 }, label: "Grading") { PixelIcon(rows: AdvIcons.wheel, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("grade") }.id("grade")
+                    chip(on: false, dotOn: model.maskOn, label: "Masky") { PixelIcon(rows: AdvIcons.mask, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("mask"); model.flashMask() }.id("mask")
                 }
                 .padding(.horizontal, 12)
             }
@@ -1001,7 +1050,7 @@ struct AdvPanel: View {
                     PixelIcon("back", px: 1.5, color: QC.fg.opacity(0.8)).frame(width: 36, height: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
-                Text(kind == "curve" ? "KŘIVKA" : kind == "hsl" ? "HSL · \(DemoModel.hslNames[model.hslSel].uppercased())" : "GRADING")
+                Text(kind == "curve" ? "KŘIVKA" : kind == "hsl" ? "HSL · \(DemoModel.hslNames[model.hslSel].uppercased())" : kind == "mask" ? "MASKY · \((DemoModel.maskNames[model.maskSel] ?? "").uppercased())" : "GRADING")
                     .font(QFont.pixel(11)).foregroundStyle(QC.fg)
                 Spacer()
                 if kind == "curve" {
@@ -1012,6 +1061,7 @@ struct AdvPanel: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         if kind == "curve" { model.setCurve([[0, 0], [1, 1]]) }
                         else if kind == "hsl" { for j in 0..<3 { model.setHsl(model.hslSel, j, 0) } }
+                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con"] { model.setMask(model.maskSel, k, 0) } }
                         else { for k in ["sh", "mid", "hi"] { model.setGrade(k, [0, 0]) } }
                     }
                     model.commit()
@@ -1025,10 +1075,52 @@ struct AdvPanel: View {
             switch kind {
             case "curve": CurveEditor(model: model).padding(.horizontal, 16)
             case "hsl": hsl
+            case "mask": maskPanel
             default: GradeWheels(model: model).padding(.horizontal, 16)
             }
             Spacer(minLength: 0)
         }
+    }
+    static let maskRows: [(String, String, Double)] = [("exp", "Expozice", 2), ("temp", "Teplota", 1), ("sat", "Sytost", 1), ("con", "Kontrast", 1)]
+    static func maskText(_ k: String, _ v: Double) -> String {
+        if k == "exp" { return (v > 0.004 ? "+" : v < -0.004 ? "−" : "") + String(format: "%.2f", abs(v)).replacingOccurrences(of: ".", with: ",") }
+        let i = Int((v * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0"
+    }
+    /// Masky: Předmět / Obloha / Pozadí, pod tím lokální Expozice / Teplota / Sytost / Kontrast
+    private var maskPanel: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                ForEach(["subj", "sky", "bg"], id: \.self) { m in maskBtn(m) }
+            }
+            .padding(.horizontal, 16)
+            ForEach(Self.maskRows, id: \.0) { row in
+                let k = row.0
+                QRangeRow(label: row.1, value: model.maskVal(model.maskSel, k), min: -row.2, max: row.2, def: 0,
+                          text: { Self.maskText(k, $0) },
+                          set: { model.setMask(model.maskSel, k, $0) }, end: { model.commit() })
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+    private func maskBtn(_ m: String) -> some View {
+        let on = m == model.maskSel, ok = model.masks == nil || model.maskFound(m)
+        return Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.maskSel = m }
+            UISelectionFeedbackGenerator().selectionChanged()
+            if model.masks == nil { model.say("Hledám předmět a oblohu…") }
+            else if !model.maskFound(m) { model.say(m == "sky" ? "Obloha na fotce nenalezena" : "Předmět na fotce nenalezen") }
+            model.flashMask()
+        } label: {
+            VStack(spacing: 3) {
+                Text((DemoModel.maskNames[m] ?? m).uppercased()).font(QFont.pixel(10))
+                    .foregroundStyle(on ? QC.amber : ok ? QC.fg.opacity(0.85) : QC.mute)
+                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .qGlass(Capsule(), interactive: true)
+                Circle().fill(model.maskChanged(m) ? QC.amber : .clear).frame(width: 4, height: 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
     private var hsl: some View {
         VStack(spacing: 6) {

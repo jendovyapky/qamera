@@ -73,6 +73,10 @@ using namespace metal;
 #define uHE U[119]
 #define uDirA U[120]
 #define uZeb U[121]
+#define uMk U[122]
+#define uMS float4(U[123], U[124], U[125], U[126])
+#define uMK float4(U[127], U[128], U[129], U[130])
+#define uMB float4(U[131], U[132], U[133], U[134])
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -163,7 +167,7 @@ float3 lookOf(float3 s, float2 vUv, constant float* U, texture3d<float> lut, flo
     return clamp(mix(c, f, uStr), float3(0.0), float3(1.0)); }
 
 fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], texture2d<float> tex [[texture(0)]], texture2d<float> curve [[texture(1)]],
-                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]]) {
+                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]], texture2d<float> mkT [[texture(5)]]) {
     float2 vUv = in.uv, q = vUv - 0.5;
     float2 uv = q * uCover / uZoom + 0.5;
     float2 tsz0 = float2(tex.get_width(), tex.get_height());
@@ -177,6 +181,13 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     if (uShad != 0.0 || uHil != 0.0) { float3 bc = pow(max(tex.sample(SM, uv, level(max(0.0, log2(tsz0.y * 0.012)))).rgb, float3(0.0)), float3(2.2));
         if (uFV > 1.5) bc = unShoulder(bc); gShL = log2(max(luma(bc * exp2(uExp)), 1e-5) / 0.18); }
     lin *= float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22);
+    /* masky (jen nativní editor): lokální expozice / teplota / sytost / kontrast na světle scény před filmem – jako upravit scénu před focením.
+       R = předmět, G = obloha, pozadí = 1 − předmět; masky se sčítají (jako Lightroom) */
+    if (uMk > 0.5) { float4 mk = mkT.sample(SM, uv); float ws = mk.r, wk = mk.g, wb = 1.0 - mk.r;
+        float4 a = uMS * ws + uMK * wk + uMB * wb;
+        lin *= exp2(a.x) * float3(1.0 + a.y * 0.22, 1.0, 1.0 - a.y * 0.22);
+        float ml = luma(lin); lin = max(float3(ml) + (lin - float3(ml)) * (1.0 + a.z), float3(0.0));
+        if (a.w != 0.0) { float pv = 0.18 * exp2(uExp); lin = pv * pow(max(lin, float3(1e-6)) / pv, float3(1.0 + a.w * 0.5)); } }
     if (uFV < 1.5) lin = shTone(lin, U, gShL);
     lin *= uLF;
     if (uPol > 0.0) { float sk = ss(0.04, 0.3, (lin.b - max(lin.r, lin.g)) / (lin.b + 0.02)); lin *= mix(float3(1.0), float3(0.48, 0.56, 0.78), sk * uPol);
