@@ -397,7 +397,7 @@ html.mvf #camCanvas{visibility:hidden}
 .qstrip .ch{justify-content:center;gap:6px;position:relative;z-index:1;padding:0 8px;margin:0 -8px;height:44px;font:16px/16px var(--f-px);letter-spacing:0;color:inherit}
 .qstrip .ch>span{display:block;height:16px;transform:translateY(var(--ty,0px))}
 .qstrip .ch>span:last-child{margin-right:-2px}
-.qstrip .px.pt{shape-rendering:crispEdges;flex:none;display:block;fill:currentColor;filter:none}
+.px.qpt{shape-rendering:crispEdges;flex:none;display:block;fill:currentColor;filter:none;padding:0}
 .qstrip .ch .tw{font:16px/16px var(--f-px);letter-spacing:0}
 .qstrip .ch.tg.no>*{opacity:.38}
 .qstrip .ch.tg.wait>*{opacity:.55}
@@ -592,6 +592,7 @@ html.mvf #camCanvas{visibility:hidden}
 .fx button .px{color:#8d847a}
 .fx button.on{border-color:rgba(255,196,61,.4)}
 .fx button.on .px{color:var(--amber);filter:var(--glow)}
+.fx button{position:relative}.fx .fx-x{position:absolute;top:-7px;right:-7px;width:22px;height:22px;display:block;z-index:2;transition:transform .14s cubic-bezier(.2,.8,.2,1)}.fx .fx-x::before{content:'';position:absolute;inset:-8px}.fx .fx-x:active{transform:scale(.88)}.fx .fx-x svg{width:22px;height:22px;display:block;shape-rendering:crispEdges}
 .fx button em{font-style:normal;font-family:var(--f-mono);font-size:8.5px;color:var(--dim);letter-spacing:.08em}
 .fsview{position:absolute;inset:0;z-index:85;background:#000;display:grid;place-items:center;touch-action:none}
 .fsview canvas{display:block;max-width:100%;max-height:100%}
@@ -2904,7 +2905,7 @@ const QSIS = {
   'HEDVÁBÍ': ['.##...##.', '#..#.#..#', '.........', '.##...##.', '#..#.#..#'] };
 function QSI(nm) { const rows = QSIS[nm]; if (!rows) return ''; const w = rows[0].length, h = rows.length; let q = '';
   rows.forEach((row, y) => [...row].forEach((c, x) => { if (c === '#') q += `M${x} ${y}h1v1h-1z`; }));
-  return `<svg class="px pt" viewBox="0 0 ${w} ${h}" style="width:${w * 2}px;height:${h * 2}px" aria-hidden="true"><path d="${q}"/></svg>`; }
+  return `<svg class="px qpt" viewBox="0 0 ${w} ${h}" style="width:${w * 2}px;height:${h * 2}px" aria-hidden="true"><path d="${q}"/></svg>`; }
 const CAM_MODES = ['DOUBLE', 'HALF', 'FOTO', 'KLIP', 'DLOUHÁ'];
 const camModes = () => CAM_MODES.filter(m => m !== 'KLIP' || (window.QNATIVE && QNATIVE.clip));
 function camMode() { return S.dbl ? 'DOUBLE' : S.fmt === 'half' ? 'HALF' : S.nclip && window.QNATIVE && QNATIVE.clip ? 'KLIP' : S.timeIdx > 0 ? 'DLOUHÁ' : 'FOTO'; }
@@ -4335,12 +4336,18 @@ function setTab(t, quiet) {
     const fx = [['lidar', 'LiDAR', 'lidar'], ['depth', 'Hloubka', 'depth'], ['double', 'Double', 'double'], ['dither', 'Dither', 'dither'],
       ['pixel', 'Pixel art', 'pixel'], ['frame', 'Rám', 'frame'], ['recipe', 'Recepty', 'recipe'], ['blob', 'Blob karta', 'blob']]; // co jde nastavit v Úpravách, tady není
     const st = S.P.style && S.P.style.type, on = k => (k === 'glowfx' && (S.P.glow ?? 0) > .45) || (k === 'sharp' && S.P.sharp) || (k === 'scan' && S.P.tr) || (k === 'double' && S.P.dx && S.P.dx.other) || (k === 'dither' && st === 'dither') || (k === 'pixel' && st === 'pixel') || (k === 'frame' && S.P.frame) || (k === 'lidar' && S.P.lidar) || (k === 'depth' && S.P.depth) || (k === 'date' && S.P.date);
-    p.innerHTML = `<div class="fx hs" id="fxRow">${fx.map(([k, l, ic, e]) => `<button data-fx="${k}" class="${on(k) ? 'on' : ''}">${iconSVG(ic)}${l}${e ? `<em>${e}</em>` : ''}</button>`).join('')}</div>`;
+    p.innerHTML = `<div class="fx hs" id="fxRow">${fx.map(([k, l, ic, e]) => `<button data-fx="${k}" class="${on(k) ? 'on' : ''}">${iconSVG(ic)}${l}${e ? `<em>${e}</em>` : ''}${on(k) && FXRM.includes(k) ? `<span class="fx-x" data-rm="${k}" role="button" aria-label="Vypnout ${l}">${PXX}</span>` : ''}</button>`).join('')}</div>`;
     hscroll($('#fxRow'));
-    $$('[data-fx]', p).forEach(b => b.onclick = () => fxClick(b));
+    $$('[data-fx]', p).forEach(b => b.onclick = e => { const x = e.target.closest('.fx-x'); if (x) { e.stopPropagation(); buzz(8); fxRemove(x.dataset.rm); return; } fxClick(b); });
   }
   panelAnim(p); sizePanel(quiet);
 }
+const PXX = (() => { const O = [[3, 7], [1, 9], [1, 9], [0, 10], [0, 10], [0, 10], [0, 10], [0, 10], [1, 9], [1, 9], [3, 7]], In = { 1: [3, 7], 2: [2, 8], 3: [1, 9], 4: [1, 9], 5: [1, 9], 6: [1, 9], 7: [1, 9], 8: [2, 8], 9: [3, 7] };
+  const X = new Set(); for (let d = 3; d <= 7; d++) { X.add(d + ',' + d); X.add((10 - d) + ',' + d); } let q = '';
+  O.forEach(([a, b], y) => { for (let x = a; x <= b; x++) { let f = '#14110f'; const iy = In[y]; if (iy && x >= iy[0] && x <= iy[1]) f = X.has(x + ',' + y) ? '#14110f' : (x + y >= 15 && (x + y) % 2 ? '#c4b9a9' : '#f1ebe1'); q += `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${f}"/>`; } });
+  return `<svg viewBox="0 0 11 11" aria-hidden="true">${q}</svg>`; })();
+const FXRM = ['lidar', 'depth', 'double', 'dither', 'pixel', 'frame'];
+function fxRemove(k) { if (k === 'lidar') S.P.lidar = null; if (k === 'double') S.P.dx = null; if (k === 'dither' || k === 'pixel') S.P.style = null; if (k === 'frame') S.P.frame = null; if (k === 'depth') { S.P.depth = null; stopPar(); } if (k === 'date') S.P.date = null; S.fxOpen = null; dxChanged(); layoutEditor(); commit(); setTab('fx', true); }
 function fxClick(b) {
   const k = b.dataset.fx;
   if (['double', 'dither', 'pixel', 'frame', 'depth', 'date', 'lidar'].includes(k)) { openFx(k); return; }
@@ -4401,7 +4408,7 @@ function renderFxPanel(p) {
       <label class="srow"><span>Prostor</span><input type="range" id="fxPad" min="0" max="60" value="${Math.round((1 - fo.pad) * 100)}" data-def="28"><output>${Math.round((1 - fo.pad) * 100)}</output></label>`; }
   p.innerHTML = `<div class="fxp"><div class="fxh"><button class="ib" id="fxBack" aria-label="Zpět na efekty">${iconSVG('back')}</button><b>${name}</b><button class="off" id="fxOff">Vypnout</button></div>${body}</div>`;
   $('#fxBack').onclick = closeFx;
-  $('#fxOff').onclick = () => { if (k === 'lidar') S.P.lidar = null; if (k === 'double') S.P.dx = null; if (k === 'dither' || k === 'pixel') S.P.style = null; if (k === 'frame') S.P.frame = null; if (k === 'depth') { S.P.depth = null; stopPar(); } if (k === 'date') S.P.date = null; S.fxOpen = null; dxChanged(); layoutEditor(); commit(); setTab('fx', true); };
+  $('#fxOff').onclick = () => fxRemove(k);
   const rng = (id, f) => { const i = $(id); if (!i) return; paintRange(i); i.oninput = () => { i.nextElementSibling.textContent = i.value; paintRange(i); f(+i.value); }; i.onchange = commit; };
   if (k === 'double') { const dx = S.P.dx;
     $('#fxPick').onclick = dxPickGallery;
@@ -4489,7 +4496,9 @@ function refineDepth(d, mc) { const W = d.width, H = d.height, n = W * H;
   const dp = d.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H), D = new Float32Array(n), M = new Float32Array(n);
   for (let i = 0; i < n; i++) D[i] = dp.data[i * 4] / 255;
   const t = mk(W, H), tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(mc, 0, 0, W, H); const mp = tg.getImageData(0, 0, W, H).data; freeCanvas(t);
-  let a = 0; for (let i = 0; i < n; i++) { M[i] = mp[i * 4] / 255; a += M[i]; } a /= n;
+  for (let i = 0; i < n; i++) M[i] = mp[i * 4] / 255;
+  { const Ms = boxBlurA(M, W, H, Math.max(2, Math.round(Math.max(W, H) * .008))); for (let i = 0; i < n; i++) { const v = clamp((Ms[i] - .3) / .4, 0, 1); M[i] = v * v * (3 - 2 * v); } }
+  let a = 0; for (let i = 0; i < n; i++) a += M[i]; a /= n;
   if (a < .004 || a > .85) return null;
   const ins = []; for (let i = 0; i < n; i += 2) if (M[i] > .5) ins.push(D[i]); if (ins.length < 8) return null; ins.sort((x, y) => x - y); const pD = ins[ins.length >> 1];
   const r = Math.max(2, Math.round(Math.max(W, H) * .04)), B = new Float32Array(n); for (let i = 0; i < n; i++) B[i] = M[i] > .08 ? 1 : 0;
