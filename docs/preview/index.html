@@ -1772,10 +1772,6 @@ let natAudioOn = null; function natAudio() { if (CAM.switching && !CAM.nat) retu
 function natStop() { if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' }); CAM.nat = false; }
 // ťuknutí do hledáčku = ostření a expozice na to místo (x, y 0…1 v obraze)
 function natFocus(x, y, lock) { if (CAM.nat && CAM.live) natPost({ kind: 'ncam', op: 'focus', x: clamp(x, 0, 1), y: clamp(y, 0, 1), lock: !!lock }); }
-/* ostření tahem po hledáčku jako kroužek / myš: bez setrvačnosti (pustíš = stojí), rychlý tah = velký posun, pomalý = jemné doostření */
-const FRING = { acc: 0, raf: 0 };
-function focusRing(ddx, dt) { const v = Math.abs(ddx) / Math.max(dt, 4), g = .0006 + .0034 * Math.min(1, Math.max(0, (v - .15) / 1.35)) ** 1.4; // na px: pomalu ~1700 px na celý rozsah, rychle ~250 px
-  FRING.acc += ddx * g; if (!FRING.raf) FRING.raf = requestAnimationFrame(() => { FRING.raf = 0; const d = FRING.acc; FRING.acc = 0; if (Math.abs(d) > 1e-5) natPost({ kind: 'ncam', op: 'focusBy', d }); }); }
 function liveOff() { liveStop(); CAM.live = false; CAM.deviceId = null; CAM.ultra = false; CAM.tele = 0; LIVE.w = 480; LIVE.h = 640; LIVE.canvas = mk(480, 640); updLive(); }
 function updLive() { $('#liveBtn').hidden = CAM.live || !store.get('cam', false) && !store.get('camAsked', false); $('#camPill').hidden = CAM.live || store.get('camAsked', false); }
 async function setTorch(on) { if (!CAM.track || !CAM.caps.torch) return false; try { await CAM.track.applyConstraints({ advanced: [{ torch: on }] }); return true; } catch { return false; } }
@@ -5821,18 +5817,16 @@ function boot2(h) {
     toast(['Světelné stopy: světla se sčítají', 'Rozmazání pohybu: průměr snímků', 'Voda / hedvábí: průměr + ostřejší statické části'][S.slowMode]); };
   (() => { const vf = $('#vf'), pts = new Map(); let d0 = 0, z0 = 1, moved = false;
     /* jeden prst: nahoru/dolů = EV (zaklapne na nule), doprava = dlouhá expozice od AUTO až po 15 s */
-    let sx = 0, sy = 0, ev0 = 0, ti0 = 0, axis = null, lpT = 0, lp = false, lx = 0, lt = 0;
+    let sx = 0, sy = 0, ev0 = 0, ti0 = 0, axis = null, lpT = 0, lp = false;
     const vfPt = e => { const r = vf.getBoundingClientRect(), u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height, fa = CAM.video.videoWidth / CAM.video.videoHeight, va = r.width / r.height; // bod v celém snímku (hledáček = výřez podle formátu a zoomu)
       return [.5 + (u - .5) * (va > fa ? 1 : va / fa) / S.zoom, .5 + (v - .5) * (va > fa ? fa / va : 1) / S.zoom]; };
     const showFocus = (e, keep) => { const r = vf.getBoundingClientRect(), sc = r.width / vf.offsetWidth, f = $('#focus'); f.classList.remove('lock');
       f.style.left = (e.clientX - r.left) / sc + 'px'; f.style.top = (e.clientY - r.top) / sc + 'px'; spring(1.5, 1, v => { f.style.transform = `scale(${v})`; f.style.opacity = 1; }, { k: 300, c: 18, onDone: () => setTimeout(() => f.style.opacity = 0, 700) }); if (keep) f.classList.add('lock'); };
-    const ringOk = () => CAM.nat && CAM.live && camMode() !== 'DLOUHÁ';
-    vf.addEventListener('pointerdown', e => { if (e.target.closest('button,.pill,.qevr')) return; vf.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; axis = null; sx = e.clientX; sy = e.clientY; ev0 = S.ev; ti0 = S.timeIdx; lx = e.clientX; lt = e.timeStamp; lp = false; clearTimeout(lpT);
+    vf.addEventListener('pointerdown', e => { if (e.target.closest('button,.pill,.qevr')) return; vf.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; axis = null; sx = e.clientX; sy = e.clientY; ev0 = S.ev; ti0 = S.timeIdx; lp = false; clearTimeout(lpT);
       if (pts.size === 1 && CAM.nat && CAM.live && CAM.video && CAM.video.videoWidth) { const e0 = { clientX: e.clientX, clientY: e.clientY }; lpT = setTimeout(() => { if (moved || pts.size !== 1) return; lp = true; showFocus(e0, true); buzz(14); const [x, y] = vfPt(e0); natFocus(x, y, true); }, 550); } // podržení = zaostřit a zamknout
       if (pts.size === 2) { const [a, b] = [...pts.values()]; d0 = Math.hypot(a[0] - b[0], a[1] - b[1]); z0 = S.zoom; } });
     vf.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { moved = true; axis = 'z'; const [a, b] = [...pts.values()]; S.zoom = clamp(z0 * Math.hypot(a[0] - b[0], a[1] - b[1]) / d0, 1, 5); zoomApi.sync(); syncZoomBtns(); return; }
-      const dx = e.clientX - sx, dy = sy - e.clientY; if (!axis && Math.hypot(dx, dy) > 12) { axis = Math.abs(dy) > Math.abs(dx) ? 'y' : ringOk() ? 'f' : 'x'; clearTimeout(lpT); lx = e.clientX; lt = e.timeStamp; } if (!axis || axis === 'z' || lp) return; moved = true;
-      if (axis === 'f') { focusRing(e.clientX - lx, e.timeStamp - lt); lx = e.clientX; lt = e.timeStamp; return; }
+      const dx = e.clientX - sx, dy = sy - e.clientY; if (!axis && Math.hypot(dx, dy) > 12) { axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x'; clearTimeout(lpT); } if (!axis || axis === 'z' || lp) return; moved = true;
       if (axis === 'y') { const raw = ev0 + dy / 60, v = Math.abs(raw) < .3 ? 0 : Math.round(clamp(raw, -3, 3) * 3) / 3; if (v !== S.ev) { const cross = (S.ev === 0) !== (v === 0); S.ev = v; evApi.sync(); updLcd(); buzz(cross ? 14 : 3); } hud('ev'); }
       else { const i = clamp(ti0 + Math.round(dx / 40), 0, TIME_STOPS.length - 1); if (i !== S.timeIdx) { const cross = (S.timeIdx === 0) !== (i === 0); S.timeIdx = i; timApi.set(i); camLongSwipe(); updLcd(); buzz(cross ? 14 : 4); } hud('t'); } });
     vf.addEventListener('pointerup', e => { pts.delete(e.pointerId); clearTimeout(lpT); if (axis === 'x' || axis === 'y') hud(null); if (lp) { lp = false; return; } if (moved || e.target.closest('button,.pill,.qevr')) return; const r = vf.getBoundingClientRect();
