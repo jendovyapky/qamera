@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir -p ios/Fonts
           # bez prohlížečového User-Agentu vrací Google Fonts odkazy na TTF
-          curl -s -A "curl" "https://fonts.googleapis.com/css2?family=Silkscreen&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600" -o fonts.css || true
+          curl -s -A "curl" "https://fonts.googleapis.com/css2?family=Silkscreen&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Doto:wght@900" -o fonts.css || true
           i=0; for u in $(grep -o "https://fonts.gstatic.com/[^)]*" fonts.css); do i=$((i+1)); curl -s -L "$u" -o "ios/Fonts/f$i.ttf" || true; done
           ls -la ios/Fonts
 

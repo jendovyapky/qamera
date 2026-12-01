@@ -4307,7 +4307,7 @@ const capName = u => String(u).replace(/^\/__cap\//, '');
 const NDEMO = { ph: null };
 function nativeDemo(ph) { const f = ph.blob; if (!isRef(f)) { toast('Fotka se ještě ukládá, zkus to za chvilku'); return; }
   NDEMO.ph = ph; try { if (!util.e || util.e.dead) utilReset(); util.e.setSource(ph.src); } catch {}
-  const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2 }));
+  const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));
   natPost({ kind: 'demo', file: f.__n, P: JSON.parse(JSON.stringify(ph.P)), films, w: ph.src.width, h: ph.src.height }); }
 window.__qDemoUni = (pj, w, h) => { const ph = NDEMO.ph; if (!ph) return ''; try { if (!util.e || util.e.dead) { utilReset(); util.e.setSource(ph.src); }
     const P = Object.assign(DEF(), JSON.parse(pj)); util.e.hasE = false; const U = shaderUni(util.e, P, w || 1200, h || 1600, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 });

@@ -79,7 +79,7 @@ enum DngExport {
         guard let uni = m["uni"] as? [String: Any], let fs = FilmShader() else { throw QError(message: "Metal tu nejde") }
         fs.configure(uni)
         guard fs.ready else { throw QError(message: "chybí hodnoty filmu") }
-        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: Int(ow), height: Int(oh), mipmapped: false)
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(ow), height: Int(oh), mipmapped: false)
         td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
         guard let out = fs.gpu.dev.makeTexture(descriptor: td), let cb = fs.gpu.queue.makeCommandBuffer() else { throw QError(message: "není paměť na výstup") }
         try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(ow, oh)) + 1, out: out, cb: cb, still: true)
@@ -90,7 +90,7 @@ enum DngExport {
         px.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0) }
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         let cg: CGImage? = px.withUnsafeMutableBytes { p in
-            CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+            CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: srgb, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)?.makeImage()
         }
         guard let cg else { throw QError(message: "obrázek se nepodařilo složit") }
         let jd = NSMutableData()

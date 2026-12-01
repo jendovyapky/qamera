@@ -5,12 +5,14 @@ import QuartzCore
 import CoreImage
 import CoreText
 import ImageIO
+import UniformTypeIdentifiers
 
-/* Ukázka nativního editoru (krok k appce bez webu): fotka z galerie appky jde filmovým shaderem v Metalu (FilmShader – stejný jako
-   hledáček a klip), ovládání je SwiftUI – Liquid Glass (iOS 26+) na tlačítkách, záložkách a listu. Dvě varianty posuvníků na
-   porovnání: A = pravítko Qamery, B = systémový posuvník. Hodnoty shaderu zatím počítá web (__qDemoUni), Hotovo vrátí úpravy webu. */
+/* Ukázka nativního editoru v2 (krok k appce bez webu): rozložení jako webový editor (horní lišta, fotka, velké číslo + pravítko,
+   pásek filmů s náhledy, spodní lišta Filmy / Úpravy / Ořez / Efekty), ovládání v Liquid Glass (iOS 26+). Advanced není přepínač:
+   Křivka, HSL a Grading jsou v Úpravách za oddělovačem a otevřou se v panelu. Fotka jde filmovým shaderem v Metalu (FilmShader –
+   stejný jako hledáček a klip), hodnoty shaderu zatím počítá web (__qDemoUni). ← uloží úpravy webu (__qDemoSave) a zavře. */
 
-// MARK: fonty a ikony
+// MARK: fonty, barvy, ikony
 
 enum QFont {
     private static var done = false
@@ -24,17 +26,18 @@ enum QFont {
             var err: Unmanaged<CFError>?
             if CTFontManagerRegisterFontsForURL(u as CFURL, .process, &err) { n += 1 }
         }
-        Ladeni.log("fonty appky: \(n) (\(UIFont.familyNames.filter { $0.contains("Geist") || $0.contains("Silkscreen") }.joined(separator: ", ")))")
+        Ladeni.log("fonty appky: \(n) (\(UIFont.familyNames.filter { $0.contains("Geist") || $0.contains("Silkscreen") || $0.contains("Doto") }.joined(separator: ", ")))")
     }
-    static func pixel(_ s: CGFloat) -> Font {
-        UIFont.familyNames.contains("Silkscreen") ? .custom("Silkscreen", size: s) : .system(size: s, weight: .bold, design: .monospaced)
-    }
-    static func mono(_ s: CGFloat, _ w: Font.Weight = .medium) -> Font {
-        UIFont.familyNames.contains("Geist Mono") ? .custom("Geist Mono", size: s).weight(w) : .system(size: s, weight: w, design: .monospaced)
-    }
-    static func text(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font {
-        UIFont.familyNames.contains("Geist") ? .custom("Geist", size: s).weight(w) : .system(size: s, weight: w)
-    }
+    private static func has(_ f: String) -> Bool { UIFont.familyNames.contains(f) }
+    static func pixel(_ s: CGFloat) -> Font { has("Silkscreen") ? .custom("Silkscreen", size: s) : .system(size: s, weight: .bold, design: .monospaced) }
+    static func mono(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { has("Geist Mono") ? .custom("Geist Mono", size: s).weight(w) : .system(size: s, weight: w, design: .monospaced) }
+    static func text(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { has("Geist") ? .custom("Geist", size: s).weight(w) : .system(size: s, weight: w) }
+    static func dot(_ s: CGFloat) -> Font { has("Doto") ? .custom("Doto", size: s).weight(.black) : .system(size: s, weight: .heavy, design: .monospaced) }
+}
+
+enum QC {
+    static let bg = Color(hex: "#0c0b0a"), fg = Color(hex: "#f3eee6"), mute = Color(hex: "#8d847a"), dim = Color(hex: "#5a534c")
+    static let line = Color(hex: "#2e2a26"), amber = Color(hex: "#ffc43d")
 }
 
 /// Pixelová ikona z webu (ICONS 12×12 nebo QSIS 7 bodů), opticky vycentrovaná v mřížce
@@ -44,7 +47,10 @@ struct PixelIcon: View {
     var px: CGFloat
     var color: Color
     init(_ name: String, small: Bool = false, px: CGFloat? = nil, color: Color = .white) {
-        rows = (small ? PixelIcons.small[name] : PixelIcons.big[name]) ?? []
+        self.init(rows: (small ? PixelIcons.small[name] : PixelIcons.big[name]) ?? [], small: small, px: px, color: color)
+    }
+    init(rows: [String], small: Bool = false, px: CGFloat? = nil, color: Color = .white) {
+        self.rows = rows
         grid = small ? max(7, rows.map { $0.count }.max() ?? 7) : 12
         self.px = px ?? 2
         self.color = color
@@ -54,14 +60,34 @@ struct PixelIcon: View {
         let x0 = cells.map { $0.0 }.min() ?? 0, x1 = cells.map { $0.0 }.max() ?? 0
         let y0 = cells.map { $0.1 }.min() ?? 0, y1 = cells.map { $0.1 }.max() ?? 0
         let gh = grid == 12 ? 12 : 7
-        let ox = (CGFloat(grid) - CGFloat(x1 - x0 + 1)) / 2 - CGFloat(x0), oy = (CGFloat(gh) - CGFloat(y1 - y0 + 1)) / 2 - CGFloat(y0)
+        let ox = ((CGFloat(grid) - CGFloat(x1 - x0 + 1)) / 2).rounded(.down) - CGFloat(x0), oy = ((CGFloat(gh) - CGFloat(y1 - y0 + 1)) / 2).rounded(.down) - CGFloat(y0)
         let p = px
         return Canvas { ctx, _ in
             var path = Path()
-            for (x, y) in cells { path.addRect(CGRect(x: (CGFloat(x) + ox.rounded(.down)) * p, y: (CGFloat(y) + oy.rounded(.down)) * p, width: p, height: p)) }
+            for (x, y) in cells { path.addRect(CGRect(x: (CGFloat(x) + ox) * p, y: (CGFloat(y) + oy) * p, width: p, height: p)) }
             ctx.fill(path, with: .color(color))
         }
         .frame(width: CGFloat(grid) * p, height: CGFloat(gh) * p)
+    }
+}
+
+/// vlastní pixelové ikony Advanced (12×12): křivka, HSL (barevné body), grading (kolečko)
+enum AdvIcons {
+    static let curve = ["", "..........#.", ".........#..", "........#...", ".......#....", "......#.....", ".....#......", "....#.......", "...#........", "..#.........", ".#..........", ""]
+    static let wheel = ["", "....####....", "..##....##..", ".#........#.", ".#...##...#.", "#...####...#", "#...####...#", ".#...##...#.", ".#........#.", "..##....##..", "....####....", ""]
+}
+
+/// HSL ikona: 2×4 barevné „pixely“
+struct HslIcon: View {
+    var on: Bool
+    var body: some View {
+        let cols = DemoModel.hslCols
+        VStack(spacing: 2) {
+            ForEach(0..<2, id: \.self) { r in
+                HStack(spacing: 2) { ForEach(0..<4, id: \.self) { c in Rectangle().fill(cols[r * 4 + c].opacity(on ? 1 : 0.55)).frame(width: 4, height: 4) } }
+            }
+        }
+        .frame(width: 24, height: 24)
     }
 }
 
@@ -82,22 +108,29 @@ extension View {
             self.background(.ultraThinMaterial, in: shape)
         }
     }
+    func qGlow(_ on: Bool, _ r: CGFloat = 4) -> some View { shadow(color: on ? QC.amber.opacity(0.75) : .clear, radius: r) }
+}
+
+// MARK: parametry
+
+struct DemoParam: Identifiable {
+    let id: String, label: String, icon: String, min: Double, max: Double, step: Double, def: Double
+    var film = false   // výchozí hodnota podle filmu (glow)
+    func text(_ v: Double) -> String {
+        if id == "exp" { let r = (v * 100).rounded() / 100; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.2f", abs(r)).replacingOccurrences(of: ".", with: ",") }
+        let r = Int((v * 100).rounded())
+        if min < 0 { return r > 0 ? "+\(r)" : r < 0 ? "−\(-r)" : "0" }
+        return "\(r)"
+    }
 }
 
 // MARK: model
 
-struct DemoParam: Identifiable {
-    let id: String, label: String, icon: String, min: Double, max: Double, step: Double, def: Double
-    func text(_ v: Double) -> String {
-        if id == "exp" { let r = (v * 100).rounded() / 100; return (r > 0 ? "+" : r < 0 ? "−" : "±") + String(format: "%.2f", abs(r)).replacingOccurrences(of: ".", with: ",") }
-        if min < 0 { let r = Int((v * 100).rounded()); return r == 0 ? "0" : (r > 0 ? "+\(r)" : "−\(-r)") }
-        return "\(Int((v * 100).rounded()))"
-    }
-}
-
 @MainActor
 final class DemoModel: ObservableObject {
-    struct FilmItem: Identifiable { let id: String; let sub: String; let colors: [Color]; let v2: Bool }
+    struct FilmItem: Identifiable { let id: String; let sub: String; let colors: [Color]; let v2: Bool; let gl: Double }
+    static let hslCols = ["#e8453c", "#f08a2c", "#efd23a", "#4fc25a", "#3cc6c9", "#3a6fe0", "#8a52e0", "#d64bb5"].map { Color(hex: $0) }
+    static let hslNames = ["červená", "oranžová", "žlutá", "zelená", "azurová", "modrá", "fialová", "purpurová"]
     static let adj: [DemoParam] = [
         DemoParam(id: "exp", label: "Expozice", icon: "sun", min: -3, max: 3, step: 0.05, def: 0),
         DemoParam(id: "temp", label: "Teplota", icon: "temp", min: -1, max: 1, step: 0.01, def: 0),
@@ -106,71 +139,131 @@ final class DemoModel: ObservableObject {
         DemoParam(id: "hil", label: "Světla", icon: "hil", min: -1, max: 1, step: 0.01, def: 0),
         DemoParam(id: "shad", label: "Stíny", icon: "shad", min: -1, max: 1, step: 0.01, def: 0),
         DemoParam(id: "sat", label: "Saturace", icon: "blob", min: -1, max: 1, step: 0.01, def: 0),
-        DemoParam(id: "fade", label: "Fade", icon: "depth", min: 0, max: 1, step: 0.01, def: 0),
-        DemoParam(id: "vig", label: "Vignette", icon: "border", min: 0, max: 1, step: 0.01, def: 0.25),
-    ]
-    static let tune: [DemoParam] = [
-        DemoParam(id: "str", label: "Síla", icon: "film", min: 0, max: 1, step: 0.01, def: 1),
         DemoParam(id: "grain", label: "Grain", icon: "grain", min: 0, max: 1.5, step: 0.01, def: 0.5),
         DemoParam(id: "hal", label: "Halation", icon: "halo", min: 0, max: 3, step: 0.02, def: 1),
         DemoParam(id: "bloom", label: "Bloom", icon: "bloom", min: 0, max: 1.5, step: 0.01, def: 0.15),
+        DemoParam(id: "glow", label: "Glow", icon: "mist", min: 0, max: 1.5, step: 0.01, def: 0, film: true),
+        DemoParam(id: "vig", label: "Vignette", icon: "border", min: 0, max: 1, step: 0.01, def: 0.25),
+        DemoParam(id: "fade", label: "Fade", icon: "depth", min: 0, max: 1, step: 0.01, def: 0),
+        DemoParam(id: "sharp", label: "Ostrost", icon: "sharp", min: 0, max: 1.5, step: 0.01, def: 0),
+    ]
+    static let strP = DemoParam(id: "str", label: "Síla filmu", icon: "film", min: 0, max: 1, step: 0.01, def: 1)
+    static let tune: [DemoParam] = [
+        strP,
+        DemoParam(id: "grain", label: "Grain", icon: "grain", min: 0, max: 1.5, step: 0.01, def: 0.5),
+        DemoParam(id: "gsize", label: "Velikost zrna", icon: "grain", min: 0.5, max: 3, step: 0.01, def: 1),
+        DemoParam(id: "hal", label: "Halation", icon: "halo", min: 0, max: 3, step: 0.02, def: 1),
+        DemoParam(id: "bloom", label: "Bloom", icon: "bloom", min: 0, max: 1.5, step: 0.01, def: 0.15),
+        DemoParam(id: "glow", label: "Glow", icon: "mist", min: 0, max: 1.5, step: 0.01, def: 0, film: true),
     ]
 
     let films: [FilmItem]
+    let file: URL
     let original: UIImage?
     let source: CIImage?
+    let small: CIImage?
     let aspect: CGFloat
-    private var base: [String: Any]
-    @Published var film: String
-    @Published var vals: [String: Double] = [:]
-    @Published var tab = 0            // 0 filmy, 1 úpravy
+    @Published var P: [String: Any]
+    @Published var tab = 0            // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
     @Published var param = "exp"
-    @Published var variant = 0        // 0 pravítko Qamery, 1 systémový posuvník
+    @Published var adv: String?       // "curve" / "hsl" / "grade"
+    @Published var curveCh = "rgb"
+    @Published var hslSel = 0
     @Published var before = false
     @Published var tuneOpen = false
-    private var touched = Set<String>()
+    @Published var full: UIImage?
+    @Published var thumbs: [String: UIImage] = [:]
+    @Published var toast: String?
+    @Published var toastUndo = false
+    @Published var exporting = false
+    private var hist: [[String: Any]] = [], fut: [[String: Any]] = []
+    private var last: [String: Any]
     weak var canvas: DemoCanvasView?
     var uni: ((String, Int, Int, @escaping (String?) -> Void) -> Void)?
     var onSave: ((String) -> Void)?
     private var busy = false, dirty = false
+    private let off = OffRenderer()
+    private var thumbGen = 0
 
     init(file: URL, P: [String: Any], films: [[String: Any]]) {
         QFont.register()
-        base = P
-        film = (P["film"] as? String) ?? "P400"
+        self.file = file
+        self.P = P
+        last = P
         self.films = films.map { f in
             FilmItem(id: (f["code"] as? String) ?? "?", sub: (f["sub"] as? String) ?? "",
-                     colors: ((f["c"] as? [String]) ?? []).map { Color(hex: $0) }, v2: (f["v2"] as? Bool) ?? false)
+                     colors: ((f["c"] as? [String]) ?? []).map { Color(hex: $0) }, v2: (f["v2"] as? Bool) ?? false, gl: (f["gl"] as? Double) ?? 0)
         }
-        // originál z galerie appky zmenšený ImageIO (HEIC i JPEG, natočení podle EXIF), nejvýš 2048 px
-        var img: UIImage?
-        if let s = CGImageSourceCreateWithURL(file as CFURL, nil),
-           let cg = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                kCGImageSourceThumbnailMaxPixelSize: 2048] as CFDictionary) { img = UIImage(cgImage: cg) }
+        let img = DemoModel.load(file, 2048)
         original = img
         source = img?.cgImage.map { CIImage(cgImage: $0) }
+        small = DemoModel.load(file, 320)?.cgImage.map { CIImage(cgImage: $0) }
         aspect = img.map { $0.size.width / max(1, $0.size.height) } ?? 0.75
-        for p in Self.adj + Self.tune { vals[p.id] = (P[p.id] as? Double) ?? (P[p.id] as? NSNumber)?.doubleValue ?? p.def }
-        Ladeni.log("ukázka editoru: \(Int(img?.size.width ?? 0))x\(Int(img?.size.height ?? 0)) film \(film)")
+        Ladeni.log("ukázka editoru v2: \(Int(img?.size.width ?? 0))x\(Int(img?.size.height ?? 0)) film \(film)")
     }
 
-    func value(_ k: String) -> Double { vals[k] ?? 0 }
-    func set(_ k: String, _ v: Double) { if vals[k] != v { vals[k] = v; touched.insert(k); render() } }
-    func setFilm(_ c: String) { guard c != film else { tuneOpen = true; return }; film = c; render() }
-    func resetAll() { for p in Self.adj + Self.tune { vals[p.id] = p.def; touched.insert(p.id) }; render() }
-
-    var P: [String: Any] {
-        var p = base
-        for k in touched { p[k] = vals[k] }
-        p["film"] = film
-        return p
+    /// originál z galerie appky zmenšený ImageIO (HEIC i JPEG, natočení podle EXIF)
+    static func load(_ url: URL, _ max: Int) -> UIImage? {
+        guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                   kCGImageSourceThumbnailMaxPixelSize: max] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
-    var json: String {
-        guard let d = try? JSONSerialization.data(withJSONObject: P), let s = String(data: d, encoding: .utf8) else { return "{}" }
+
+    // MARK: hodnoty
+
+    var film: String { (P["film"] as? String) ?? "P400" }
+    var filmItem: FilmItem? { films.first { $0.id == film } }
+    func def(_ p: DemoParam) -> Double { p.film ? (filmItem?.gl ?? 0) : p.def }
+    func value(_ p: DemoParam) -> Double { (P[p.id] as? Double) ?? def(p) }
+    func set(_ p: DemoParam, _ v: Double) { P[p.id] = v; render() }
+    func reset(_ p: DemoParam) { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def }; render(); commit() }
+    func changed(_ p: DemoParam) -> Bool { abs(value(p) - def(p)) > 1e-6 }
+    func setFilm(_ c: String) {
+        guard c != film else { tuneOpen = true; return }
+        P["film"] = c; render(); commit()
+    }
+
+    var hsl: [[Double]] { (P["hsl"] as? [[Double]]) ?? Array(repeating: [0, 0, 0], count: 8) }
+    func setHsl(_ i: Int, _ j: Int, _ v: Double) { var h = hsl; while h.count < 8 { h.append([0, 0, 0]) }; h[i][j] = v; P["hsl"] = h; render() }
+    var grade: [String: [Double]] { (P["grade"] as? [String: [Double]]) ?? ["sh": [0, 0], "mid": [0, 0], "hi": [0, 0]] }
+    func setGrade(_ k: String, _ v: [Double]) { var g = grade; g[k] = v; P["grade"] = g; render() }
+    var curve: [String: [[Double]]] { (P["curve"] as? [String: [[Double]]]) ?? ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]] }
+    func setCurve(_ pts: [[Double]]) { var c = curve; c[curveCh] = pts; P["curve"] = c; render() }
+
+    // MARK: historie
+
+    func commit() {
+        hist.append(last); if hist.count > 60 { hist.removeFirst() }
+        fut = []; last = P
+        scheduleThumbs()
+    }
+    func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs() }
+    func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs() }
+    /// reset jen aktuální sekce (jako web), vratné přes Zpět
+    func resetSection() {
+        let what: String
+        if adv != nil { P["curve"] = ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]]; P["hsl"] = Array(repeating: [0.0, 0, 0], count: 8); P["grade"] = ["sh": [0.0, 0], "mid": [0.0, 0], "hi": [0.0, 0]]; what = "Advanced" }
+        else if tab == 0 { P["film"] = "NONE"; P["str"] = 1.0; what = "Film" }
+        else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def } }; what = "Úpravy" }
+        else { say("Tady zatím není co vracet"); return }
+        render(); commit()
+        say("\(what): vráceno na původní", undo: true)
+    }
+    func say(_ t: String, undo: Bool = false) {
+        toastUndo = undo
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toast = t }
+    }
+
+    var json: String { Self.json(P) }
+    static func json(_ p: [String: Any]) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: p), let s = String(data: d, encoding: .utf8) else { return "{}" }
         return s
     }
 
-    /// hodnoty shaderu z webu → Metal; když se mezitím něco změnilo, hned znovu (posuvník se tak nezahltí)
+    // MARK: kreslení
+
+    /// hodnoty shaderu z webu → Metal; když se mezitím něco změnilo, hned znovu
     func render() {
         guard let canvas, let uni else { return }
         if busy { dirty = true; return }
@@ -178,15 +271,102 @@ final class DemoModel: ObservableObject {
         let sz = canvas.pixelSize
         uni(json, Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
-            if let s, let d = s.data(using: .utf8), let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] { self.canvas?.draw(m) }
+            if let m = Self.parse(s) { self.canvas?.draw(m) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
             self.busy = false
             if self.dirty { self.dirty = false; self.render() }
         }
     }
+    static func parse(_ s: String?) -> [String: Any]? {
+        guard let s, let d = s.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+    }
+    private func uniAsync(_ p: [String: Any], _ w: Int, _ h: Int) async -> [String: Any]? {
+        guard let uni else { return nil }
+        return await withCheckedContinuation { c in uni(Self.json(p), w, h) { c.resume(returning: Self.parse($0)) } }
+    }
+
+    /// náhledy filmů v pásku = aktuální úpravy s každým filmem (po změně s odstupem, starší výpočet se zahodí)
+    func scheduleThumbs() {
+        thumbGen += 1
+        let g = thumbGen
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard g == self.thumbGen, let src = self.small else { return }
+            let tw = 192, th = 240
+            for f in self.films {
+                guard g == self.thumbGen else { return }
+                var p = self.P; p["film"] = f.id
+                guard let u = await self.uniAsync(p, tw, th), g == self.thumbGen else { continue }
+                if let im = self.off.image(src, u, tw, th) { self.thumbs[f.id] = im }
+            }
+        }
+    }
+
+    /// plné rozlišení (≤ 4096) přes stejný shader → JPEG do nabídky sdílení (Uložit obrázek = do Fotek)
+    func export() {
+        guard !exporting else { return }
+        exporting = true
+        Task { @MainActor in
+            defer { self.exporting = false }
+            guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
+            let w = cg.width, h = cg.height
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CIImage(cgImage: cg), u, w, h, still: true),
+                  let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
+            do { try jd.write(to: url) } catch { self.say("Export se nepovedl"); return }
+            Ladeni.log("ukázka editoru: export \(w)x\(h) \(jd.count / 1000) kB")
+            let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            Self.topVC()?.present(av, animated: true)
+        }
+    }
+
+    /// celá obrazovka: vyrenderovaná fotka 2048 px (zoom prsty)
+    func openFull() {
+        Task { @MainActor in
+            guard let src = self.source else { return }
+            let w = Int(src.extent.width), h = Int(src.extent.height)
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(src, u, w, h, still: true) else { return }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im }
+        }
+    }
+
+    static func topVC() -> UIViewController? {
+        var v = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        while let p = v?.presentedViewController { v = p }
+        return v
+    }
 }
 
-// MARK: plátno (Metal)
+// MARK: Metal
+
+/// kreslení mimo obrazovku (náhledy filmů, export, celá obrazovka) – vlastní FilmShader, výsledek UIImage (BGRA → sRGB)
+final class OffRenderer {
+    private let fs = FilmShader()
+    func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false) -> UIImage? {
+        guard let fs else { return nil }
+        fs.configure(uni)
+        guard fs.ready else { return nil }
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        td.usage = [.renderTarget, .shaderRead]; td.storageMode = .shared
+        guard let out = fs.gpu.dev.makeTexture(descriptor: td), let cb = fs.gpu.queue.makeCommandBuffer() else { return nil }
+        var fail: String?
+        let exc = QCatch.run {
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(w, h)) + 1, out: out, cb: cb, still: still) }
+            catch { fail = error.localizedDescription }
+        }
+        if let m = exc ?? fail { Ladeni.log("ukázka editoru CHYBA kreslení: \(m)"); return nil }
+        cb.commit(); cb.waitUntilCompleted()
+        guard cb.status != .error else { return nil }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        px.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0) }
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+        let cg: CGImage? = px.withUnsafeMutableBytes { p in
+            CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info)?.makeImage()
+        }
+        return cg.map { UIImage(cgImage: $0) }
+    }
+}
 
 final class DemoCanvasView: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
@@ -233,7 +413,7 @@ final class DemoCanvasView: UIView {
 }
 
 struct DemoCanvas: UIViewRepresentable {
-    @ObservedObject var model: DemoModel
+    let model: DemoModel
     func makeUIView(context: Context) -> DemoCanvasView {
         let v = DemoCanvasView(frame: .zero)
         v.source = model.source
@@ -253,281 +433,546 @@ struct DemoView: View {
     private let tick = UISelectionFeedbackGenerator()
 
     var body: some View {
-        ZStack {
-            Color(red: 0.047, green: 0.043, blue: 0.039).ignoresSafeArea()
+        ZStack(alignment: .bottom) {
+            QC.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                photo.padding(.horizontal, 12).padding(.top, 10)
-                Spacer(minLength: 8)
-                panel
+                photo.padding(.horizontal, 16).padding(.top, 8)
+                controls.frame(height: 232).padding(.top, 10)
+                Color.clear.frame(height: 78)
             }
+            tabBar.padding(.horizontal, 16).padding(.bottom, 6)
+            if let t = model.toast { toastView(t) }
+            if let im = model.full { FullView(image: im) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $model.tuneOpen) {
-            FilmTuneSheet(model: model).presentationDetents([.height(330), .medium]).presentationDragIndicator(.visible)
+            FilmTuneSheet(model: model).presentationDetents([.height(420), .large]).presentationDragIndicator(.visible)
         }
+        .onAppear { tick.prepare(); model.scheduleThumbs() }
     }
 
+    // ← (uloží a zavře) · ↶ ↷ · reset · export
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button { close() } label: {
-                PixelIcon("x", px: 2).frame(width: 44, height: 44).contentShape(Circle())
+            glassIcon("back") { model.onSave?(model.json); close() }
+            HStack(spacing: 0) {
+                iconBtn("undo") { model.undo() }
+                iconBtn("redo") { model.redo() }
             }
-            .qGlass(Circle(), interactive: true)
-            Picker("Posuvník", selection: $model.variant.animation(.spring(response: 0.4, dampingFraction: 0.85))) {
-                Text("Qamera").tag(0)
-                Text("iOS").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 180)
+            .qGlass(Capsule(), interactive: true)
             Spacer(minLength: 0)
-            Menu {
-                Button("Před / po") { model.before.toggle() }
-                Button("Výchozí úpravy", role: .destructive) { model.resetAll() }
-            } label: {
-                PixelIcon("menu", px: 2).frame(width: 44, height: 44).contentShape(Circle())
+            HStack(spacing: 0) {
+                iconBtn("reset") { model.resetSection() }
+                iconBtn(model.exporting ? "clock" : "share") { model.export() }
             }
-            .qGlass(Circle(), interactive: true)
-            Button { model.onSave?(model.json); close() } label: {
-                Text("HOTOVO").font(QFont.pixel(13)).foregroundStyle(Q.ink).padding(.horizontal, 16).frame(height: 44).contentShape(Capsule())
-            }
-            .qGlass(Capsule(), tint: Q.yellow, interactive: true)
+            .qGlass(Capsule(), interactive: true)
         }
-        .padding(.horizontal, 12).padding(.top, 6)
+        .padding(.horizontal, 16).padding(.top, 4)
+    }
+    private func iconBtn(_ ic: String, _ a: @escaping () -> Void) -> some View {
+        Button { tick.selectionChanged(); a() } label: { PixelIcon(ic, px: 2, color: QC.fg.opacity(0.85)).frame(width: 46, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+    }
+    private func glassIcon(_ ic: String, _ a: @escaping () -> Void) -> some View {
+        Button { tick.selectionChanged(); a() } label: { PixelIcon(ic, px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle()) }
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
     }
 
     private var photo: some View {
-        ZStack {
+        ZStack(alignment: .topTrailing) {
             DemoCanvas(model: model)
             if model.before, let o = model.original {
-                Image(uiImage: o).resizable().aspectRatio(contentMode: .fill)
-                    .overlay(alignment: .topLeading) {
-                        Text("PŘED").font(QFont.pixel(11)).foregroundStyle(.white).padding(.horizontal, 10).frame(height: 26).qGlass(Capsule()).padding(10)
-                    }
-                    .transition(.opacity)
+                Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             }
+            Button { model.openFull() } label: { PixelIcon("expand", px: 1.5, color: QC.fg).frame(width: 38, height: 38).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
+                .padding(10)
         }
         .aspectRatio(model.aspect, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 12, pressing: { p in
             withAnimation(.easeOut(duration: 0.12)) { model.before = p }
         }, perform: {})
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var panel: some View {
-        VStack(spacing: 14) {
-            tabs
+    @ViewBuilder private var controls: some View {
+        switch model.tab {
+        case 0:
+            VStack(spacing: 8) {
+                rulerFor(DemoModel.strP, label: "SÍLA FILMU · \(model.film)")
+                filmStrip
+            }
+            .transition(.move(edge: .leading).combined(with: .opacity))
+        case 1:
             Group {
-                if model.tab == 0 { filmRow.transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity))) }
-                else { adjPanel.transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .trailing).combined(with: .opacity))) }
-            }
-            .frame(height: 150, alignment: .top)
-        }
-        .padding(.bottom, 10)
-    }
-
-    private var tabs: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<2, id: \.self) { i in
-                let on = model.tab == i, t = i == 0 ? "FILMY" : "ÚPRAVY", ic = i == 0 ? "film" : "sliders"
-                Button {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.tab = i }
-                    tick.selectionChanged()
-                } label: {
-                    HStack(spacing: 8) {
-                        PixelIcon(ic, px: 1.5, color: on ? Q.yellow : .white.opacity(0.55))
-                            .shadow(color: on ? Q.yellow.opacity(0.7) : .clear, radius: 4)
-                        Text(t).font(QFont.pixel(11)).foregroundStyle(on ? Q.yellow : .white.opacity(0.55))
+                if let a = model.adv { AdvPanel(model: model, kind: a).transition(.move(edge: .trailing).combined(with: .opacity)) }
+                else {
+                    let p = DemoModel.adj.first { $0.id == model.param } ?? DemoModel.adj[0]
+                    VStack(spacing: 8) {
+                        rulerFor(p, label: p.label.uppercased())
+                        adjChips
                     }
-                    .frame(maxWidth: .infinity).frame(height: 38)
-                    .background {
-                        if on { Capsule().fill(Color.white.opacity(0.10)).matchedGeometryEffect(id: "tab", in: ns) }
-                    }
-                    .contentShape(Capsule())
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                .buttonStyle(.plain)
             }
+        default:
+            VStack(spacing: 10) {
+                PixelIcon(model.tab == 2 ? "crop" : "magic", px: 3, color: QC.dim)
+                Text(model.tab == 2 ? "OŘEZ PŘIJDE V DALŠÍ VERZI" : "EFEKTY PŘIJDOU V DALŠÍ VERZI").font(QFont.pixel(10)).foregroundStyle(QC.dim)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(4)
-        .qGlass(Capsule())
-        .padding(.horizontal, 16)
     }
 
-    private var filmRow: some View {
+    private func rulerFor(_ p: DemoParam, label: String) -> some View {
+        QRuler(value: model.value(p), p: p, def: model.def(p), label: label,
+               set: { model.set(p, $0) }, end: { model.commit() }, reset: { model.reset(p) })
+            .id(p.id)
+    }
+
+    private var filmStrip: some View {
         ScrollViewReader { sp in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ForEach(model.films) { f in
-                        FilmChip(f: f, on: f.id == model.film)
-                            .id(f.id)
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { model.setFilm(f.id) }
-                                tick.selectionChanged()
+                        let on = f.id == model.film
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .topTrailing) {
+                                Group {
+                                    if let t = model.thumbs[f.id] { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill) }
+                                    else if let o = model.original { Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).opacity(0.35) }
+                                    else { Color.white.opacity(0.06) }
+                                }
+                                .frame(width: 64, height: 80)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                if f.v2 { Text("V2").font(QFont.pixel(7)).foregroundStyle(Q.ink).padding(.horizontal, 3).padding(.vertical, 1).background(QC.amber, in: RoundedRectangle(cornerRadius: 2)).padding(4) }
                             }
+                            .padding(3)
+                            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(on ? QC.amber : .clear, lineWidth: 2))
+                            .qGlow(on, 5)
+                            Text(f.id).font(QFont.mono(9.5)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
+                        }
+                        .id(f.id)
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
+                            tick.selectionChanged()
+                        }
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 8)
+                .padding(.horizontal, 16)
             }
             .onAppear { sp.scrollTo(model.film, anchor: .center) }
         }
     }
 
-    private var adjPanel: some View {
-        let p = DemoModel.adj.first { $0.id == model.param } ?? DemoModel.adj[0]
-        return VStack(spacing: 14) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(DemoModel.adj) { a in
-                        let on = a.id == model.param, changed = abs(model.value(a.id) - a.def) > 1e-6
-                        Button {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.param = a.id }
-                            tick.selectionChanged()
-                        } label: {
-                            VStack(spacing: 6) {
-                                PixelIcon(a.icon, px: 2, color: on ? Q.yellow : .white.opacity(0.6))
-                                    .shadow(color: on ? Q.yellow.opacity(0.7) : .clear, radius: 5)
-                                Text(a.label).font(QFont.text(10, .medium)).foregroundStyle(on ? Q.yellow : .white.opacity(0.55)).lineLimit(1)
-                                Circle().fill(changed ? Q.yellow : .clear).frame(width: 4, height: 4)
-                            }
-                            .frame(width: 62)
-                        }
-                        .buttonStyle(.plain)
-                    }
+    private var adjChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(DemoModel.adj) { a in
+                    chip(on: a.id == model.param, dotOn: model.changed(a), label: a.label) {
+                        PixelIcon(a.icon, px: 2, color: a.id == model.param ? QC.amber : QC.fg.opacity(0.6)).qGlow(a.id == model.param, 5)
+                    } tap: { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.param = a.id } }
                 }
-                .padding(.horizontal, 16)
+                Rectangle().fill(QC.line).frame(width: 1, height: 44).padding(.horizontal, 8)
+                chip(on: false, dotOn: curveChanged, label: "Křivka") { PixelIcon(rows: AdvIcons.curve, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("curve") }
+                chip(on: false, dotOn: model.hsl.contains { $0.contains { abs($0) > 1e-6 } }, label: "HSL") { HslIcon(on: false) } tap: { openAdv("hsl") }
+                chip(on: false, dotOn: model.grade.values.contains { ($0.count > 1 ? $0[1] : 0) > 1e-6 }, label: "Grading") { PixelIcon(rows: AdvIcons.wheel, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("grade") }
             }
-            ParamControl(model: model, p: p).padding(.horizontal, 16)
+            .padding(.horizontal, 12)
         }
+    }
+    private var curveChanged: Bool { model.curve.values.contains { $0.count != 2 || abs($0[0][1]) > 1e-6 || abs($0[1][1] - 1) > 1e-6 } }
+    private func openAdv(_ k: String) { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.adv = k }; tick.selectionChanged() }
+    private func chip<I: View>(on: Bool, dotOn: Bool, label: String, @ViewBuilder icon: () -> I, tap: @escaping () -> Void) -> some View {
+        Button { tap(); tick.selectionChanged() } label: {
+            VStack(spacing: 6) {
+                icon().frame(height: 24)
+                Text(label).font(QFont.text(10, .medium)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
+                Circle().fill(dotOn ? QC.amber : .clear).frame(width: 4, height: 4)
+            }
+            .frame(width: 60, height: 70)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<4, id: \.self) { i in
+                let on = model.tab == i
+                let ic = ["film", "sliders", "crop", "magic"][i], t = ["Filmy", "Úpravy", "Ořez", "Efekty"][i]
+                Button {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.tab = i; if i != 1 { model.adv = nil } }
+                    tick.selectionChanged()
+                } label: {
+                    VStack(spacing: 4) {
+                        PixelIcon(ic, px: 2, color: on ? QC.amber : QC.fg.opacity(0.45)).qGlow(on, 5)
+                        Text(t).font(QFont.text(11, .medium)).foregroundStyle(on ? QC.fg : QC.fg.opacity(0.45))
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 58)
+                    .background { if on { Capsule().fill(Color.white.opacity(0.09)).matchedGeometryEffect(id: "tab", in: ns) } }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .qGlass(Capsule())
+    }
+
+    private func toastView(_ t: String) -> some View {
+        HStack(spacing: 14) {
+            Text(t).font(QFont.text(13, .medium)).foregroundStyle(QC.fg)
+            if model.toastUndo {
+                Button("Zpět") { model.undo(); withAnimation { model.toast = nil } }.font(QFont.text(13, .semibold)).foregroundStyle(QC.amber)
+            }
+        }
+        .padding(.horizontal, 18).frame(height: 44)
+        .qGlass(Capsule())
+        .frame(maxHeight: .infinity, alignment: .top).padding(.top, 60)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .task(id: t) {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { model.toast = nil }
+        }
+        .zIndex(6)
     }
 }
 
-struct FilmChip: View {
-    let f: DemoModel.FilmItem
-    let on: Bool
-    var body: some View {
-        VStack(spacing: 7) {
-            ZStack(alignment: .topTrailing) {
-                Cassette(colors: f.colors).frame(width: 46, height: 34)
-                if f.v2 { Text("V2").font(QFont.pixel(7)).foregroundStyle(Q.ink).padding(.horizontal, 3).background(Q.yellow, in: RoundedRectangle(cornerRadius: 2)).offset(x: 6, y: -5) }
-            }
-            Text(f.id).font(QFont.pixel(10)).foregroundStyle(on ? Q.yellow : .white.opacity(0.85)).lineLimit(1)
-            Text(f.sub).font(QFont.text(9)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
-        }
-        .frame(width: 78, height: 104)
-        .qGlass(RoundedRectangle(cornerRadius: 18, style: .continuous), tint: on ? Q.yellow.opacity(0.18) : nil, interactive: true)
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(on ? Q.yellow : .clear, lineWidth: 1.5))
-        .shadow(color: on ? Q.yellow.opacity(0.35) : .clear, radius: 8)
-        .scaleEffect(on ? 1.04 : 1)
-    }
-}
-
-/// kazeta filmu ze 3 barev z webu (tělo, pruh, štítek)
-struct Cassette: View {
-    let colors: [Color]
-    var body: some View {
-        let c0 = colors.first ?? .gray, c1 = colors.count > 1 ? colors[1] : .red, c2 = colors.count > 2 ? colors[2] : .yellow
-        return HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.75)).frame(width: 6, height: 26)
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(c0)
-                VStack(spacing: 0) { Spacer(); Rectangle().fill(c1).frame(height: 9); Rectangle().fill(c2).frame(height: 4); Spacer().frame(height: 6) }
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            }
-            .frame(width: 34, height: 34)
-            RoundedRectangle(cornerRadius: 1).fill(Color.black.opacity(0.7)).frame(width: 6, height: 18)
-        }
-    }
-}
-
-/// posuvník podle zvolené varianty, nad ním popisek a hodnota (dvojťuk na hodnotu = výchozí)
-struct ParamControl: View {
-    @ObservedObject var model: DemoModel
-    let p: DemoParam
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text(p.label.uppercased()).font(QFont.pixel(10)).foregroundStyle(.white.opacity(0.55))
-                Spacer()
-                Text(p.text(model.value(p.id))).font(QFont.mono(13, .semibold)).monospacedDigit().foregroundStyle(Q.yellow)
-                    .onTapGesture(count: 2) { withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { model.set(p.id, p.def) } }
-            }
-            if model.variant == 0 {
-                QRuler(value: Binding(get: { model.value(p.id) }, set: { model.set(p.id, $0) }), p: p)
-                    .id(p.id)
-                    .transition(.opacity)
-            } else {
-                Slider(value: Binding(get: { model.value(p.id) }, set: { model.set(p.id, ($0 / p.step).rounded() * p.step) }), in: p.min...p.max)
-                    .tint(Q.yellow)
-                    .frame(height: 44)
-                    .transition(.opacity)
-            }
-        }
-    }
-}
-
-/// pravítko Qamery: tah prstem posouvá stupnici pod žlutou ryskou (relativně, jako ve webu), cvaká po hlavních dílcích
+/// pravítko jako ve webu: velké číslo (Doto), popisek, dílky po 7 bodech, žlutě vyplněný rozsah od výchozí hodnoty, čísla pod dílky,
+/// tah prstem relativně se setrvačností, cvaknutí na hlavních dílcích od výchozí, dvojťuk = výchozí
 struct QRuler: View {
-    @Binding var value: Double
+    let value: Double
     let p: DemoParam
+    let def: Double
+    let label: String
+    let set: (Double) -> Void
+    let end: () -> Void
+    let reset: () -> Void
     @State private var start: Double?
+    @State private var cur: Double?          // hodnota během tahu / setrvačnosti (plynule mezi kroky)
+    @State private var coast: Timer?
+    @State private var vel = 0.0           // setrvačnost: hodnota za snímek
     private let gap: CGFloat = 7
     private let tick = UISelectionFeedbackGenerator()
+
+    private var n: Int { Int(((p.max - p.min) / p.step).rounded()) }
+    private var major: Int { n <= 130 ? 5 : 10 }
+    private var nums: Int { n <= 130 ? 20 : 50 }
+    private var di: Int { Int(((def - p.min) / p.step).rounded()) }
+    private func fmtNum(_ v: Double) -> String {
+        if p.id == "exp" { let r = (v * 10).rounded() / 10; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: r == r.rounded() ? "%.0f" : "%.1f", abs(r)).replacingOccurrences(of: ".", with: ",") }
+        return p.text(v)
+    }
+
     var body: some View {
-        GeometryReader { g in
-            let n = Int(((p.max - p.min) / p.step).rounded())
-            let major = n <= 130 ? 5 : 10, di = Int(((p.def - p.min) / p.step).rounded())
-            let cur = (value - p.min) / p.step
-            Canvas { ctx, size in
-                let mid = size.width / 2
-                let i0 = max(0, Int(cur - Double(mid / gap)) - 1), i1 = min(n, Int(cur + Double(mid / gap)) + 1)
-                if i0 <= i1 {
+        VStack(spacing: 0) {
+            Text(p.text(cur.map { snap($0) } ?? value)).font(QFont.dot(23)).foregroundStyle(QC.fg).monospacedDigit().frame(height: 26)
+                .onTapGesture(count: 2) { reset() }
+            Text(label).font(QFont.mono(9.5)).tracking(1.5).foregroundStyle(QC.dim).lineLimit(1).frame(height: 13)
+            GeometryReader { g in
+                let vi = ((cur ?? value) - p.min) / p.step
+                Canvas { ctx, size in
+                    let mid = size.width / 2
+                    let i0 = max(0, Int(vi - Double(mid / gap)) - 2), i1 = min(n, Int(vi + Double(mid / gap)) + 2)
+                    let a = min(Int(vi.rounded()), di), b = max(Int(vi.rounded()), di)
+                    guard i0 <= i1 else { return }
                     for i in i0...i1 {
-                        let x = mid + CGFloat(Double(i) - cur) * gap
-                        let edge = 1 - min(1, abs(x - mid) / mid)
-                        let big = i % major == 0, h: CGFloat = i == di ? 18 : big ? 14 : 7
-                        ctx.fill(Path(CGRect(x: x.rounded() - 1, y: (size.height - h) / 2, width: 2, height: h)),
-                                 with: .color(.white.opacity((i == di ? 0.9 : big ? 0.55 : 0.28) * (0.25 + 0.75 * edge))))
+                        let x = (mid + CGFloat(Double(i) - vi) * gap).rounded()
+                        let big = (i - di) % major == 0, fill = i >= a && i <= b
+                        let h: CGFloat = big ? 16 : 8, w: CGFloat = big ? 1.5 : 1
+                        let col: Color = fill ? (big ? QC.amber : Color(red: 1, green: 196 / 255, blue: 61 / 255).opacity(0.75)) : (big ? Color(hex: "#a0978c") : Color(hex: "#4a443e"))
+                        ctx.fill(Path(CGRect(x: x, y: 20 - h, width: w, height: h)), with: .color(col))
+                        if (i - di) % nums == 0 {
+                            ctx.draw(Text(fmtNum(p.min + Double(i) * p.step)).font(QFont.mono(8.5)).foregroundColor(i == di ? Color(hex: "#9a9187") : Color(hex: "#5f584f")),
+                                     at: CGPoint(x: x + 0.5, y: 30))
+                        }
                     }
+                    // ryska s trojúhelníčkem
+                    var m = Path(); m.addRoundedRect(in: CGRect(x: mid - 1, y: 0, width: 2, height: 22), cornerSize: CGSize(width: 1, height: 1))
+                    m.move(to: CGPoint(x: mid - 5, y: -1)); m.addLine(to: CGPoint(x: mid + 5, y: -1)); m.addLine(to: CGPoint(x: mid, y: 4)); m.closeSubpath()
+                    ctx.drawLayer { l in l.addFilter(.shadow(color: QC.amber.opacity(0.75), radius: 4)); l.fill(m, with: .color(QC.amber)) }
                 }
-                ctx.fill(Path(roundedRect: CGRect(x: mid - 1.5, y: 7, width: 3, height: size.height - 14), cornerRadius: 1.5), with: .color(Q.yellow))
+                .frame(width: g.size.width, height: 40)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16), .init(color: .black, location: 0.84), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1).onChanged { v in
+                    coast?.invalidate(); coast = nil
+                    if start == nil { start = cur ?? value; tick.prepare() }
+                    move(to: (start ?? value) - Double(v.translation.width / gap) * p.step)
+                }.onEnded { v in
+                    start = nil
+                    vel = -Double(v.velocity.width / gap) * p.step / 60
+                    guard abs(vel) > p.step * 0.4 else { finish(); return }
+                    coast = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in
+                        DispatchQueue.main.async { step() }
+                    }
+                })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { coast?.invalidate(); coast = nil; cur = nil; reset() })
             }
-            .frame(width: g.size.width, height: g.size.height)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2).onChanged { v in
-                if start == nil { start = value; tick.prepare() }
-                let raw = (start ?? value) - Double(v.translation.width / gap) * p.step
-                let nv = min(p.max, max(p.min, (raw / p.step).rounded() * p.step))
-                if nv != value {
-                    let a = Int(((value - p.min) / p.step).rounded()), b = Int(((nv - p.min) / p.step).rounded())
-                    if a / major != b / major || b == di { tick.selectionChanged() }
-                    value = nv
-                }
-            }.onEnded { _ in start = nil })
-            .onTapGesture(count: 2) { value = p.def }
+            .frame(height: 40).padding(.top, 4)
         }
-        .frame(height: 50)
-        .qGlass(Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.06)))
+        .frame(height: 84)
+    }
+    private func step() {
+        guard coast != nil else { return }
+        move(to: (cur ?? value) + vel); vel *= 0.92
+        let c = cur ?? value
+        if abs(vel) < p.step * 0.15 || c <= p.min || c >= p.max { coast?.invalidate(); coast = nil; finish() }
+    }
+    private func snap(_ v: Double) -> Double { min(p.max, max(p.min, p.min + ((v - p.min) / p.step).rounded() * p.step)) }
+    private func move(to raw: Double) {
+        let c = min(p.max, max(p.min, raw))
+        let old = Int((((cur ?? value) - p.min) / p.step).rounded()), ni = Int(((c - p.min) / p.step).rounded())
+        cur = c
+        if ni != old {
+            if (ni - di) % major == 0 { tick.selectionChanged() }
+            set(snap(c))
+        }
+    }
+    private func finish() { if let c = cur { set(snap(c)) }; cur = nil; end() }
+}
+
+/// řádek s posuvníkem jako web .srow: žlutý úsek od výchozí hodnoty, jezdec ze skla, tah relativně, dvojťuk = výchozí
+struct QRangeRow: View {
+    let label: String
+    let value: Double, min: Double, max: Double, def: Double
+    let text: (Double) -> String
+    var tintEnd: Color = QC.amber
+    let set: (Double) -> Void
+    let end: () -> Void
+    @State private var start: Double?
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label).font(QFont.text(13)).foregroundStyle(QC.mute).frame(width: 96, alignment: .leading).lineLimit(1)
+            GeometryReader { g in
+                let W = g.size.width, f = { (v: Double) in CGFloat((v - min) / (max - min)) * W }
+                let x = f(value), d = f(def)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(QC.line).frame(height: 4)
+                    Capsule().fill(tintEnd).frame(width: Swift.max(2, abs(x - d)), height: 4).offset(x: Swift.min(x, d)).shadow(color: tintEnd.opacity(0.5), radius: 3)
+                    Capsule().fill(Color.white).frame(width: 26, height: 18).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        .qGlass(Capsule(), interactive: true)
+                        .offset(x: x - 13)
+                }
+                .frame(width: W, height: g.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1).onChanged { v in
+                    if start == nil { start = value }
+                    let nv = Swift.min(max, Swift.max(min, (start ?? value) + Double(v.translation.width / W) * (max - min)))
+                    set((nv * 100).rounded() / 100)
+                }.onEnded { _ in start = nil; end() })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { set(def); end() })
+            }
+            .frame(height: 30)
+            Text(text(value)).font(QFont.mono(12, .medium)).monospacedDigit().foregroundStyle(QC.fg.opacity(0.85)).frame(width: 40, alignment: .trailing)
+        }
     }
 }
 
-/// nastavení filmu jako systémový list (na iOS 26 skleněný), stejné dvě varianty posuvníků
+/// Advanced v Úpravách: Křivka / HSL / Grading v panelu (šipka zpět vlevo)
+struct AdvPanel: View {
+    @ObservedObject var model: DemoModel
+    let kind: String
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.adv = nil } } label: {
+                    PixelIcon("back", px: 1.5, color: QC.fg.opacity(0.8)).frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                Text(kind == "curve" ? "KŘIVKA" : kind == "hsl" ? "HSL · \(DemoModel.hslNames[model.hslSel].uppercased())" : "GRADING")
+                    .font(QFont.pixel(11)).foregroundStyle(QC.fg)
+                Spacer()
+                if kind == "curve" {
+                    Picker("Kanál", selection: $model.curveCh) { ForEach(["rgb", "r", "g", "b"], id: \.self) { Text($0.uppercased()).tag($0) } }
+                        .pickerStyle(.segmented).frame(width: 170)
+                }
+            }
+            .padding(.horizontal, 16)
+            switch kind {
+            case "curve": CurveEditor(model: model).padding(.horizontal, 16)
+            case "hsl": hsl
+            default: GradeWheels(model: model).padding(.horizontal, 16)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+    private var hsl: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                ForEach(0..<8, id: \.self) { i in
+                    let on = i == model.hslSel
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { model.hslSel = i } } label: {
+                        Circle().fill(DemoModel.hslCols[i]).frame(width: on ? 26 : 20, height: on ? 26 : 20)
+                            .overlay(Circle().stroke(Color.white, lineWidth: on ? 2 : 0))
+                            .shadow(color: on ? DemoModel.hslCols[i].opacity(0.7) : .clear, radius: 6)
+                            .frame(maxWidth: .infinity).frame(height: 34).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            ForEach(0..<3, id: \.self) { j in
+                let v = model.hsl.indices.contains(model.hslSel) && model.hsl[model.hslSel].count > j ? model.hsl[model.hslSel][j] : 0
+                QRangeRow(label: ["Odstín", "Sytost", "Jas"][j], value: v, min: -1, max: 1, def: 0, text: { "\(Int(($0 * 100).rounded()))" },
+                          tintEnd: DemoModel.hslCols[model.hslSel], set: { model.setHsl(model.hslSel, j, $0) }, end: { model.commit() })
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+}
+
+/// tónová křivka: ťuknutí přidá bod, tah posouvá (body se nepředbíhají), dvojťuk = rovná; monotónní kubika jako ve webu
+struct CurveEditor: View {
+    @ObservedObject var model: DemoModel
+    @State private var drag = -1
+    private var col: Color { ["rgb": QC.fg, "r": Color(hex: "#ff6b5e"), "g": Color(hex: "#5fe08a"), "b": Color(hex: "#5fa8ff")][model.curveCh] ?? QC.fg }
+    var body: some View {
+        GeometryReader { g in
+            let W = g.size.width, H = g.size.height, pts = model.curve[model.curveCh] ?? [[0, 0], [1, 1]]
+            Canvas { ctx, _ in
+                var grid = Path()
+                for i in 1..<4 { let x = W * CGFloat(i) / 4, y = H * CGFloat(i) / 4; grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: H)); grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: W, y: y)) }
+                ctx.stroke(grid, with: .color(Color(hex: "#26231f")), lineWidth: 1)
+                var dg = Path(); dg.move(to: CGPoint(x: 0, y: H)); dg.addLine(to: CGPoint(x: W, y: 0)); ctx.stroke(dg, with: .color(Color(hex: "#3a3530")), lineWidth: 1)
+                let lut = CurveEditor.mono(pts)
+                var c = Path()
+                for i in 0..<256 { let pt = CGPoint(x: CGFloat(i) / 255 * W, y: H - CGFloat(lut[i]) * H); i == 0 ? c.move(to: pt) : c.addLine(to: pt) }
+                ctx.stroke(c, with: .color(col), lineWidth: 2.5)
+                for p in pts {
+                    let r = CGRect(x: CGFloat(p[0]) * W - 7, y: H - CGFloat(p[1]) * H - 7, width: 14, height: 14)
+                    ctx.fill(Path(ellipseIn: r), with: .color(QC.bg)); ctx.stroke(Path(ellipseIn: r), with: .color(col), lineWidth: 2.5)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                let x = Double(Swift.min(1, Swift.max(0, v.location.x / W))), y = Double(Swift.min(1, Swift.max(0, 1 - v.location.y / H)))
+                var ps = pts
+                if drag < 0 {
+                    drag = ps.firstIndex { hypot($0[0] - x, ($0[1] - y) * 0.62) < 0.07 } ?? -1
+                    if drag < 0 { ps.append([x, y]); ps.sort { $0[0] < $1[0] }; drag = ps.firstIndex { $0[0] == x } ?? -1 }
+                }
+                guard drag >= 0, drag < ps.count else { return }
+                let lastI = ps.count - 1
+                var nx = x
+                if ps.count > 1 {
+                    if drag == 0 { nx = Swift.min(x, ps[1][0] - 0.02) }
+                    else if drag == lastI { nx = Swift.max(x, ps[lastI - 1][0] + 0.02) }
+                    else { nx = Swift.min(Swift.max(x, ps[drag - 1][0] + 0.02), ps[drag + 1][0] - 0.02) }
+                }
+                ps[drag] = [nx, y]
+                model.setCurve(ps)
+            }.onEnded { _ in drag = -1; model.commit() })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { model.setCurve([[0, 0], [1, 1]]); model.commit() })
+        }
+        .frame(height: 150)
+        .background(Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 10))
+    }
+    static func mono(_ pts0: [[Double]]) -> [Double] {
+        let p = pts0.sorted { $0[0] < $1[0] }, n = p.count
+        var out = [Double](repeating: 0, count: 256)
+        guard n >= 2 else { return (0..<256).map { Double($0) / 255 } }
+        var dx = [Double](repeating: 0, count: n - 1), dy = dx, m = [Double](repeating: 0, count: n)
+        for i in 0..<(n - 1) { dx[i] = p[i + 1][0] - p[i][0]; if dx[i] == 0 { dx[i] = 1e-6 }; dy[i] = (p[i + 1][1] - p[i][1]) / dx[i] }
+        m[0] = dy[0]; m[n - 1] = dy[n - 2]
+        if n > 2 { for i in 1..<(n - 1) { m[i] = dy[i - 1] * dy[i] <= 0 ? 0 : 3 * (dx[i - 1] + dx[i]) / ((2 * dx[i] + dx[i - 1]) / dy[i - 1] + (dx[i] + 2 * dx[i - 1]) / dy[i]) } }
+        for k in 0..<256 {
+            let x = Double(k) / 255
+            var i = 0; while i < n - 2 && x > p[i + 1][0] { i += 1 }
+            if x <= p[0][0] { out[k] = p[0][1]; continue }
+            if x >= p[n - 1][0] { out[k] = p[n - 1][1]; continue }
+            let h = dx[i], t = (x - p[i][0]) / h, t2 = t * t, t3 = t2 * t
+            out[k] = Swift.min(1, Swift.max(0, (2 * t3 - 3 * t2 + 1) * p[i][1] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * p[i + 1][1] + (t3 - t2) * h * m[i + 1]))
+        }
+        return out
+    }
+}
+
+/// color grading: tři kolečka (stíny / střed / světla), bod = [úhel, síla] jako web, dvojťuk = střed
+struct GradeWheels: View {
+    @ObservedObject var model: DemoModel
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(["sh", "mid", "hi"], id: \.self) { k in
+                VStack(spacing: 6) {
+                    wheel(k)
+                    Text(["sh": "Stíny", "mid": "Střed", "hi": "Světla"][k] ?? "").font(QFont.text(10.5)).foregroundStyle(QC.mute)
+                }
+            }
+        }
+    }
+    private func wheel(_ k: String) -> some View {
+        let v = model.grade[k] ?? [0, 0], a = v.first ?? 0, m = v.count > 1 ? v[1] : 0
+        return GeometryReader { g in
+            let R = g.size.width / 2
+            ZStack {
+                Circle().fill(AngularGradient(colors: ["#e04848", "#e0c048", "#58d058", "#48c8e0", "#5058e0", "#d048d0", "#e04848"].map { Color(hex: $0) }, center: .center))
+                Circle().fill(RadialGradient(colors: [Color(hex: "#191715").opacity(0.15), Color(hex: "#191715").opacity(0.85)], center: .center, startRadius: 0, endRadius: R * 0.75))
+                Circle().stroke(Color.white, lineWidth: 2).frame(width: 13, height: 13).shadow(color: .black.opacity(0.6), radius: 3)
+                    .offset(x: CGFloat(cos(a) * m) * R, y: -CGFloat(sin(a) * m) * R)
+            }
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                let x = Double((d.location.x - R) / R), y = -Double((d.location.y - R) / R)
+                model.setGrade(k, [atan2(y, x), Swift.min(1, hypot(x, y))])
+            }.onEnded { _ in model.commit() })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { model.setGrade(k, [0, 0]); model.commit() })
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxHeight: 112)
+    }
+}
+
+/// nastavení filmu (ťuknutí na vybraný film) – systémový list, na iOS 26 skleněný
 struct FilmTuneSheet: View {
     @ObservedObject var model: DemoModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                PixelIcon("film", px: 2, color: Q.yellow).shadow(color: Q.yellow.opacity(0.7), radius: 5)
-                Text(model.film).font(QFont.pixel(16)).foregroundStyle(.white)
-                Text(model.films.first { $0.id == model.film }?.sub ?? "").font(QFont.text(12)).foregroundStyle(.white.opacity(0.45))
+                PixelIcon("film", px: 2, color: QC.amber).qGlow(true, 5)
+                Text(model.film).font(QFont.pixel(16)).foregroundStyle(QC.fg)
+                Text(model.filmItem?.sub ?? "").font(QFont.text(12)).foregroundStyle(QC.fg.opacity(0.45))
                 Spacer()
+                Button("Výchozí") { for p in DemoModel.tune { if p.film { model.P[p.id] = NSNull() } else { model.P[p.id] = p.def } }; model.render(); model.commit() }
+                    .font(QFont.text(13, .medium)).foregroundStyle(QC.amber).buttonStyle(.plain)
+                    .padding(.horizontal, 14).frame(height: 34).qGlass(Capsule(), interactive: true)
             }
-            ForEach(DemoModel.tune) { p in ParamControl(model: model, p: p) }
+            ForEach(DemoModel.tune) { p in
+                QRangeRow(label: p.label, value: model.value(p), min: p.min, max: p.max, def: model.def(p), text: p.text,
+                          set: { model.set(p, $0) }, end: { model.commit() })
+            }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.top, 22)
+        .padding(.horizontal, 20).padding(.top, 24)
         .preferredColorScheme(.dark)
+    }
+}
+
+/// celá obrazovka: zoom dvěma prsty, dvojťuk = 1× / 2,5×, ťuknutí nebo stažení = zavřít
+struct FullView: View {
+    let image: UIImage
+    let close: () -> Void
+    @State private var scale: CGFloat = 1
+    @State private var base: CGFloat = 1
+    @State private var off: CGSize = .zero
+    @State private var offBase: CGSize = .zero
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                .scaleEffect(scale).offset(off)
+                .gesture(MagnificationGesture().onChanged { scale = Swift.max(1, base * $0) }.onEnded { _ in base = scale; if scale <= 1.01 { withAnimation(.spring()) { off = .zero; offBase = .zero } } })
+                .simultaneousGesture(DragGesture().onChanged { d in
+                    if scale > 1.01 { off = CGSize(width: offBase.width + d.translation.width, height: offBase.height + d.translation.height) } else { off = CGSize(width: 0, height: Swift.max(0, d.translation.height)) }
+                }.onEnded { d in
+                    if scale > 1.01 { offBase = off } else if d.translation.height > 120 { close() } else { withAnimation(.spring()) { off = .zero } }
+                })
+                .onTapGesture(count: 2) { withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { if scale > 1.01 { scale = 1; base = 1; off = .zero; offBase = .zero } else { scale = 2.5; base = 2.5 } } }
+                .onTapGesture { if scale <= 1.01 { close() } }
+        }
     }
 }
