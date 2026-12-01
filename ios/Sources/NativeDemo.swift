@@ -437,13 +437,14 @@ struct DemoView: View {
             QC.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                photo.padding(.horizontal, 16).padding(.top, 8)
-                controls.frame(height: 232).padding(.top, 10)
-                Color.clear.frame(height: 78)
+                photo.padding(.horizontal, 12).padding(.top, 6)
+                pages.frame(height: panelH).padding(.top, 6)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.86), value: panelH)
+                Color.clear.frame(height: 56)
             }
-            tabBar.padding(.horizontal, 16).padding(.bottom, 6)
+            tabBar.padding(.horizontal, 40).padding(.bottom, 2)
             if let t = model.toast { toastView(t) }
-            if let im = model.full { FullView(image: im) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
+            if let im = model.full { FullView(image: im, before: model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $model.tuneOpen) {
@@ -498,33 +499,53 @@ struct DemoView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var controls: some View {
+    /// výška panelu podle obsahu (zbytek dostane fotka)
+    private var panelH: CGFloat {
         switch model.tab {
-        case 0:
-            VStack(spacing: 8) {
-                rulerFor(DemoModel.strP, label: "SÍLA FILMU · \(model.film)")
-                filmStrip
-            }
-            .transition(.move(edge: .leading).combined(with: .opacity))
-        case 1:
-            Group {
-                if let a = model.adv { AdvPanel(model: model, kind: a).transition(.move(edge: .trailing).combined(with: .opacity)) }
-                else {
-                    let p = DemoModel.adj.first { $0.id == model.param } ?? DemoModel.adj[0]
-                    VStack(spacing: 8) {
-                        rulerFor(p, label: p.label.uppercased())
-                        adjChips
-                    }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-            }
-        default:
-            VStack(spacing: 10) {
-                PixelIcon(model.tab == 2 ? "crop" : "magic", px: 3, color: QC.dim)
-                Text(model.tab == 2 ? "OŘEZ PŘIJDE V DALŠÍ VERZI" : "EFEKTY PŘIJDOU V DALŠÍ VERZI").font(QFont.pixel(10)).foregroundStyle(QC.dim)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case 0: return 186
+        case 1: return model.adv == "grade" ? 176 : model.adv != nil ? 214 : 156
+        default: return 70
         }
+    }
+    /// Filmy · Úpravy · Ořez · Efekty jako stránky vedle sebe: přepnutí posune panel tím směrem, kde záložka leží
+    private var pages: some View {
+        GeometryReader { g in
+            HStack(alignment: .top, spacing: 0) {
+                filmsPage.frame(width: g.size.width)
+                adjPage.frame(width: g.size.width)
+                emptyPage("crop", "OŘEZ PŘIJDE V DALŠÍ VERZI").frame(width: g.size.width)
+                emptyPage("magic", "EFEKTY PŘIJDOU V DALŠÍ VERZI").frame(width: g.size.width)
+            }
+            .offset(x: -CGFloat(model.tab) * g.size.width)
+            .animation(.spring(response: 0.46, dampingFraction: 0.88), value: model.tab)
+        }
+        .clipped()
+    }
+    private var filmsPage: some View {
+        VStack(spacing: 4) {
+            rulerFor(DemoModel.strP, label: "SÍLA FILMU · \(model.film)")
+            filmStrip
+        }
+    }
+    private var adjPage: some View {
+        ZStack(alignment: .top) {
+            if let a = model.adv { AdvPanel(model: model, kind: a).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            else {
+                let p = DemoModel.adj.first { $0.id == model.param } ?? DemoModel.adj[0]
+                VStack(spacing: 2) {
+                    rulerFor(p, label: p.label.uppercased())
+                    adjChips
+                }
+                .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+    }
+    private func emptyPage(_ ic: String, _ t: String) -> some View {
+        HStack(spacing: 10) {
+            PixelIcon(ic, px: 1.5, color: QC.dim)
+            Text(t).font(QFont.pixel(9)).foregroundStyle(QC.dim)
+        }
+        .frame(maxWidth: .infinity).frame(height: 60)
     }
 
     private func rulerFor(_ p: DemoParam, label: String) -> some View {
@@ -546,7 +567,7 @@ struct DemoView: View {
                                     else if let o = model.original { Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).opacity(0.35) }
                                     else { Color.white.opacity(0.06) }
                                 }
-                                .frame(width: 64, height: 80)
+                                .frame(width: 60, height: 75)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 if f.v2 { Text("V2").font(QFont.pixel(7)).foregroundStyle(Q.ink).padding(.horizontal, 3).padding(.vertical, 1).background(QC.amber, in: RoundedRectangle(cornerRadius: 2)).padding(4) }
                             }
@@ -588,12 +609,12 @@ struct DemoView: View {
     private func openAdv(_ k: String) { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.adv = k }; tick.selectionChanged() }
     private func chip<I: View>(on: Bool, dotOn: Bool, label: String, @ViewBuilder icon: () -> I, tap: @escaping () -> Void) -> some View {
         Button { tap(); tick.selectionChanged() } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 icon().frame(height: 24)
                 Text(label).font(QFont.text(10, .medium)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
                 Circle().fill(dotOn ? QC.amber : .clear).frame(width: 4, height: 4)
             }
-            .frame(width: 60, height: 70)
+            .frame(width: 58, height: 62)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -605,21 +626,21 @@ struct DemoView: View {
                 let on = model.tab == i
                 let ic = ["film", "sliders", "crop", "magic"][i], t = ["Filmy", "Úpravy", "Ořez", "Efekty"][i]
                 Button {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.tab = i; if i != 1 { model.adv = nil } }
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { model.tab = i }; if i != 1 { model.adv = nil }
                     tick.selectionChanged()
                 } label: {
-                    VStack(spacing: 4) {
-                        PixelIcon(ic, px: 2, color: on ? QC.amber : QC.fg.opacity(0.45)).qGlow(on, 5)
-                        Text(t).font(QFont.text(11, .medium)).foregroundStyle(on ? QC.fg : QC.fg.opacity(0.45))
+                    VStack(spacing: 2) {
+                        PixelIcon(ic, px: 1.5, color: on ? QC.amber : QC.fg.opacity(0.45)).qGlow(on, 4)
+                        Text(t).font(QFont.text(9.5, .medium)).foregroundStyle(on ? QC.fg : QC.fg.opacity(0.45))
                     }
-                    .frame(maxWidth: .infinity).frame(height: 58)
+                    .frame(maxWidth: .infinity).frame(height: 42)
                     .background { if on { Capsule().fill(Color.white.opacity(0.09)).matchedGeometryEffect(id: "tab", in: ns) } }
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(5)
+        .padding(4)
         .qGlass(Capsule())
     }
 
@@ -789,8 +810,20 @@ struct AdvPanel: View {
                 Spacer()
                 if kind == "curve" {
                     Picker("Kanál", selection: $model.curveCh) { ForEach(["rgb", "r", "g", "b"], id: \.self) { Text($0.uppercased()).tag($0) } }
-                        .pickerStyle(.segmented).frame(width: 170)
+                        .pickerStyle(.segmented).frame(width: 150)
                 }
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        if kind == "curve" { model.setCurve([[0, 0], [1, 1]]) }
+                        else if kind == "hsl" { for j in 0..<3 { model.setHsl(model.hslSel, j, 0) } }
+                        else { for k in ["sh", "mid", "hi"] { model.setGrade(k, [0, 0]) } }
+                    }
+                    model.commit()
+                    UISelectionFeedbackGenerator().selectionChanged()
+                } label: {
+                    PixelIcon("reset", px: 1.5, color: QC.fg.opacity(0.8)).frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)
             switch kind {
@@ -806,11 +839,15 @@ struct AdvPanel: View {
             HStack(spacing: 0) {
                 ForEach(0..<8, id: \.self) { i in
                     let on = i == model.hslSel
-                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { model.hslSel = i } } label: {
-                        Circle().fill(DemoModel.hslCols[i]).frame(width: on ? 26 : 20, height: on ? 26 : 20)
-                            .overlay(Circle().stroke(Color.white, lineWidth: on ? 2 : 0))
-                            .shadow(color: on ? DemoModel.hslCols[i].opacity(0.7) : .clear, radius: 6)
-                            .frame(maxWidth: .infinity).frame(height: 34).contentShape(Rectangle())
+                    let ch = model.hsl.indices.contains(i) && model.hsl[i].contains { abs($0) > 1e-6 }
+                    Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { model.hslSel = i }; UISelectionFeedbackGenerator().selectionChanged() } label: {
+                        VStack(spacing: 3) {
+                            Circle().fill(DemoModel.hslCols[i]).frame(width: on ? 30 : 24, height: on ? 30 : 24)
+                                .overlay(Circle().stroke(Color.white, lineWidth: on ? 2 : 0))
+                                .shadow(color: on ? DemoModel.hslCols[i].opacity(0.7) : .clear, radius: 6)
+                            Circle().fill(ch ? QC.amber : .clear).frame(width: 4, height: 4)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -830,6 +867,7 @@ struct AdvPanel: View {
 struct CurveEditor: View {
     @ObservedObject var model: DemoModel
     @State private var drag = -1
+    @State private var p0: [Double]?
     private var col: Color { ["rgb": QC.fg, "r": Color(hex: "#ff6b5e"), "g": Color(hex: "#5fe08a"), "b": Color(hex: "#5fa8ff")][model.curveCh] ?? QC.fg }
     var body: some View {
         GeometryReader { g in
@@ -850,24 +888,27 @@ struct CurveEditor: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                let x = Double(Swift.min(1, Swift.max(0, v.location.x / W))), y = Double(Swift.min(1, Swift.max(0, 1 - v.location.y / H)))
                 var ps = pts
                 if drag < 0 {
-                    drag = ps.firstIndex { hypot($0[0] - x, ($0[1] - y) * 0.62) < 0.07 } ?? -1
-                    if drag < 0 { ps.append([x, y]); ps.sort { $0[0] < $1[0] }; drag = ps.firstIndex { $0[0] == x } ?? -1 }
+                    let x = Double(Swift.min(1, Swift.max(0, v.startLocation.x / W))), y = Double(Swift.min(1, Swift.max(0, 1 - v.startLocation.y / H)))
+                    let near = ps.indices.min { hypot(ps[$0][0] - x, (ps[$0][1] - y) * 0.62) < hypot(ps[$1][0] - x, (ps[$1][1] - y) * 0.62) }
+                    if let i = near, hypot(ps[i][0] - x, (ps[i][1] - y) * 0.62) < 0.12 { drag = i }
+                    else { ps.append([x, y]); ps.sort { $0[0] < $1[0] }; drag = ps.firstIndex { $0[0] == x } ?? -1 }
+                    p0 = drag >= 0 ? ps[drag] : nil
+                    UISelectionFeedbackGenerator().selectionChanged()
                 }
-                guard drag >= 0, drag < ps.count else { return }
+                guard drag >= 0, drag < ps.count, let s0 = p0 else { return }
+                let x = s0[0] + Double(v.translation.width / W) * 0.6, y = Swift.min(1, Swift.max(0, s0[1] - Double(v.translation.height / H) * 0.6))
                 let lastI = ps.count - 1
-                var nx = x
+                var nx = Swift.min(1, Swift.max(0, x))
                 if ps.count > 1 {
-                    if drag == 0 { nx = Swift.min(x, ps[1][0] - 0.02) }
-                    else if drag == lastI { nx = Swift.max(x, ps[lastI - 1][0] + 0.02) }
-                    else { nx = Swift.min(Swift.max(x, ps[drag - 1][0] + 0.02), ps[drag + 1][0] - 0.02) }
+                    if drag == 0 { nx = Swift.min(nx, ps[1][0] - 0.02) }
+                    else if drag == lastI { nx = Swift.max(nx, ps[lastI - 1][0] + 0.02) }
+                    else { nx = Swift.min(Swift.max(nx, ps[drag - 1][0] + 0.02), ps[drag + 1][0] - 0.02) }
                 }
                 ps[drag] = [nx, y]
                 model.setCurve(ps)
-            }.onEnded { _ in drag = -1; model.commit() })
-            .simultaneousGesture(TapGesture(count: 2).onEnded { model.setCurve([[0, 0], [1, 1]]); model.commit() })
+            }.onEnded { _ in drag = -1; p0 = nil; model.commit() })
         }
         .frame(height: 150)
         .background(Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 10))
@@ -895,6 +936,7 @@ struct CurveEditor: View {
 /// color grading: tři kolečka (stíny / střed / světla), bod = [úhel, síla] jako web, dvojťuk = střed
 struct GradeWheels: View {
     @ObservedObject var model: DemoModel
+    @State private var gs: [String: CGPoint] = [:]   // poloha bodu na začátku tahu
     var body: some View {
         HStack(spacing: 14) {
             ForEach(["sh", "mid", "hi"], id: \.self) { k in
@@ -908,7 +950,7 @@ struct GradeWheels: View {
     private func wheel(_ k: String) -> some View {
         let v = model.grade[k] ?? [0, 0], a = v.first ?? 0, m = v.count > 1 ? v[1] : 0
         return GeometryReader { g in
-            let R = g.size.width / 2
+            let R = g.size.width / 2, cx = CGFloat(cos(a) * m), cy = CGFloat(sin(a) * m)
             ZStack {
                 Circle().fill(AngularGradient(colors: ["#e04848", "#e0c048", "#58d058", "#48c8e0", "#5058e0", "#d048d0", "#e04848"].map { Color(hex: $0) }, center: .center))
                 Circle().fill(RadialGradient(colors: [Color(hex: "#191715").opacity(0.15), Color(hex: "#191715").opacity(0.85)], center: .center, startRadius: 0, endRadius: R * 0.75))
@@ -916,11 +958,14 @@ struct GradeWheels: View {
                     .offset(x: CGFloat(cos(a) * m) * R, y: -CGFloat(sin(a) * m) * R)
             }
             .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                let x = Double((d.location.x - R) / R), y = -Double((d.location.y - R) / R)
+            .gesture(DragGesture(minimumDistance: 2).onChanged { d in
+                if gs[k] == nil { gs[k] = CGPoint(x: cx, y: cy) }
+                let s0 = gs[k] ?? .zero
+                var x = Double(s0.x + d.translation.width / R * 0.6), y = Double(s0.y - d.translation.height / R * 0.6)
+                let r = hypot(x, y); if r > 1 { x /= r; y /= r }
                 model.setGrade(k, [atan2(y, x), Swift.min(1, hypot(x, y))])
-            }.onEnded { _ in model.commit() })
-            .simultaneousGesture(TapGesture(count: 2).onEnded { model.setGrade(k, [0, 0]); model.commit() })
+            }.onEnded { _ in gs[k] = nil; model.commit() })
+            .onTapGesture(count: 2) { withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { model.setGrade(k, [0, 0]) }; model.commit() }
         }
         .aspectRatio(1, contentMode: .fit)
         .frame(maxHeight: 112)
@@ -952,27 +997,36 @@ struct FilmTuneSheet: View {
     }
 }
 
-/// celá obrazovka: zoom dvěma prsty, dvojťuk = 1× / 2,5×, ťuknutí nebo stažení = zavřít
+/// celá obrazovka: zoom dvěma prsty, dvojťuk = 1× / 2,5×, podržení = před, tah kterýmkoli směrem (bez zoomu) = zavřít
 struct FullView: View {
     let image: UIImage
+    let before: UIImage?
     let close: () -> Void
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
     @State private var off: CGSize = .zero
     @State private var offBase: CGSize = .zero
+    @State private var showBefore = false
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                .scaleEffect(scale).offset(off)
+        let d = hypot(off.width, off.height), zoomed = scale > 1.01
+        return ZStack {
+            Color.black.opacity(zoomed ? 1 : Double(Swift.max(0.25, 1 - d / 420))).ignoresSafeArea()
+            Image(uiImage: showBefore ? (before ?? image) : image).resizable().aspectRatio(contentMode: .fit)
+                .scaleEffect(scale * (zoomed ? 1 : Swift.max(0.82, 1 - d / 1600))).offset(off)
                 .gesture(MagnificationGesture().onChanged { scale = Swift.max(1, base * $0) }.onEnded { _ in base = scale; if scale <= 1.01 { withAnimation(.spring()) { off = .zero; offBase = .zero } } })
-                .simultaneousGesture(DragGesture().onChanged { d in
-                    if scale > 1.01 { off = CGSize(width: offBase.width + d.translation.width, height: offBase.height + d.translation.height) } else { off = CGSize(width: 0, height: Swift.max(0, d.translation.height)) }
-                }.onEnded { d in
-                    if scale > 1.01 { offBase = off } else if d.translation.height > 120 { close() } else { withAnimation(.spring()) { off = .zero } }
+                .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { g in
+                    off = CGSize(width: offBase.width + g.translation.width, height: offBase.height + g.translation.height)
+                }.onEnded { g in
+                    if scale > 1.01 { offBase = off; return }
+                    let far = hypot(g.translation.width, g.translation.height), fling = hypot(g.predictedEndTranslation.width, g.predictedEndTranslation.height)
+                    if far > 90 || fling > 260 { close() } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { off = .zero; offBase = .zero } }
                 })
                 .onTapGesture(count: 2) { withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { if scale > 1.01 { scale = 1; base = 1; off = .zero; offBase = .zero } else { scale = 2.5; base = 2.5 } } }
-                .onTapGesture { if scale <= 1.01 { close() } }
+                .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 10, pressing: { p in withAnimation(.easeOut(duration: 0.12)) { showBefore = p } }, perform: {})
+            if showBefore {
+                Text("PŘED").font(QFont.pixel(11)).foregroundStyle(QC.fg).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 60).allowsHitTesting(false)
+            }
         }
     }
 }
