@@ -176,6 +176,7 @@ final class DemoModel: ObservableObject {
     @Published var toast: String?
     @Published var toastUndo = false
     @Published var exporting = false
+    @Published var peek: String? { didSet { if peek != oldValue { render() } } }
     private var hist: [[String: Any]] = [], fut: [[String: Any]] = []
     private var last: [String: Any]
     weak var canvas: DemoCanvasView?
@@ -269,7 +270,8 @@ final class DemoModel: ObservableObject {
         if busy { dirty = true; return }
         busy = true
         let sz = canvas.pixelSize
-        uni(json, Int(sz.width), Int(sz.height)) { [weak self] s in
+        var p = P; if let f = peek { p["film"] = f }
+        uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
             if let m = Self.parse(s) { self.canvas?.draw(m) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
@@ -485,6 +487,11 @@ struct DemoView: View {
             if model.before, let o = model.original {
                 Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             }
+            if let f = model.peek {
+                Text(f).font(QFont.pixel(11)).foregroundStyle(QC.amber).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
+                    .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
+                    .transition(.opacity)
+            }
             Button { model.openFull() } label: { PixelIcon("expand", px: 1.5, color: QC.fg).frame(width: 38, height: 38).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
@@ -577,10 +584,14 @@ struct DemoView: View {
                             Text(f.id).font(QFont.mono(9.5)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
                         }
                         .id(f.id)
+                        .scaleEffect(model.peek == f.id ? 1.06 : 1)
+                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.peek)
                         .onTapGesture {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
                             tick.selectionChanged()
                         }
+                        .onLongPressGesture(minimumDuration: 0.3, maximumDistance: 12, pressing: { p in if !p { model.peek = nil } },
+                                            perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
                     }
                 }
                 .padding(.horizontal, 16)
