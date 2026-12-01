@@ -6,6 +6,7 @@ import CoreImage
 import CoreText
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
 
 /* Ukázka nativního editoru v2 (krok k appce bez webu): rozložení jako webový editor (horní lišta, fotka, velké číslo + pravítko,
    pásek filmů s náhledy, spodní lišta Filmy / Úpravy / Ořez / Efekty), ovládání v Liquid Glass (iOS 26+). Advanced není přepínač:
@@ -117,6 +118,7 @@ struct DemoParam: Identifiable {
     let id: String, label: String, icon: String, min: Double, max: Double, step: Double, def: Double
     var film = false   // výchozí hodnota podle filmu (glow)
     func text(_ v: Double) -> String {
+        if id == "rot" { let r = (v * 10).rounded() / 10; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.1f°", abs(r)).replacingOccurrences(of: ".", with: ",") }
         if id == "exp" { let r = (v * 100).rounded() / 100; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.2f", abs(r)).replacingOccurrences(of: ".", with: ",") }
         let r = Int((v * 100).rounded())
         if min < 0 { return r > 0 ? "+\(r)" : r < 0 ? "−\(-r)" : "0" }
@@ -235,21 +237,92 @@ final class DemoModel: ObservableObject {
     var curve: [String: [[Double]]] { (P["curve"] as? [String: [[Double]]]) ?? ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]] }
     func setCurve(_ pts: [[Double]]) { var c = curve; c[curveCh] = pts; P["curve"] = c; render() }
 
+    // MARK: ořez (stejná čísla jako web: P.crop = { ar, s, x, y, rot })
+    static let rotP = DemoParam(id: "rot", label: "Narovnání", icon: "level", min: -45, max: 45, step: 0.5, def: 0)
+    static let ratios: [(String, Double)] = [("ORIG", 0), ("1:1", 1), ("4:5", 0.8), ("3:2", 1.5), ("16:9", 16.0 / 9), ("9:16", 9.0 / 16)]
+    var crop: [String: Double] {
+        let c = (P["crop"] as? [String: Any]) ?? [:]
+        func n(_ k: String, _ d: Double) -> Double { (c[k] as? Double) ?? (c[k] as? NSNumber)?.doubleValue ?? d }
+        return ["ar": n("ar", 0), "s": n("s", 1), "x": n("x", 0), "y": n("y", 0), "rot": n("rot", 0)]
+    }
+    /// poměr výsledné fotky
+    var cropAR: CGFloat { let a = crop["ar"] ?? 0; return a > 0 ? CGFloat(a) : aspect }
+    /// výřez v souřadnicích fotky (jako cropCover ve webu)
+    func cropCover(_ ar: Double) -> (Double, Double) { let sAR = Double(aspect), dAR = ar > 0 ? ar : sAR; return dAR > sAR ? (1, sAR / dAR) : (dAR / sAR, 1) }
+    /// natočený výřez nesmí vyjet z fotky (jako fitCrop ve webu)
+    func fitCrop(_ c: inout [String: Double]) {
+        let rot = abs(c["rot"] ?? 0) * .pi / 180, ar = c["ar"] ?? 0, dA = ar > 0 ? ar : Double(aspect)
+        let need = cos(rot) + sin(rot) * max(dA, 1 / dA)
+        c["s"] = max(c["s"] ?? 1, need)
+        let cv = cropCover(ar), s = c["s"] ?? 1
+        let lx = max(0, 0.5 - 0.5 * cv.0 * need / s), ly = max(0, 0.5 - 0.5 * cv.1 * need / s)
+        c["x"] = min(lx, max(-lx, c["x"] ?? 0)); c["y"] = min(ly, max(-ly, c["y"] ?? 0))
+    }
+    func setCrop(_ c0: [String: Double], fit: Bool = true) { var c = c0; if fit { fitCrop(&c) }; P["crop"] = c; render() }
+    func setRatio(_ ar: Double) {
+        var c = crop; c["ar"] = ar; fitCrop(&c)
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { P["crop"] = c }
+        render(); commit()
+    }
+    func resetCrop() { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { P["crop"] = ["ar": 0.0, "s": 1, "x": 0, "y": 0, "rot": 0] }; render(); commit() }
+    var cropChanged: Bool { let c = crop; return (c["ar"] ?? 0) != 0 || abs((c["s"] ?? 1) - 1) > 1e-4 || abs(c["x"] ?? 0) > 1e-4 || abs(c["y"] ?? 0) > 1e-4 || abs(c["rot"] ?? 0) > 1e-4 }
+
+    /// narovnat horizont (tlačítko): Vision najde horizont; znaménko se ověří druhým měřením na natočené fotce
+    @Published var leveling = false
+    func level() {
+        guard !leveling, let src = small else { return }
+        leveling = true
+        let rot0 = crop["rot"] ?? 0
+        Task.detached(priority: .userInitiated) {
+            func horizon(_ im: CIImage) -> Double? {
+                let rq = VNDetectHorizonRequest(), h = VNImageRequestHandler(ciImage: im, options: [:])
+                try? h.perform([rq])
+                guard let o = rq.results?.first else { return nil }
+                return Double(o.angle) * 180 / .pi
+            }
+            func rotated(_ deg: Double) -> CIImage { src.transformed(by: CGAffineTransform(rotationAngle: CGFloat(-deg * .pi / 180))) }
+            var res: Double?
+            if let a0 = horizon(rotated(rot0)) {
+                var best = (rot0, abs(a0))
+                for cand in [rot0 + a0, rot0 - a0] { if let r = horizon(rotated(cand)), abs(r) < best.1 { best = (cand, abs(r)) } }
+                res = best.0
+                Ladeni.log("narovnání: horizont \(String(format: "%.2f", a0))°, otočení \(String(format: "%.2f", rot0)) → \(String(format: "%.2f", best.0)) (zbytek \(String(format: "%.2f", best.1))°)")
+            } else { Ladeni.log("narovnání: horizont nenalezen") }
+            await MainActor.run { self.finishLevel(from: rot0, to: res) }
+        }
+    }
+    private func finishLevel(from: Double, to: Double?) {
+        guard let to0 = to else { leveling = false; say("Horizont jsem nenašel"); return }
+        let to = min(45, max(-45, to0))
+        if abs(to - from) < 0.15 { leveling = false; say("Fotka už je rovně"); return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let t0 = CACurrentMediaTime(), dur = 0.45
+        Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] tm in
+            Task { @MainActor in
+                guard let self else { tm.invalidate(); return }
+                let t = min(1, (CACurrentMediaTime() - t0) / dur), e = 1 - pow(1 - t, 3)
+                var c = self.crop; c["rot"] = from + (to - from) * e; self.setCrop(c)
+                if t >= 1 { tm.invalidate(); self.leveling = false; self.commit(); self.say("Narovnáno o \(String(format: "%.1f", abs(to - from)).replacingOccurrences(of: ".", with: ","))°") }
+            }
+        }
+    }
+
     // MARK: historie
 
     func commit() {
         hist.append(last); if hist.count > 60 { hist.removeFirst() }
         fut = []; last = P
-        scheduleThumbs()
+        scheduleThumbs(); refreshBefore()
     }
-    func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs() }
-    func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs() }
+    func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs(); refreshBefore() }
+    func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs(); refreshBefore() }
     /// reset jen aktuální sekce (jako web), vratné přes Zpět
     func resetSection() {
         let what: String
         if adv != nil { P["curve"] = ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]]; P["hsl"] = Array(repeating: [0.0, 0, 0], count: 8); P["grade"] = ["sh": [0.0, 0], "mid": [0.0, 0], "hi": [0.0, 0]]; what = "Advanced" }
         else if tab == 0 { P["film"] = "NONE"; P["str"] = 1.0; what = "Film" }
         else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def } }; what = "Úpravy" }
+        else if tab == 2 { P["crop"] = ["ar": 0.0, "s": 1, "x": 0, "y": 0, "rot": 0]; what = "Ořez" }
         else { say("Tady zatím není co vracet"); return }
         render(); commit()
         say("\(what): vráceno na původní", undo: true)
@@ -276,7 +349,7 @@ final class DemoModel: ObservableObject {
         var p = P; if let f = peek { p["film"] = f }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
-            if let m = Self.parse(s) { self.canvas?.draw(m) }
+            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
             self.busy = false
             if self.dirty { self.dirty = false; self.render() }
@@ -315,8 +388,8 @@ final class DemoModel: ObservableObject {
         Task { @MainActor in
             defer { self.exporting = false }
             guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
-            let w = cg.width, h = cg.height
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CIImage(cgImage: cg), u, w, h, still: true),
+            let (w, h) = self.outSize(cg.width, cg.height, 4096)
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true),
                   let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
             do { try jd.write(to: url) } catch { self.say("Export se nepovedl"); return }
@@ -330,10 +403,26 @@ final class DemoModel: ObservableObject {
     func openFull() {
         Task { @MainActor in
             guard let src = self.source else { return }
-            let w = Int(src.extent.width), h = Int(src.extent.height)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(src, u, w, h, still: true) else { return }
+            let (w, h) = self.outSize(Int(src.extent.width), Int(src.extent.height), 2048)
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im }
         }
+    }
+
+    /// velikost výstupu podle poměru ořezu (jako renderFull ve webu: šířka fotky, nejvýš max)
+    func outSize(_ sw: Int, _ sh: Int, _ mx: Int) -> (Int, Int) {
+        let ar = Double(cropAR); var ow = min(Double(sw), Double(mx)).rounded(), oh = (ow / ar).rounded()
+        if oh > Double(mx) { oh = Double(mx); ow = (oh * ar).rounded() }
+        return (max(1, Int(ow)), max(1, Int(oh)))
+    }
+    /// před = originál se stejným ořezem
+    @Published var beforeImg: UIImage?
+    private let bctx = CIContext(options: [.workingColorSpace: NSNull()])
+    func refreshBefore() {
+        guard let src = source else { return }
+        let (w, h) = outSize(Int(src.extent.width), Int(src.extent.height), 1600)
+        let im = CropMath.apply(src, crop, Double(w), Double(h))
+        beforeImg = bctx.createCGImage(im, from: CGRect(x: 0, y: 0, width: w, height: h)).map { UIImage(cgImage: $0) }
     }
 
     static func topVC() -> UIViewController? {
@@ -346,6 +435,29 @@ final class DemoModel: ObservableObject {
 // MARK: Metal
 
 /// kreslení mimo obrazovku (náhledy filmů, export, celá obrazovka) – vlastní FilmShader, výsledek UIImage (BGRA → sRGB)
+/// ořez z editoru jako qToUv ve webu (a DngExport): výstupní pixel → pixel zdroje, osa y nahoru; výsledek má rozměr ow × oh
+enum CropMath {
+    static func apply(_ img0: CIImage, _ cr: [String: Double], _ ow: Double, _ oh: Double) -> CIImage {
+        var img = img0.transformed(by: CGAffineTransform(translationX: -img0.extent.minX, y: -img0.extent.minY))
+        var W1 = Double(img.extent.width), H1 = Double(img.extent.height)
+        let z = max(0.01, cr["s"] ?? 1), offX = cr["x"] ?? 0, offY = cr["y"] ?? 0
+        let th = (cr["rot"] ?? 0) * .pi / 180, cs = cos(th), sn = sin(th)
+        do { // zmenšit předem Lanczosem, ať transformace nevzorkuje přes mnoho pixelů
+            let sAR = W1 / H1, dAR = ow / oh, covY = dAR > sAR ? sAR / dAR : 1
+            let k = z * oh / (H1 * covY)
+            if k < 0.9 { img = img.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+                let r = img.extent; img = img.transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)); W1 = Double(r.width); H1 = Double(r.height) }
+        }
+        let sAR = W1 / H1, dAR = ow / oh
+        let cov = dAR > sAR ? (1.0, sAR / dAR) : (dAR / sAR, 1.0)
+        let sx = cov.0 * sAR / (z * ow), sy = cov.1 / (z * oh)
+        let m00 = H1 * cs * sx, m01 = H1 * sn * sy, m10 = -H1 * sn * sx, m11 = H1 * cs * sy
+        let tx = (0.5 + offX) * W1 - (m00 * ow / 2 + m01 * oh / 2), ty = (0.5 + offY) * H1 - (m10 * ow / 2 + m11 * oh / 2)
+        let fwd = CGAffineTransform(a: m00, b: m10, c: m01, d: m11, tx: tx, ty: ty)
+        return img.clampedToExtent().transformed(by: fwd.inverted()).cropped(to: CGRect(x: 0, y: 0, width: ow, height: oh))
+    }
+}
+
 final class OffRenderer {
     private let fs = FilmShader()
     func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false) -> UIImage? {
@@ -402,14 +514,15 @@ final class DemoCanvasView: UIView {
         if p.width > 2, p != lastSize { lastSize = p; ml.drawableSize = p; onLayout?() }
     }
 
-    func draw(_ uni: [String: Any]) {
-        guard let fs, let src = source, ml.drawableSize.width > 2 else { return }
+    func draw(_ uni: [String: Any], crop: [String: Double]) {
+        guard let fs, let src0 = source, ml.drawableSize.width > 2 else { return }
+        let src = CropMath.apply(src0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height))
         fs.configure(uni)
         guard fs.ready else { return }
         var fail: String?
         let exc = QCatch.run {
             guard let d = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: 2048, out: d.texture, cb: cb) } catch { fail = error.localizedDescription; return }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb) } catch { fail = error.localizedDescription; return }
             cb.present(d)
             cb.commit()
         }
@@ -455,7 +568,7 @@ struct DemoView: View {
         .sheet(isPresented: $model.tuneOpen) {
             FilmTuneSheet(model: model).presentationDetents([.height(420), .large]).presentationDragIndicator(.visible)
         }
-        .onAppear { tick.prepare(); model.scheduleThumbs() }
+        .onAppear { tick.prepare(); model.scheduleThumbs(); model.refreshBefore() }
     }
 
     // ← (uloží a zavře) · ↶ ↷ · reset · export
@@ -487,9 +600,10 @@ struct DemoView: View {
     private var photo: some View {
         ZStack(alignment: .topTrailing) {
             DemoCanvas(model: model)
-            if model.before, let o = model.original {
+            if model.before, let o = model.beforeImg ?? model.original {
                 Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).transition(.opacity)
             }
+            if model.tab == 2 { CropGrid().allowsHitTesting(false).transition(.opacity) }
             if let f = model.peek {
                 Text(f).font(QFont.pixel(11)).foregroundStyle(QC.amber).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
                     .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
@@ -500,9 +614,10 @@ struct DemoView: View {
                 .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
                 .padding(10)
         }
-        .aspectRatio(model.aspect, contentMode: .fit)
+        .aspectRatio(model.cropAR, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
+        .overlay { if model.tab == 2 { CropGestureLayer(model: model) } }
         .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 12, pressing: { p in
             withAnimation(.easeOut(duration: 0.12)) { model.before = p }
         }, perform: {})
@@ -513,6 +628,7 @@ struct DemoView: View {
     private var panelH: CGFloat {
         switch model.tab {
         case 0: return 186
+        case 2: return 156
         case 1: return model.adv == "grade" ? 176 : model.adv != nil ? 214 : 156
         default: return 70
         }
@@ -523,7 +639,7 @@ struct DemoView: View {
             HStack(alignment: .top, spacing: 0) {
                 filmsPage.frame(width: g.size.width)
                 adjPage.frame(width: g.size.width)
-                emptyPage("crop", "OŘEZ PŘIJDE V DALŠÍ VERZI").frame(width: g.size.width)
+                cropPage.frame(width: g.size.width)
                 emptyPage("magic", "EFEKTY PŘIJDOU V DALŠÍ VERZI").frame(width: g.size.width)
             }
             .offset(x: -CGFloat(model.tab) * g.size.width)
@@ -550,6 +666,39 @@ struct DemoView: View {
             }
         }
     }
+    /// Ořez: pravítko narovnání, tlačítko narovnat horizont, poměry stran, reset; prsty na fotce = posun a zoom
+    private var cropPage: some View {
+        VStack(spacing: 6) {
+            QRuler(value: model.crop["rot"] ?? 0, p: DemoModel.rotP, def: 0, label: "NAROVNÁNÍ",
+                   set: { v in var c = model.crop; c["rot"] = v; model.setCrop(c) }, end: { model.commit() },
+                   reset: { var c = model.crop; c["rot"] = 0; model.setCrop(c); model.commit() })
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Button { model.level() } label: {
+                        PixelIcon("level", px: 1.5, color: model.leveling ? QC.amber : QC.fg.opacity(0.85)).qGlow(model.leveling, 4)
+                            .frame(width: 44, height: 34).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                    ForEach(DemoModel.ratios, id: \.0) { r in
+                        let on = abs((model.crop["ar"] ?? 0) - r.1) < 1e-4
+                        Button { model.setRatio(r.1); tick.selectionChanged() } label: {
+                            Text(r.0).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.7))
+                                .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .background(Capsule().stroke(on ? QC.amber : QC.line, lineWidth: on ? 1.5 : 1))
+                    }
+                    Button { model.resetCrop(); tick.selectionChanged() } label: {
+                        Text("RESET").font(QFont.pixel(9)).foregroundStyle(model.cropChanged ? QC.fg : QC.dim)
+                            .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
     private func emptyPage(_ ic: String, _ t: String) -> some View {
         HStack(spacing: 10) {
             PixelIcon(ic, px: 1.5, color: QC.dim)
@@ -1045,6 +1194,50 @@ struct FullView: View {
                 Text("PŘED").font(QFont.pixel(11)).foregroundStyle(QC.fg).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 60).allowsHitTesting(false)
             }
+        }
+    }
+}
+
+
+/// mřížka třetin přes fotku při ořezu
+struct CropGrid: View {
+    var body: some View {
+        GeometryReader { g in
+            Path { p in
+                for i in 1...2 {
+                    let x = g.size.width * CGFloat(i) / 3, y = g.size.height * CGFloat(i) / 3
+                    p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: g.size.height))
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: g.size.width, y: y))
+                }
+            }
+            .stroke(Color.white.opacity(0.35), lineWidth: 0.6)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white.opacity(0.6), lineWidth: 1))
+        }
+    }
+}
+
+/// gesta ořezu: tah = posun výřezu, dva prsty = zoom (jako cropGestures ve webu)
+struct CropGestureLayer: View {
+    @ObservedObject var model: DemoModel
+    @State private var base: [String: Double]?
+    var body: some View {
+        GeometryReader { g in
+            Color.clear.contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1).onChanged { d in
+                    if base == nil { base = model.crop }
+                    guard let b = base else { return }
+                    var c = model.crop
+                    let s = c["s"] ?? 1, cv = model.cropCover(c["ar"] ?? 0)
+                    c["x"] = (b["x"] ?? 0) - Double(d.translation.width / max(1, g.size.width)) * cv.0 / s
+                    c["y"] = (b["y"] ?? 0) + Double(d.translation.height / max(1, g.size.height)) * cv.1 / s
+                    model.setCrop(c)
+                }.onEnded { _ in base = nil; model.commit() })
+                .simultaneousGesture(MagnificationGesture().onChanged { m in
+                    if base == nil { base = model.crop }
+                    guard let b = base else { return }
+                    var c = model.crop; c["s"] = min(5, max(1, (b["s"] ?? 1) * Double(m))); model.setCrop(c)
+                }.onEnded { _ in base = nil; model.commit() })
+                .onTapGesture(count: 2) { var c = model.crop; c["s"] = 1; c["x"] = 0; c["y"] = 0; model.setCrop(c); model.commit() }
         }
     }
 }
