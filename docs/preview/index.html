@@ -3352,8 +3352,9 @@ async function captureNativeRaw(mode) {
     // stejný výřez jako hledáček: formát + digitální zoom + optický zoom, který objektiv appky nepokryl
     const ar = FORMATS[fmt].ar, z = viewZoom * (still || CAM.ultra ? 1 : Math.max(1, zoom / (r.lensZoom || 1)));
     const flip = c => { if (!mir || !c) return c; const o = mk(c.width, c.height), g = o.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(c, 0, 0); return o; }; // přední: zrcadlově jako hledáček
-    let full = flip(cropLikeView(d.canvas, ar, z, va)); freeCanvas(d.canvas);
-    if (ref) { try { const gn = matchGains(ref, full); qlog('RAW srovnání na hledáček', gn.map(v => +v.toFixed(3)), 'výřez', full.width + 'x' + full.height, 'film', S.film); applyGains(full, gn); } catch (e) { qlog('srovnání CHYBA', String(e.message || e)); } freeCanvas(ref); }
+    const dW = d.canvas.width, dH = d.canvas.height; let full = flip(cropLikeView(d.canvas, ar, z, va)), gUsed = [1, 1, 1]; freeCanvas(d.canvas);
+    if (ref) { try { const gn = matchGains(ref, full); qlog('RAW srovnání na hledáček', gn.map(v => +v.toFixed(3)), 'výřez', full.width + 'x' + full.height, 'film', S.film); applyGains(full, gn); gUsed = gn; } catch (e) { qlog('srovnání CHYBA', String(e.message || e)); } freeCanvas(ref); }
+    const dngx = bj && r.keep ? { ev: r.ev || 0, cw: full.width / dW, ch: full.height / dH, dev: Math.max(dW, dH), mir, rot, gains: gUsed.map(v => +v.toFixed(4)) } : null; // export / nové vyvolání z DNG v appce (DngExport)
     if (rot) { const f2 = rotCanvas(full, rot); freeCanvas(full); full = f2; } // telefon na šířku → fotka na šířku
     const hl = d.hl ? rotCanvas(flip(cropLikeView(d.hl, ar, z, va)), rot) : null, depth = dep0 ? rotCanvas(flip(cropLikeView(dep0, ar, z, va)), rot) : null;
     const depthBlob = depth ? await new Promise(res => depth.toBlob(res, 'image/png')) : null;
@@ -3361,7 +3362,7 @@ async function captureNativeRaw(mode) {
     const src = shrink(full, WORK); if (src !== full) freeCanvas(full);
     const hlBlob = hl ? await new Promise(res => hl.toBlob(res, 'image/png')) : null;
     done();
-    finishCapture(src, { blob, hl, hlBlob, depth, depthBlob, raw: r.label || 'RAW', date: d.date, nat, keep: r.keep || null });
+    finishCapture(src, { blob, hl, hlBlob, depth, depthBlob, raw: r.label || 'RAW', date: d.date, nat, keep: r.keep || null, dngx });
   } catch (e) { done(); toast('RAW se nepodařilo vyvolat: ' + String((e && e.message) || e).slice(0, 80)); }
 }
 /* KLIP v appce (iPhone): 5 s videa v Apple Logu (15 Pro a novější, jinak běžné video), appka na něj nativně nanese film
@@ -3560,7 +3561,7 @@ function finishCapture(src0, x) {
   const ph0 = addPhoto(x ? withHl(src, x.hl) : src, P, CAM.live ? 'live' : LIVE.facing === 'front' ? 'zapad' : 'mesto', CAM.live ? ['kamera'] : ['noc', 'ulice'], true, uid());
   if (x) { ph0.blob = x.blob; ph0.raw = x.raw; ph0.tags.push('raw'); if (x.date) ph0.date = x.date; if (x.depth) { ph0.depth = x.depth; ph0.depthBlob = x.depthBlob; ph0.dFocus = depthFocus(x.depth); } if (x.hl) { ph0.hl = x.hl; ph0.hlBlob = x.hlBlob; rethumb(ph0); } }
   const ph = keep(ph0);
-  if (x && x.keep) { if (NST() && ph.saved) stQ(ph.id, () => stAdopt(ph.id, 'dng', x.keep, 'dng')).then(v => { if (v.n) { ph.dng = v; ph.tags.push('dng'); dbPut(ph); } }).catch(e => { qlog('DNG k fotce se nepřesunulo', String(e.message || e)); natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); });
+  if (x && x.keep) { if (NST() && ph.saved) stQ(ph.id, () => stAdopt(ph.id, 'dng', x.keep, 'dng')).then(v => { if (v.n) { ph.dng = v; if (x.dngx) ph.dngx = x.dngx; ph.tags.push('dng'); dbPut(ph); } }).catch(e => { qlog('DNG k fotce se nepřesunulo', String(e.message || e)); natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); });
     else natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); }
   if (S.dxReturn) { useDxOther(ph); return; }
   const vf = $('#vf'), gb = $('#galBtn'), phone = $('#phone'), sc = phone.getBoundingClientRect().width / phone.offsetWidth;
@@ -3670,7 +3671,7 @@ async function wantFull(ph) { if (!ph) return; const o = S.P && S.P.dx && S.P.dx
 /* IndexedDB: hotovo až po dokončení transakce (abort = plné úložiště apod. se dřív ztratil) */
 function idbPut(rec) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('photos', 'readwrite'); tx.objectStore('photos').put(rec);
   tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('zápis selhal')); tx.onabort = () => rej(tx.error || new Error('zápis zrušen (málo místa?)')); })); }
-async function dbPut(ph) { if (!ph || !ph.saved) return false; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dng: ph.dng || null, dirty: !!ph.dirty });
+async function dbPut(ph) { if (!ph || !ph.saved) return false; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dng: ph.dng || null, dngx: ph.dngx || null, dirty: !!ph.dirty });
   if (NST()) await stSave(ph, rec); else await idbPut(rec()); ph._saveErr = false; return true; }
   catch (e) { ph._saveErr = true; qlog('uložení fotky se nepovedlo', String(e.message || e)); toast(NST() ? 'Fotku se nepodařilo uložit do appky' : 'Fotku se nepodařilo uložit – v prohlížeči je asi málo místa'); return false; } }
 async function dbDel(id) { try { if (NST()) return await stQ(id, () => stFetch('/__st/del/' + id, { method: 'DELETE' })); const db = await idb(); db.transaction('photos', 'readwrite').objectStore('photos').delete(id); } catch {} }
@@ -3681,7 +3682,7 @@ async function dbLoad() {
 
       if (it.roll) { const sh = { id: it.id, src: c, P: Object.assign(DEF(), oldGv(it.P)), date: new Date(it.date), roll: it.roll, blob: it.blob }; // snímek z jednorázovky / zamčené role
         if (it.roll === 'active') { if (S.dispo) S.dispo.shots.push(sh); else orphans.push(sh); } else { const ro = ROLLS.find(r => r.id === it.roll); if (ro) ro.shots.push(sh); else orphans.push(sh); } continue; }
-      const ph = addPhoto(c, Object.assign(DEF(), oldGv(it.P)), it.kind, it.tags, false, it.id); ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.dirty = !!it.dirty; if (it.raw) ph.raw = it.raw; if (it.dng) ph.dng = it.dng; if (it.clip) { ph.clip = it.clip; ph.film = ph.P.cf && ph.P.cf !== 'NONE' ? ph.P.cf : 'KLIP'; if (it.csrc) { ph.csrc = it.csrc; ph.cframe = it.cframe || null; } }
+      const ph = addPhoto(c, Object.assign(DEF(), oldGv(it.P)), it.kind, it.tags, false, it.id); ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.dirty = !!it.dirty; if (it.raw) ph.raw = it.raw; if (it.dng) ph.dng = it.dng; if (it.dngx) ph.dngx = it.dngx; if (it.clip) { ph.clip = it.clip; ph.film = ph.P.cf && ph.P.cf !== 'NONE' ? ph.P.cf : 'KLIP'; if (it.csrc) { ph.csrc = it.csrc; ph.cframe = it.cframe || null; } }
       if (it.hl) { try { ph.hl = await decodeTo(it.hl, 1024); ph.hlBlob = it.hl; withHl(ph.src, ph.hl); rethumb(ph); } catch {} } if (it.kind === 'arch') ph.film = 'ARCH';
       if (it.depth) { try { ph.depth = await decodeTo(it.depth, PREV); ph.depthBlob = it.depth; if (ph.P.depth || ph.P.lidar) rethumb(ph); } catch {} } }
     resumeDispo(orphans); if (S.dispo) updDispo();
@@ -3827,7 +3828,7 @@ const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${i
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });
-  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Vyvolat DNG čistě (pokus)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
       if (a === 'edit') openEditor(ph, el.querySelector('img'));
       if (a === 'blob') { S.blobFrom = ph; go('blob'); }
@@ -3838,6 +3839,7 @@ function photoActs(ph, el) {
       if (a === 'paste' && pasteLook(ph)) { filterGallery(); toast('Úpravy vložené'); }
       if (a === 'dng' && ph.dng) natPost({ kind: 'saveDng', name: ph.dng.__n, title: ph.date.toISOString().slice(0, 19).replace(/[:T]/g, '-') });
       if (a === 'dngdel') dropDng([ph]);
+      if (a === 'dngpz') dngClean(ph);
       if (a === 'del') deletePhoto(ph, el); });
   });
 }
@@ -4290,6 +4292,29 @@ function freeCanvas(c) { if (c && c.getContext && !(util.e && c === util.e.c)) {
 /* pomocný engine po exportu zmenšit a pustit velkou texturu; při ztraceném kontextu založit nový */
 function utilReset() { try { if (!util.e || util.e.dead || util.e.gl.isContextLost()) { util.e = new Engine(mk(300, 300)); return; } util.e.size(300, 300); util.e.setSource(mk(2, 2)); } catch {} }
 const withTimeout = (pr, ms, what) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' – vypršel čas')), ms))]);
+/* fotka z uloženého DNG v appce (DngExport.swift): export ve float přes filmový shader v Metalu (bez 8bitového mezikroku JPEGu galerie)
+   a pokus „čisté vyvolání“ (RAW filtr na nule) jako nová fotka vedle originálu */
+const NDNG = { seq: 0, w: {} };
+window.__qDng = (id, ok, a) => { const w = NDNG.w[id]; if (!w) return; delete NDNG.w[id]; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
+function natDng(msg, ms = 120000) { return new Promise((res, rej) => { const id = ++NDNG.seq; NDNG.w[id] = { res, rej }; setTimeout(() => { if (NDNG.w[id]) { delete NDNG.w[id]; rej(new Error('appka neodpověděla')); } }, ms); natPost(Object.assign({ kind: 'dngDev', id }, msg)); }); }
+const dngOk = ph => !!(window.QNATIVE && QNATIVE.dngx && ph && ph.dng && ph.dng.__n && ph.dngx && NST());
+const capName = u => String(u).replace(/^\/__cap\//, '');
+async function dngClean(ph) { const x = ph.dngx; toast('Vyvolávám DNG čistě…');
+  try { const a = await natDng({ mode: 'src', clean: true, file: ph.dng.__n, x });
+    const [bj, bh] = await Promise.all([capGet(a.jpg), a.hl ? capGet(a.hl) : null]); natPost({ kind: 'rawDone', files: [a.jpg, a.hl].filter(Boolean).map(capName) });
+    if (!bj || !bj.size) throw new Error('prázdný soubor');
+    const d = await decodeTo(bj, 8192), h0 = bh ? await decodeTo(bh, 8192) : null;
+    const cut = c => { if (!c) return null; const w = Math.round(c.width * x.cw), h = Math.round(c.height * x.ch), o = mk(w, h); o.getContext('2d').drawImage(c, (c.width - w) / 2, (c.height - h) / 2, w, h, 0, 0, w, h); return o; };
+    const flip = c => { if (!x.mir || !c) return c; const o = mk(c.width, c.height), g = o.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(c, 0, 0); return o; };
+    let full = flip(cut(d)); freeCanvas(d); if (x.gains) applyGains(full, x.gains); if (x.rot) { const f2 = rotCanvas(full, x.rot); freeCanvas(full); full = f2; }
+    const hl = h0 ? rotCanvas(flip(cut(h0)), x.rot) : null;
+    const blob = await new Promise(r => full.toBlob(r, 'image/jpeg', .95)), hlBlob = hl ? await new Promise(r => hl.toBlob(r, 'image/png')) : null;
+    if (!blob) throw new Error('Došla paměť na obrázky');
+    const src = shrink(full, WORK); if (src !== full) freeCanvas(full);
+    const n = addPhoto(hl ? withHl(src, hl) : src, JSON.parse(JSON.stringify(ph.P)), ph.kind, ph.tags.filter(t => t !== 'dng').concat(['pokus']), true, uid());
+    n.date = new Date(+ph.date + 1000); n.blob = blob; n.raw = ph.raw; if (hl) { n.hl = hl; n.hlBlob = hlBlob; } rethumb(n); keep(n); filterGallery();
+    qlog('DNG čistě', n.src.width + 'x' + n.src.height); toast('Čisté vyvolání je vedle originálu (štítek pokus)');
+  } catch (e) { qlog('DNG čistě CHYBA', String(e.message || e)); toast('Čisté vyvolání nešlo: ' + String(e.message || e).slice(0, 80)); } }
 async function renderFull(ph, P, st = () => {}, MAXS = 4096) {
   if (!util.e || util.e.dead || util.e.gl.isContextLost()) utilReset();
   if (P.dx && P.dx.other) { await ensureFull(ph); await ensureFull(S.photos.find(p => p.id === P.dx.other)); }
@@ -4298,9 +4323,15 @@ async function renderFull(ph, P, st = () => {}, MAXS = 4096) {
   st(1, 'Vyvolávám film'); await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
   const ar = P.crop.ar || src.width / src.height, max = Math.min(util.e.gl.getParameter(util.e.gl.MAX_TEXTURE_SIZE) || 2048, MAXS);
   let w = Math.round(Math.min(src.width, max)), h = Math.round(w / ar); if (h > max) { h = max; w = Math.round(h * ar); }
-  const cr = P.crop, o = utilRender(src, P, w, h, { zoom: cr.s, offX: cr.x, offY: cr.y, rot: cr.rot * Math.PI / 180, transfer: P.tr ? transferFor() : null, seed: 7, depth: ph.depth });
-  if (util.e.gl.isContextLost()) throw new Error('Grafika telefonu se odpojila');
-  let c = copyCanvas(o); freeCanvas(tmp); utilReset();
+  const cr = P.crop, ro = { zoom: cr.s, offX: cr.x, offY: cr.y, rot: cr.rot * Math.PI / 180, transfer: P.tr ? transferFor() : null, seed: 7, depth: ph.depth };
+  let c = null;
+  // fotka s uloženým DNG v appce: film se počítá z DNG ve float (Metal), web jen dodá hodnoty shaderu; co Metal neumí (hloubka, IR, Styl…) → postaru
+  if (dngOk(ph) && !(P.dx && P.dx.other)) { try { util.e.size(w, h); util.e.setSource(src); const uni = shaderUni(util.e, P, w, h, ro);
+      if (uni) { st(1, 'Vyvolávám z DNG'); const a = await natDng({ mode: 'film', file: ph.dng.__n, x: ph.dngx, crop: { ar: P.crop.ar || 0, s: cr.s, x: cr.x, y: cr.y, rot: cr.rot }, max: Math.round(max), uni });
+        const b = await capGet(a.jpg); natPost({ kind: 'rawDone', files: [capName(a.jpg)] }); if (b && b.size) { c = await decodeTo(b, 8192); qlog('export z DNG', c.width + 'x' + c.height); } } }
+    catch (e) { c = null; qlog('export z DNG nešel, z JPEGu', String(e.message || e)); } }
+  if (!c) { const o = utilRender(src, P, w, h, ro); if (util.e.gl.isContextLost()) throw new Error('Grafika telefonu se odpojila'); c = copyCanvas(o); }
+  freeCanvas(tmp); utilReset();
   if (P.lidar && ph.depth) { const l = lidarRender(c, ph.depth, c.width, c.height, P.lidar); freeCanvas(c); c = l; }
   const f = framed(c, P, ph); if (f !== c) freeCanvas(c); return f;
 }

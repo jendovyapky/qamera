@@ -143,7 +143,8 @@ final class FilmShader {
     }
 
     /// img = snímek kamery (kódy Apple Logu, když log), maxSide = zdroj zmenšit na nejvýš tolik px (hledáček 1280 jako ve webu)
-    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer) throws {
+    /// still = fotka (export z DNG): statické zrno a zdroj ve float → mapa světel z inverze ramene až do 0,9995
+    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer, still: Bool = false) throws {
         let e = img.extent, k = min(1, maxSide / max(e.width, e.height))
         let W = max(1, Int((e.width * k).rounded())), H = max(1, Int((e.height * k).rounded()))
         var s = img
@@ -179,13 +180,13 @@ final class FilmShader {
         guard let ht = tex(hl, hw, hh) else { throw QError(message: "není paměť na mapu světel") }
         hl = ht
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: st); b.endEncoding() }
-        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), log ? 1 : 0], [st])
+        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), log ? 1 : (still ? 2 : 0)], [st])
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: ht); b.endEncoding() }
         // hlavní shader
         var u = base
         let ow = Float(out.width), oh = Float(out.height), sAR = Float(W) / Float(H), dAR = ow / oh
         func set(_ n: String, _ v: [Float]) { if let o = Self.idx[n] { for (i, x) in v.enumerated() { u[o + i] = x } } }
-        set("uZoom", [max(1, zoom)]); set("uTime", [time]); set("uStatic", [0]); set("uRes", [ow, oh])
+        set("uZoom", [max(1, zoom)]); set("uTime", [time]); set("uStatic", [still ? 1 : 0]); set("uRes", [ow, oh])
         set("uCover", dAR > sAR ? [1, sAR / dAR] : [dAR / sAR, 1])
         if let est { set("uEst", [est]) }
         set("uPeak", [peak])

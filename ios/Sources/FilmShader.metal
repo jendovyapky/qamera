@@ -291,7 +291,7 @@ fragment float4 qhi(VO in [[stage_in]], constant float* H [[buffer(0)]], texture
         float3 c = src.sample(SM, in.uv + (float2(float(x), float(y)) - 1.5) * 0.25 * ts, level(H[2])).rgb;
         float v = max(c.r, max(c.g, c.b)) * 0.6 + luma(c) * 0.55;
         float e = ss(0.86, 0.995, v); e *= e;
-        if (H[3] > 0.5) { float m = pow(max(max(c.r, max(c.g, c.b)), 0.0), 2.2), fm = min(m, 0.985); float n = m <= 0.55 ? m : 0.55 - 0.45 * log(max(1.0 - (fm - 0.55) / 0.45, 1e-4));
+        if (H[3] > 0.5) { float m = pow(max(max(c.r, max(c.g, c.b)), 0.0), 2.2), fm = min(m, H[3] > 1.5 ? 0.9995 : 0.985); float n = m <= 0.55 ? m : 0.55 - 0.45 * log(max(1.0 - (fm - 0.55) / 0.45, 1e-4));
             e = n > 2.0 ? clamp((0.25 + log2(n / 2.0) / 3.0) * 1.5, 0.0, 1.0) : 0.0; }
         acc += c * e; ea += e; }
     return float4(acc / 16.0, ea / 16.0);

@@ -24,12 +24,23 @@ enum RawDevelop {
         return UInt8((255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055)).rounded())
     }
 
-    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true) throws -> Output {
+    /// RAW filtr se stejným nastavením pro vyvolání do galerie i pro export z DNG.
+    /// clean = pokus „čisté vyvolání“ (rozbor Process Zero od Codexu): doostření, kontrast, detail, moaré a stíny na nulu,
+    /// bez stlačení gamutu, s korekcí objektivu. Hodnoty před a po jdou do deníku.
+    static func rawFilter(_ data: Data, maxSide: Int, denoise: Bool, clean: Bool) throws -> CIRAWFilter {
         guard let f = CIRAWFilter(imageData: data, identifierHint: UTType("com.adobe.raw-image")?.identifier) else {
             throw QError(message: "RAW se nepodařilo otevřít")
         }
         let n = f.nativeSize
         f.scaleFactor = Float(min(1, Double(maxSide) / Double(max(n.width, n.height, 1))))
+        func st() -> String {
+            String(format: "ostrost %@ kontrast %@ detail %@ moaré %@ stíny %.2f gamut %@ čočka %@ šum jas %.2f barva %.2f baseline %.2f",
+                   f.isSharpnessSupported ? String(format: "%.2f", f.sharpnessAmount) : "–", f.isContrastSupported ? String(format: "%.2f", f.contrastAmount) : "–",
+                   f.isDetailSupported ? String(format: "%.2f", f.detailAmount) : "–", f.isMoireReductionSupported ? String(format: "%.2f", f.moireReductionAmount) : "–",
+                   f.shadowBias, f.isGamutMappingEnabled ? "zap" : "vyp", f.isLensCorrectionSupported ? (f.isLensCorrectionEnabled ? "zap" : "vyp") : "–",
+                   f.luminanceNoiseReductionAmount, f.colorNoiseReductionAmount, f.baselineExposure)
+        }
+        let before = st()
         // Expozice podle telefonu (baselineExposure z DNG = co změřil iPhone), jen lineární odezva bez Apple tónové křivky
         f.boostAmount = 0
         f.exposure = 0
@@ -39,8 +50,57 @@ enum RawDevelop {
             if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = 1 }
             if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = max(f.luminanceNoiseReductionAmount, 0.5) }
         }
+        if clean {
+            if f.isSharpnessSupported { f.sharpnessAmount = 0 }
+            if f.isContrastSupported { f.contrastAmount = 0 }
+            if f.isDetailSupported { f.detailAmount = 0 }
+            if f.isMoireReductionSupported { f.moireReductionAmount = 0 }
+            f.shadowBias = 0
+            f.isGamutMappingEnabled = false
+            if f.isLensCorrectionSupported { f.isLensCorrectionEnabled = true }
+        }
+        Ladeni.log("RAW filtr\(clean ? " ČISTÝ" : "") \(n.width)x\(n.height): před \(before) | po \(st())")
+        return f
+    }
+
+    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false) throws -> Output {
+        let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
         guard let img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
-        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: nil, targetMean: targetMean)
+        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: fixedEV, targetMean: targetMean)
+    }
+
+    /// Vyvolání pro export z DNG: stejná expozice a rameno jako fotka v galerii, ale bez 8bitového mezikroku –
+    /// výsledek je CIImage s plovoucími hodnotami ve stejném kódování jako JPEG galerie (sRGB přes rameno).
+    /// gains = srovnání na hledáček z webu (po kanálech, na světle před ramenem jako applyGains).
+    static func developFloat(_ data: Data, maxSide: Int, ev: Double, gains: [Float], denoise: Bool, clean: Bool) throws -> CIImage {
+        let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
+        guard var img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
+        let e0 = img.extent, ks = min(1, CGFloat(maxSide) / max(e0.width, e0.height, 1))
+        if ks < 1 { img = img.transformed(by: CGAffineTransform(scaleX: ks, y: ks)) }
+        let ext = img.extent.integral, W = Int(ext.width), H = Int(ext.height)
+        guard W > 0, H > 0 else { throw QError(message: "prázdný RAW") }
+        let g = Float(pow(2, ev)), gr = g * (gains.count > 0 ? gains[0] : 1), gg = g * (gains.count > 1 ? gains[1] : 1), gb = g * (gains.count > 2 ? gains[2] : 1)
+        var out = [Float16](repeating: 1, count: W * H * 4)
+        let band = 256
+        var buf = [Float16](repeating: 0, count: W * band * 4)
+        @inline(__always) func enc(_ v: Float) -> Float { v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055 }
+        for y0 in stride(from: 0, to: H, by: band) {
+            let bh = min(band, H - y0)
+            let r = CGRect(x: ext.minX, y: ext.maxY - CGFloat(y0 + bh), width: CGFloat(W), height: CGFloat(bh))
+            buf.withUnsafeMutableBytes { p in ctx.render(img, toBitmap: p.baseAddress!, rowBytes: W * 8, bounds: r, format: .RGBAh, colorSpace: lin) }
+            for yy in 0..<bh {
+                for x in 0..<W {
+                    let s = (yy * W + x) * 4
+                    var rr = max(0, Float(buf[s]) * gr), g2 = max(0, Float(buf[s + 1]) * gg), b = max(0, Float(buf[s + 2]) * gb)
+                    let m = max(rr, g2, b)
+                    if m > 0.55 { let fm = 0.55 + 0.45 * (1 - exp(-(m - 0.55) / 0.45)), kk = fm / m; rr *= kk; g2 *= kk; b *= kk }
+                    let o = ((y0 + yy) * W + x) * 4
+                    out[o] = Float16(enc(min(rr, 1))); out[o + 1] = Float16(enc(min(g2, 1))); out[o + 2] = Float16(enc(min(b, 1)))
+                }
+            }
+        }
+        let d = out.withUnsafeBytes { Data($0) }
+        return CIImage(bitmapData: d, bytesPerRow: W * 8, size: CGSize(width: W, height: H), format: .RGBAh, colorSpace: nil)
     }
 
     // Vyvolání z lineárního obrazu (RAW, nebo snímek z Apple Logu z CameraEngine): fixedEV = bez měření expozice

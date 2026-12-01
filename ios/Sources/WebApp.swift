@@ -429,6 +429,23 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 try? FileManager.default.removeItem(at: tmp)
                 if (try? FileManager.default.copyItem(at: src, to: tmp)) != nil { saveVideoFile(tmp, id: 0) } else { js("window.toast && toast('Originál klipu v telefonu není')") }
             }
+        case "dngDev": // export / nové vyvolání fotky z uloženého DNG (DngExport), výsledek do tmp/qcap → web si ho stáhne přes /__cap/
+            let id = m["id"] as? Int ?? 0
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var res: Result<[String: String], Error> = .failure(QError(message: "?"))
+                autoreleasepool { if let exc = QCatch.run({ res = Result { try DngExport.run(m) } }) { res = .failure(QError(message: exc)) } }
+                DispatchQueue.main.async {
+                    switch res {
+                    case .success(let f):
+                        let o = f.mapValues { "/__cap/" + $0 }
+                        let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                        self?.js("window.__qDng && window.__qDng(\(id), true, \(json))")
+                    case .failure(let e):
+                        Ladeni.log("CHYBA DNG: \(e.localizedDescription)")
+                        self?.js("window.__qDng && window.__qDng(\(id), false, \(Self.jsStr(e.localizedDescription)))")
+                    }
+                }
+            }
         case "saveDng": // ponechané DNG fotky z galerie appky → Fotky
             if let n = m["name"] as? String, let u = GalleryStore.file(n), FileManager.default.fileExists(atPath: u.path) {
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-" + ((m["title"] as? String) ?? "RAW") + ".dng")
@@ -595,7 +612,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
