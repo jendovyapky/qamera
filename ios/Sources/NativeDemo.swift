@@ -164,11 +164,14 @@ final class DemoModel: ObservableObject {
     let small: CIImage?
     let aspect: CGFloat
     @Published var P: [String: Any]
-    @Published var tab = 0            // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
-    @Published var param = "exp"
-    @Published var adv: String?       // "curve" / "hsl" / "grade"
-    @Published var curveCh = "rgb"
-    @Published var hslSel = 0
+    private static let ud = UserDefaults.standard
+    @Published var tab = DemoModel.ud.object(forKey: "demo.tab") as? Int ?? 0 { didSet { Self.ud.set(tab, forKey: "demo.tab") } }   // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
+    @Published var param = DemoModel.ud.string(forKey: "demo.param") ?? "exp" { didSet { Self.ud.set(param, forKey: "demo.param"); lastChip = param } }
+    @Published var adv: String? { didSet { if let a = adv { lastChip = a } } }       // "curve" / "hsl" / "grade"
+    @Published var curveCh = DemoModel.ud.string(forKey: "demo.curveCh") ?? "rgb" { didSet { Self.ud.set(curveCh, forKey: "demo.curveCh") } }
+    @Published var hslSel = DemoModel.ud.object(forKey: "demo.hslSel") as? Int ?? 0 { didSet { Self.ud.set(hslSel, forKey: "demo.hslSel") } }
+    /// naposledy použitý čip v Úpravách (parametr nebo křivka / hsl / grade) – po návratu z Advanced se na něj řada čipů posune
+    var lastChip: String? = DemoModel.ud.string(forKey: "demo.lastChip") { didSet { Self.ud.set(lastChip, forKey: "demo.lastChip") } }
     @Published var before = false
     @Published var tuneOpen = false
     @Published var full: UIImage?
@@ -601,19 +604,23 @@ struct DemoView: View {
     }
 
     private var adjChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(DemoModel.adj) { a in
-                    chip(on: a.id == model.param, dotOn: model.changed(a), label: a.label) {
-                        PixelIcon(a.icon, px: 2, color: a.id == model.param ? QC.amber : QC.fg.opacity(0.6)).qGlow(a.id == model.param, 5)
-                    } tap: { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.param = a.id } }
+        ScrollViewReader { sp in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(DemoModel.adj) { a in
+                        chip(on: a.id == model.param, dotOn: model.changed(a), label: a.label) {
+                            PixelIcon(a.icon, px: 2, color: a.id == model.param ? QC.amber : QC.fg.opacity(0.6)).qGlow(a.id == model.param, 5)
+                        } tap: { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.param = a.id } }
+                        .id(a.id)
+                    }
+                    Rectangle().fill(QC.line).frame(width: 1, height: 44).padding(.horizontal, 8)
+                    chip(on: false, dotOn: curveChanged, label: "Křivka") { PixelIcon(rows: AdvIcons.curve, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("curve") }.id("curve")
+                    chip(on: false, dotOn: model.hsl.contains { $0.contains { abs($0) > 1e-6 } }, label: "HSL") { HslIcon(on: false) } tap: { openAdv("hsl") }.id("hsl")
+                    chip(on: false, dotOn: model.grade.values.contains { ($0.count > 1 ? $0[1] : 0) > 1e-6 }, label: "Grading") { PixelIcon(rows: AdvIcons.wheel, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("grade") }.id("grade")
                 }
-                Rectangle().fill(QC.line).frame(width: 1, height: 44).padding(.horizontal, 8)
-                chip(on: false, dotOn: curveChanged, label: "Křivka") { PixelIcon(rows: AdvIcons.curve, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("curve") }
-                chip(on: false, dotOn: model.hsl.contains { $0.contains { abs($0) > 1e-6 } }, label: "HSL") { HslIcon(on: false) } tap: { openAdv("hsl") }
-                chip(on: false, dotOn: model.grade.values.contains { ($0.count > 1 ? $0[1] : 0) > 1e-6 }, label: "Grading") { PixelIcon(rows: AdvIcons.wheel, px: 2, color: QC.fg.opacity(0.6)) } tap: { openAdv("grade") }
+                .padding(.horizontal, 12)
             }
-            .padding(.horizontal, 12)
+            .onAppear { sp.scrollTo(model.lastChip ?? model.param, anchor: .center) }
         }
     }
     private var curveChanged: Bool { model.curve.values.contains { $0.count != 2 || abs($0[0][1]) > 1e-6 || abs($0[1][1] - 1) > 1e-6 } }
