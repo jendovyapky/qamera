@@ -42,13 +42,17 @@ final class RawCapture: NSObject {
     var targetMean: Double?
     var manual: (Float, Double)?   // ruční ISO a čas z bočního tlačítka (nil = AUTO)
     private var front = false
+    private var mp48 = false   // ProRAW 48 Mpx (jinak 12 Mpx – do galerie jde stejně max 4096 px)
+    private var keepDng = false // DNG ponechat v galerii (Uložit DNG)
+    private var tReq = Date()
     private var onShot: (() -> Void)?
-    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
+    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
         queue.async {
             self.onShot = shot
             self.targetMean = mean
             self.front = front
             self.manual = manual
+            self.mp48 = mp48; self.keepDng = keep; self.tReq = Date()
             // Web právě pustil kameru; WebKit ji uvolní během pár ms
             Thread.sleep(forTimeInterval: 0.15)
             do {
@@ -98,8 +102,9 @@ final class RawCapture: NSObject {
         // senzoru po sloučení pixelů (~12 Mpx), větší rozměr s Bayer formátem AVFoundation odmítne výjimkou
         let px = { (d: CMVideoDimensions) in Int(d.width) * Int(d.height) }
         let dims = device.activeFormat.supportedMaxPhotoDimensions
-        let pick = bayer ? (dims.filter { px($0) <= 13_000_000 }.max(by: { px($0) < px($1) }) ?? dims.min(by: { px($0) < px($1) }))
-                         : dims.max(by: { px($0) < px($1) })
+        let small = dims.filter { px($0) <= 13_000_000 }.max(by: { px($0) < px($1) })
+        let pick = bayer ? (small ?? dims.min(by: { px($0) < px($1) }))
+                         : (mp48 ? dims.max(by: { px($0) < px($1) }) : (small ?? dims.max(by: { px($0) < px($1) })))
         if let d = pick { out.maxPhotoDimensions = d }
         out.maxPhotoQualityPrioritization = .quality
         CameraEngine.noDeferred(s, "raw")
@@ -176,21 +181,29 @@ final class RawCapture: NSObject {
                         if let dep = shot.depth, let png = RawDevelop.depthPNG(dep, orientation: shot.orientation) {
                             try png.write(to: Self.dir.appendingPathComponent(id + "-d.png")); res.files["depth"] = id + "-d.png"
                         }
-                        let st = Ladeni.stamp()
-                        Ladeni.save("raw-\(st).dng", shot.raw)
+                        let st = Ladeni.stamp(), tShot = Date(), raw = shot.raw
+                        var ladeni: [String: Any] = ["mean": self.targetMean ?? -1, "label": res.label, "lensZoom": res.lensZoom]
                         do {
-                            let o = try RawDevelop.develop(shot.raw, targetMean: self.targetMean, denoise: res.label != "ProRAW")
-                            Ladeni.log("RAW vyvoláno \(res.label) ev=\(String(format: "%.2f", Double(o.ev))) cíl=\(String(format: "%.4f", self.targetMean ?? -1)) jpg=\(o.jpg.count / 1024) kB dng=\(shot.raw.count / 1024) kB")
-                            Ladeni.json("raw-\(st).json", ["mean": self.targetMean ?? -1, "ev": o.ev, "label": res.label, "lensZoom": res.lensZoom])
-                            Ladeni.toPhotos("raw-\(st).dng", as: "qamera-raw-\(st)-m\(String(format: "%.4f", self.targetMean ?? -1))-ev\(String(format: "%.2f", Double(o.ev)))-\(res.label).dng")
+                            let o = try RawDevelop.develop(raw, targetMean: self.targetMean, denoise: res.label != "ProRAW")
+                            Ladeni.log("RAW vyvoláno \(res.label) ev=\(String(format: "%.2f", Double(o.ev))) cíl=\(String(format: "%.4f", self.targetMean ?? -1)) jpg=\(o.jpg.count / 1024) kB dng=\(raw.count / 1024) kB · spoušť→snímek \(Int(tShot.timeIntervalSince(self.tReq) * 1000)) ms, vyvolání \(Int(Date().timeIntervalSince(tShot) * 1000)) ms")
+                            ladeni["ev"] = Double(o.ev)
                             try o.jpg.write(to: Self.dir.appendingPathComponent(id + ".jpg")); res.files["jpg"] = id + ".jpg"
                             if let hl = o.hl { try hl.write(to: Self.dir.appendingPathComponent(id + "-hl.png")); res.files["hl"] = id + "-hl.png" }
                             res.ev = o.ev
+                            // Uložit DNG: originál zůstane v galerii (web ho přesune k fotce)
+                            if self.keepDng { try raw.write(to: Self.dir.appendingPathComponent(id + "-k.dng")); res.files["keep"] = id + "-k.dng" }
                         } catch {
                             // záloha: DNG vyvolá raw.js ve webu
-                            try shot.raw.write(to: Self.dir.appendingPathComponent(id + ".dng")); res.files["dng"] = id + ".dng"
+                            try raw.write(to: Self.dir.appendingPathComponent(id + ".dng")); res.files["dng"] = id + ".dng"
                         }
                         done(.success(res))
+                        let lj = ladeni, lab = res.label
+                        // Ladění až po odeslání výsledku (zápis 25–120 MB nezdržuje fotku)
+                        DispatchQueue.global(qos: .utility).async {
+                            Ladeni.save("raw-\(st).dng", raw)
+                            Ladeni.json("raw-\(st).json", lj)
+                            Ladeni.toPhotos("raw-\(st).dng", as: "qamera-raw-\(st)-m\(String(format: "%.4f", (lj["mean"] as? Double) ?? -1))-ev\(String(format: "%.2f", (lj["ev"] as? Double) ?? 0))-\(lab).dng")
+                        }
                     } catch {
                         done(.failure(error))
                     }

@@ -446,6 +446,7 @@ html.mvf #camCanvas{visibility:hidden}
   transition:opacity .18s,transform .18s cubic-bezier(.2,.8,.2,1);box-shadow:0 20px 50px rgba(0,0,0,.5)}
 .qpop.on{opacity:1;transform:none;pointer-events:auto}
 .qpop h5{margin:6px 8px;font-family:var(--f-px);font-size:10px;letter-spacing:.14em;color:var(--mute);font-weight:400}
+.strow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 6px;border-bottom:1px solid var(--line);font-size:13px;color:#d6cec3}.strow small{display:block;font-size:11px;color:var(--mute);margin-top:2px}.strow b{font-family:var(--f-mono);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}.strow.free{border-bottom:0;margin-bottom:6px}.strow.free b{color:var(--amber)}
 .qrow{display:flex;align-items:center;gap:10px;height:46px;padding:0 8px;border-radius:12px;width:100%;text-align:left}
 .qrow:active{background:var(--panel2)}
 .qrow>span:first-child{color:#b4aca2;flex:none;display:grid}
@@ -1070,6 +1071,9 @@ body.pcapp .pcwrap{position:fixed;inset:0;width:auto;height:auto;transform:none!
             <button class="qrow" id="tTimer"><span data-ic="timer"></span><span>Samospoušť</span><em>VYP</em></button>
             <button class="qrow" id="tMeter"><span data-ic="meter"></span><span>Zebra</span><em>VYP</em></button>
             <button class="qrow" id="pSun"><span data-ic="sun"></span><span>Světlo dnes</span><em></em></button>
+            <h5 class="rawopt" hidden>RAW</h5>
+            <button class="qrow rawopt" id="tRawMp" hidden><span data-ic="raw"></span><span>Rozlišení</span><em>12 MPX</em></button>
+            <button class="qrow rawopt" id="tKeepDng" hidden><span data-ic="disk"></span><span>Uložit DNG</span><em>VYP</em></button>
             <h5>FORMÁT</h5>
             <div class="seg" id="popFmt"><button data-f="full">3:4</button><button data-f="tall">9:16</button><button data-f="35">35</button><button data-f="66">6×6</button><button data-f="67">6×7</button></div>
           </div>
@@ -1349,6 +1353,8 @@ const ICONS = {
   eye:    ['', '', '...######...', '..#......#..', '.#...##...#.', '#...####...#', '.#...##...#.', '..#......#..', '...######...'],
   sharp:  ['', '.....#......', '....###.....', '...#####....', '..#######...', '.#########..', '...#####....', '...#####....', '...#####....'],
   hil:    ['', '...######...', '..########..', '.##########.', '.##########.', '.#........#.', '.#........#.', '..#......#..', '...######...'],
+  tfus:   ['', '.#####......', '.#...#......', '.#..#####...', '.#..#.#.#...', '.####.#####.', '....#.#...#.', '....###...#.', '......#...#.', '......#####.'],
+  disk:   ['', '.##########.', '.#........#.', '.#........#.', '.##########.', '.#........#.', '.#......#.#.', '.#........#.', '.##########.'],
   shad:   ['', '....####....', '..###.......', '.###........', '.##.........', '.##.........', '.##.........', '.###........', '..###.......', '....####....'],
   sun:    ['', '.....#......', '..#..#..#...', '...#####....', '..#######...', '###.###.###.', '..#######...', '...#####....', '..#..#..#...', '.....#......'],
   chev:   ['', '', '', '.....##.....', '....####....', '...##..##...', '..##....##..', '.##......##.'],
@@ -1644,10 +1650,10 @@ function natVf() {
 /* hodnoty filmového shaderu pro appku: render „naprázdno“ (bez kreslení) v cílové velikosti; per-snímkové hodnoty (čas, výřez,
    velikost) si appka dopočítá sama. Vrací null, když nastavení potřebuje něco, co shader v Metalu neumí (web pak kreslí sám). */
 const FSTOPS = [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11], fsI = f => FSTOPS.reduce((b, x, i) => Math.abs(x - f) < Math.abs(FSTOPS[b] - f) ? i : b, 0); // clona Bokehu bv 3
-const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uIRHue'];
+const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uIRHue', 'uTFm'];
 function shaderUni(e, P, w, h, o) { e.size(w, h); e.rec = {}; try { e.render(P, Object.assign({ time: 0 }, o, { dry: true })); } finally { var u = e.rec; e.rec = null; }
-  if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || (u.uGV || 2) < 1.5) return null;
-  for (const k of UNI_SKIP) delete u[k]; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;
+  if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || u.uTF > 0 || (u.uGV || 2) < 1.5) return null;
+  for (const k of UNI_SKIP) delete u[k]; delete u.uTF; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;
   return { u, lut: e.lutPath || null, curve: e.curveB64 || null }; }
 /* hodnoty shaderu pro hledáček v Metalu i klip (pomocný engine – plátno hledáčku se nemění; zdroj z kamery appky v logu = skutečný jas
    → bez odhadu světel); st = statistiky snímku pro vlastní filmy (přenos barev) */
@@ -1850,7 +1856,7 @@ precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uTex, uCurve, uHL, uBk; uniform float uLodG;
 uniform vec2 uCover, uOff, uRes; uniform float uZoom, uRot, uTime, uBypass, uStatic;
-uniform float uExp,uTemp,uTint,uCon,uSat,uStr,uHal,uBloom,uVig,uFade,uSharp,uShad,uHil;
+uniform float uExp,uTemp,uTint,uCon,uSat,uStr,uHal,uBloom,uVig,uFade,uSharp,uShad,uHil,uTF; uniform sampler2D uTFm;
 uniform float uGrain,uGFreq,uGSharp,uGChroma,uGClump,uGMot,uGN,uGP; uniform vec3 uGE;
 uniform vec3 uSh,uHi; uniform float uFCon,uFSat,uFFade, uChar, uFSoft, uIRHue; uniform vec3 uBW, uBTone; uniform float uBToe, uBWL;
 uniform vec3 uHsl[8]; uniform vec3 uGSh,uGMid,uGHi;
@@ -1912,7 +1918,7 @@ vec3 shoulderF(vec3 x){ float m = max(x.r, max(x.g, x.b)); if (m <= .55) return 
 float gBk = 0.; // jak moc je pixel rozmazaný bokehem z hloubky (prostorové jevy negativu se tam už nepočítají ze zdroje)
 /* Světla / Stíny: zesvětlení nebo ztmavení podle jasu v EV kolem střední šedé (odstín zůstává);
    světla −100 % stáhnou nejsvětlejší místa až o 1,8 EV (u RAW se vrátí kresba v obloze), stíny +100 % zvednou hluboké stíny o 1,6 EV */
-float gShL = 0.; // jas okolí v EV kolem šedé (nastaví main z mipmapy)
+float gShL = 0., gTF = 0.; // jas okolí v EV kolem šedé (nastaví main z mipmapy); zisk Tone fusion v EV
 /* nv 1 – prostorové jevy v negativu podle spektrafilmu: světlo zdroje (lineární, rameno vrácené) a jeho gaussovské rozmazání
    (střed + 8 vzorků na kružnici z mipmapy; σ v texelech) */
 vec3 nLin(vec2 uv, float L){ return unShoulder(pow(max(textureLod(uTex, uv, L).rgb, 0.), vec3(2.2))); }
@@ -1920,7 +1926,7 @@ vec3 nGb(vec2 uv, float s, vec2 tsz){ if (s < .3) return nLin(uv, 0.); float L =
   for (int i = 0; i < 8; i++) { float an = float(i) * .7854 + .39; a += nLin(uv + vec2(cos(an), sin(an)) * d, L) * .1; } return a; }
 vec3 nLg(vec2 uv, float L, vec3 K){ return log2(max(nLin(uv, L) * K, vec3(1e-5)) / .18); }
 float nSl(float lg){ return smoothstep(-7.5, -4.5, lg) * (1. - smoothstep(5., 7.5, lg)); } // DIR jen tam, kde negativ tvoří hustotu (ne pod patou / nad ramenem)
-vec3 shTone(vec3 x){ if (uShad == 0. && uHil == 0.) return x; float lg = mix(log2(max(luma(x), 1e-5) / .18), gShL, .7);
+vec3 shTone(vec3 x){ x *= exp2(gTF * uTF); if (uShad == 0. && uHil == 0.) return x; float lg = mix(log2(max(luma(x), 1e-5) / .18), gShL, .7);
   float ws = 1. - smoothstep(-4.5, .3, lg), wh = smoothstep(0., 3.2, lg); return x * exp2(uShad * ws * 1.6 + uHil * wh * 1.8); }
 vec3 gDir = vec3(0.); /* nv 1: oprava log expozice od DIR couplerů (nastaví main) */
 float gLgT = 0., gLgD = 0.; /* log expozice negativu v EV kolem šedé (zrno podle hustoty u filmů V2) */
@@ -2003,6 +2009,7 @@ void main(){
   col = mix(col, (col-uTrMs)/max(uTrSs,vec3(.03))*uTrSr+uTrMr, uTr);
   vec3 lin = pow(max(col,0.), vec3(2.2)) * exp2(uExp);
   if (uShad != 0. || uHil != 0.) { vec3 bc = pow(max(textureLod(uTex, uv, max(0., log2(float(textureSize(uTex,0).y) * .012))).rgb, 0.), vec3(2.2)); if (uFV > 1.5) bc = unShoulder(bc); gShL = log2(max(luma(bc * exp2(uExp)), 1e-5) / .18); }
+  if (uTF > 0.) gTF = texture(uTFm, uv).r * 8. - 4.;
   lin *= vec3(1.+uTemp*.22, 1.+uTint*.1, 1.-uTemp*.22);
   if (uFV < 1.5) lin = shTone(lin); // film v2 to dělá až po vrácení ramene (filmLog)
   lin *= uLF; // filtr na objektivu: propustnost po kanálech (srovnaná na citlivost filmu → šedá zůstane stejně světlá)
@@ -2169,7 +2176,7 @@ void main(){
     c = mix(c, vec3(1.,.77,.24), .85*st*zh); c = mix(c, vec3(.2,.45,1.), .7*st*zl*(1.-zh)); }
   o = vec4(clamp(c,0.,1.), 1.);
 }`;
-const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
+const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, tf: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
   curve: { rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] }, hsl: Array.from({ length: 8 }, () => [0, 0, 0]),
   grade: { sh: [0, 0], mid: [0, 0], hi: [0, 0] }, tr: 0, crop: { ar: 0, s: 1, x: 0, y: 0, rot: 0 } });
 
@@ -2204,7 +2211,7 @@ class Engine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.ctex = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.ctex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.uniform1i(this.u.uTex, 0); gl.uniform1i(this.u.uCurve, 1); gl.uniform1i(this.u.uDepth, 2); gl.uniform1i(this.u.uLut3, 3); gl.uniform1i(this.u.uHL, 4); this.luts = {};
+    gl.uniform1i(this.u.uTex, 0); gl.uniform1i(this.u.uTFm, 7); gl.uniform1i(this.u.uCurve, 1); gl.uniform1i(this.u.uDepth, 2); gl.uniform1i(this.u.uLut3, 3); gl.uniform1i(this.u.uHL, 4); this.luts = {};
     const hp = this.hp = gl.createProgram(); gl.attachShader(hp, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(hp, sh(gl.FRAGMENT_SHADER, HS)); gl.bindAttribLocation(hp, loc, 'p'); gl.linkProgram(hp);
     gl.useProgram(hp); gl.uniform1i(gl.getUniformLocation(hp, 'uS'), 0); gl.uniform1i(gl.getUniformLocation(hp, 'uE'), 5); this.hu = { ts: gl.getUniformLocation(hp, 'uTs'), l: gl.getUniformLocation(hp, 'uL'), he: gl.getUniformLocation(hp, 'uHasE'), sh: gl.getUniformLocation(hp, 'uSh') }; gl.useProgram(pr);
     this.etex = gl.createTexture(); gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.etex); [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); gl.activeTexture(gl.TEXTURE0);
@@ -2212,6 +2219,8 @@ class Engine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.hfb = gl.createFramebuffer(); this.hw = 0; this.hh = 0;
     gl.useProgram(pr); gl.uniform1i(this.u.uBk, 6); this.bkOk = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); this.srcN = 0;
+    this.tftex = gl.createTexture(); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.tftex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 0, 0, 255]));
+    [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); this.tfN = -1;
     this.bktex = gl.createTexture(); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.bktex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); gl.activeTexture(gl.TEXTURE0);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -2253,6 +2262,8 @@ class Engine {
   render(P, o = {}) {
     if (this.dead) return; const gl = this.gl, u = this.u, f = FILM[P.film] || FILM.P400, G = GRAINS[gtypeOf(P)];
     if (f.look) P = applyLook(P, f, clamp(P.str * ((f.vm || {}).str || 1), 0, 1)); // recept jako film: vzhled navíc k úpravám
+    if ((P.tf || 0) > 0 && this.tfN !== this.srcN && this.srcEl) { const m = tfMap(this.srcEl); this.tfN = this.srcN; if (m) { gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.tftex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, m.w, m.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, m.d); gl.activeTexture(gl.TEXTURE0); } }
+    gl.uniform1f(u.uTF, P.tf || 0);
     gl.viewport(0, 0, this.c.width, this.c.height);
     const key = JSON.stringify(P.curve);
     if (key !== this.curveKey) { this.curveKey = key; const m = monoCurve(P.curve.rgb), cr = monoCurve(P.curve.r), cg = monoCurve(P.curve.g), cb = monoCurve(P.curve.b), d = new Uint8Array(256 * 4);
@@ -2340,6 +2351,39 @@ async function loadLuts() {
   if (!Object.keys(LUTD).length) return;
   S.photos.forEach(rethumb); if (S.screen === 'gallery') renderGallery(); if (S.cur) renderEd(true); if (S.screen === 'editor' && S.tab === 'film' && !S.adv) drawFilmThumbs(); if (typeof buildCarousel === 'function') buildCarousel();
 }
+/* Tone fusion: tři „expozice“ jedné fotky (−2,5 / 0 / +1,5 EV, rameno + sRGB jako zdroj), váhy dobré expozice a kontrastu,
+   sloučení po měřítkách (Laplaceovy pyramidy) → zisk v EV pro každé místo (≤ 640 px, textura 8 bitů: (G + 4) / 8). Střední tóny beze změny. */
+function tfMap(src) { try {
+  const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, k = Math.min(1, 640 / Math.max(sw, sh)), w = Math.max(16, Math.round(sw * k)), h = Math.max(16, Math.round(sh * k));
+  const c = mk(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h); const px = g.getImageData(0, 0, w, h).data, N = w * h;
+  const s2l = v => v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4), l2s = v => { v = Math.min(Math.max(v, 0), 1); return v <= .0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - .055; };
+  const T = new Float32Array(256); for (let i = 0; i < 256; i++) { const y = Math.min(s2l(i / 255), .9999); T[i] = y <= .55 ? y : .55 - .45 * Math.log(1 - (y - .55) / .45); }
+  const L0 = new Float32Array(N); let ls = 0; for (let i = 0; i < N; i++) { const v = Math.max(1e-5, T[px[i * 4]] * .2126 + T[px[i * 4 + 1]] * .7152 + T[px[i * 4 + 2]] * .0722); L0[i] = v; ls += Math.log(v); }
+  const ex = Math.pow(2, clamp(Math.log2(.17 / Math.exp(ls / N)), -4, 4)); freeCanvas(c);
+  const K = [1, 4, 6, 4, 1].map(v => v / 16);
+  const blur = (a, W, H) => { const t = new Float32Array(W * H), o = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let j = -2; j <= 2; j++) { const xx = Math.min(W - 1, Math.max(0, x + j)); s += a[y * W + xx] * K[j + 2]; } t[y * W + x] = s; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let j = -2; j <= 2; j++) { const yy = Math.min(H - 1, Math.max(0, y + j)); s += t[yy * W + x] * K[j + 2]; } o[y * W + x] = s; } return o; };
+  const down = (a, W, H) => { const b = blur(a, W, H), w2 = (W + 1) >> 1, h2 = (H + 1) >> 1, o = new Float32Array(w2 * h2); for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) o[y * w2 + x] = b[(y * 2) * W + x * 2]; return [o, w2, h2]; };
+  const up = (a, w2, h2, W, H) => { const o = new Float32Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const fx = Math.min(w2 - 1.001, x / 2), fy = Math.min(h2 - 1.001, y / 2), x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
+      o[y * W + x] = (a[y0 * w2 + x0] * (1 - tx) + a[y0 * w2 + x0 + 1] * tx) * (1 - ty) + (a[(y0 + 1) * w2 + x0] * (1 - tx) + a[(y0 + 1) * w2 + x0 + 1] * tx) * ty; } return o; };
+  const n = Math.max(1, Math.floor(Math.log2(Math.min(w, h))) - 3);
+  const gp = a => { const p = [[a, w, h]]; for (let i = 0; i < n; i++) { const [b, W, H] = p[i]; p.push(down(b, W, H)); } return p; };
+  let F = null; const Wsum = new Float32Array(N), Ds = [], Ws = [];
+  for (const e of [-2.5, 0, 1.5]) { const m = ex * Math.pow(2, e), d = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const x = L0[i] * m; d[i] = l2s(x <= .55 ? x : .55 + .45 * (1 - Math.exp(-(x - .55) / .45))); }
+    const bl = blur(d, w, h), wt = new Float32Array(N); for (let i = 0; i < N; i++) { wt[i] = Math.exp(-((d[i] - .5) ** 2) / .08) * (Math.abs(d[i] - bl[i]) * 8 + .2) + 1e-6; Wsum[i] += wt[i]; } Ds.push(d); Ws.push(wt); }
+  for (let k2 = 0; k2 < Ds.length; k2++) { const wt = Ws[k2]; for (let i = 0; i < N; i++) wt[i] /= Wsum[i];
+    const G = gp(Ds[k2]), Gw = gp(wt), Lp = [];
+    for (let i = 0; i < n; i++) { const [a, W, H] = G[i], [b, w2, h2] = G[i + 1], u2 = up(b, w2, h2, W, H), l = new Float32Array(W * H), ww = Gw[i][0]; for (let j = 0; j < l.length; j++) l[j] = (a[j] - u2[j]) * ww[j]; Lp.push([l, W, H]); }
+    const top = G[n][0].map((v, j) => v * Gw[n][0][j]); Lp.push([top, G[n][1], G[n][2]]);
+    if (!F) F = Lp; else F.forEach((q, i) => { for (let j = 0; j < q[0].length; j++) q[0][j] += Lp[i][0][j]; }); }
+  let a = F[n][0]; for (let i = n - 1; i >= 0; i--) { const [l, W, H] = F[i], u2 = up(a, F[i + 1][1], F[i + 1][2], W, H); for (let j = 0; j < l.length; j++) u2[j] += l[j]; a = u2; }
+  const Gm = new Float32Array(N); for (let i = 0; i < N; i++) { const y = Math.min(s2l(Math.min(Math.max(a[i], 0), .9999)), .9999), sc = y <= .55 ? y : .55 - .45 * Math.log(1 - (y - .55) / .45); Gm[i] = Math.log2(Math.max(sc, 1e-6) / (L0[i] * ex)); }
+  const srt = Float32Array.from(Gm).sort(), med = srt[N >> 1], d = new Uint8Array(N * 4);
+  for (let i = 0; i < N; i++) { d[i * 4] = Math.round(clamp((Gm[i] - med + 4) / 8, 0, 1) * 255); d[i * 4 + 3] = 255; }
+  return { w, h, d };
+} catch (e) { qlog('tone fusion CHYBA', String(e.message || e)); return null; } }
 function utilRender(src, P, w, h, o = {}) { util.e.size(w, h); util.e.setSource(src); util.e.render(P, o); return util.e.c; }
 function stats(src) {
   const c = mk(64, 80), g = c.getContext('2d'); g.drawImage(src, 0, 0, 64, 80); const d = g.getImageData(0, 0, 64, 80).data;
@@ -2990,7 +3034,7 @@ function placeModes() { const t = $('#modeTrack'); if (!t || !t.children.length)
   t.style.transform = `translateX(${-(b.offsetLeft + b.offsetWidth / 2)}px)`; [...t.children].forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); }); }
 function updPP() { const k = pushK(), rk = Math.round(k); $$('#ppSeg button').forEach(b => b.classList.toggle('on', +b.dataset.k === rk && Math.abs(k - rk) < .2)); const o = $('#ppIso'); if (o) { const iso = ISO_STOPS[S.isoIdx]; o.textContent = 'ISO ' + (iso === 'A' ? FILM[S.film].iso : iso); } }
 function updPop() { const set = (sel, on, t) => { const b = $(sel); if (!b) return; b.classList.toggle('on', !!on); const e = b.querySelector('em'); if (e) e.textContent = t; };
-  set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra === 2 ? 'FILM' : S.zebra ? 'SENZOR' : 'VYP'); set('#pSun', 0, S.sunTxt || '');
+  set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra === 2 ? 'FILM' : S.zebra ? 'SENZOR' : 'VYP'); set('#pSun', 0, S.sunTxt || ''); set('#tRawMp', S.mp48, S.mp48 ? '48 MPX' : '12 MPX'); set('#tKeepDng', S.keepDng, S.keepDng ? 'ZAP' : 'VYP');
   const tb = $('#toolsBtn'); if (tb) tb.classList.toggle('dot', !!(S.grid || S.timer || S.zebra));
   const bd = $('#qBadges'); if (bd) bd.innerHTML = [S.timer ? S.timer + ' S' : '', S.zebra ? (S.zebra === 2 ? 'ZEBRA FILM' : 'ZEBRA') : ''].filter(Boolean).map(t => `<span>${t}</span>`).join(''); }
 function camUi() { const el = $('#ctxA'); if (!el) return; placeModes();
@@ -3029,6 +3073,10 @@ function camUiInit() {
   document.addEventListener('pointerdown', e => { if (pop.classList.contains('on') && !e.target.closest('#qPop,#toolsBtn')) popOn(false); }, true);
   ['#tGrid', '#tTimer', '#tMeter'].forEach(sel => $(sel).addEventListener('click', updPop));
   $('#pSun').onclick = () => { popOn(false); openSun(); };
+  if (window.QNATIVE && QNATIVE.raw) { S.mp48 = !!store.get('mp48', false); S.keepDng = !!store.get('keepDng', false) && NST(); $$('.rawopt').forEach(e => e.hidden = false);
+    $('#tRawMp').onclick = () => { S.mp48 = !S.mp48; store.set('mp48', S.mp48); updPop(); buzz(4); toast(S.mp48 ? 'RAW 48 Mpx: pomalejší, 4× větší DNG' : 'RAW 12 Mpx: rychlejší'); };
+    $('#tKeepDng').onclick = () => { if (!NST()) { toast('DNG jde ukládat jen v appce'); return; } S.keepDng = !S.keepDng; store.set('keepDng', S.keepDng); updPop(); buzz(4); toast(S.keepDng ? 'DNG zůstane u fotky' : 'Jen vyvolaná fotka, bez DNG'); };
+    updPop(); }
   $$('#popFmt button').forEach(b => b.onclick = () => { setFmt(b.dataset.f); camUi(); });
   /* Push / Pull ve výběru filmu (místo kolečka ISO): citlivost filmu ×2^k */
   $$('#ppSeg button').forEach(b => b.onclick = () => { const k = +b.dataset.k; if (!k) S.isoIdx = 0; else { const want = Math.log2(FILM[S.film].iso * Math.pow(2, k)); let bi = 1, bd = 1e9; for (let i = 1; i < ISO_STOPS.length; i++) { const dd = Math.abs(Math.log2(+ISO_STOPS[i]) - want); if (dd < bd) { bd = dd; bi = i; } } S.isoIdx = bi; }
@@ -3272,7 +3320,7 @@ async function captureNativeRaw(mode) {
   const done = () => { S.busy = null; drawShutter(); hud(); };
   let r;
   try { r = await new Promise((res, rej) => { const id = ++NRAW.seq; NRAW.wait = { id, res, rej }; setTimeout(() => { if (NRAW.wait && NRAW.wait.id === id) { NRAW.wait = null; rej(new Error('kamera neodpověděla')); } }, 20000);
-      window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: !!QNATIVE.bayer }, mean ? { mean } : {})); }); }
+      window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: !!QNATIVE.bayer, mp48: !!S.mp48, keep: !!S.keepDng }, mean ? { mean } : {})); }); }
   catch (e) { done(); toast((still ? 'Fotka se nepovedla: ' : 'RAW se nepovedl: ') + e.message); if (still || NRAW.shot) return; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } return; }
   if (still || NRAW.shot) {} else if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } // hledáček zpět hned, vyvolání běží mezitím
   hud('raw', ['VYVOLÁVÁM']);
@@ -3295,7 +3343,7 @@ async function captureNativeRaw(mode) {
     const src = shrink(full, WORK); if (src !== full) freeCanvas(full);
     const hlBlob = hl ? await new Promise(res => hl.toBlob(res, 'image/png')) : null;
     done();
-    finishCapture(src, { blob, hl, hlBlob, depth, depthBlob, raw: r.label || 'RAW', date: d.date, nat });
+    finishCapture(src, { blob, hl, hlBlob, depth, depthBlob, raw: r.label || 'RAW', date: d.date, nat, keep: r.keep || null });
   } catch (e) { done(); toast('RAW se nepodařilo vyvolat: ' + String((e && e.message) || e).slice(0, 80)); }
 }
 /* KLIP v appce (iPhone): 5 s videa v Apple Logu (15 Pro a novější, jinak běžné video), appka na něj nativně nanese film
@@ -3330,7 +3378,7 @@ function clipLut(P, sh, st) { const n = CLUTN;
   if (!clutSrc) { clutSrc = mk(n * n, n); const g = clutSrc.getContext('2d'), im = g.createImageData(n * n, n), d = im.data, q = 255 / (n - 1);
     for (let y = 0; y < n; y++) for (let b = 0; b < n; b++) for (let x = 0; x < n; x++) { const i = (y * n * n + b * n + x) * 4; d[i] = Math.round(x * q); d[i + 1] = Math.round(y * q); d[i + 2] = Math.round(b * q); d[i + 3] = 255; }
     g.putImageData(im, 0, 0); }
-  clutSrc._sh = !!sh; const P2 = Object.assign({}, P, { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, nv: 0, sharp: 0, shad: 0, hil: 0, ffmt: '35', depth: null, frame: null, style: null, dx: null }); delete P2.vflash;
+  clutSrc._sh = !!sh; const P2 = Object.assign({}, P, { grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, nv: 0, sharp: 0, shad: 0, hil: 0, tf: 0, ffmt: '35', depth: null, frame: null, style: null, dx: null }); delete P2.vflash;
   if (!util.e || util.e.dead) utilReset(); util.e.size(n * n, n); util.e.setSource(clutSrc); if (st) util.e.st = st; util.e.render(P2, { seed: 7 });
   return util.e.c.toDataURL('image/png'); }
 /* parametry vyvolání klipu z receptu P (stejné hodnoty, jaké dostane shader fotky): film, síla, zrno (citlivost, velikost, ČB), EV, kontrast, sytost, záře, vinětace */
@@ -3494,6 +3542,8 @@ function finishCapture(src0, x) {
   const ph0 = addPhoto(x ? withHl(src, x.hl) : src, P, CAM.live ? 'live' : LIVE.facing === 'front' ? 'zapad' : 'mesto', CAM.live ? ['kamera'] : ['noc', 'ulice'], true, uid());
   if (x) { ph0.blob = x.blob; ph0.raw = x.raw; ph0.tags.push('raw'); if (x.date) ph0.date = x.date; if (x.depth) { ph0.depth = x.depth; ph0.depthBlob = x.depthBlob; ph0.dFocus = depthFocus(x.depth); } if (x.hl) { ph0.hl = x.hl; ph0.hlBlob = x.hlBlob; rethumb(ph0); } }
   const ph = keep(ph0);
+  if (x && x.keep) { if (NST() && ph.saved) stQ(ph.id, () => stAdopt(ph.id, 'dng', x.keep, 'dng')).then(v => { if (v.n) { ph.dng = v; ph.tags.push('dng'); dbPut(ph); } }).catch(e => { qlog('DNG k fotce se nepřesunulo', String(e.message || e)); natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); });
+    else natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); }
   if (S.dxReturn) { useDxOther(ph); return; }
   const vf = $('#vf'), gb = $('#galBtn'), phone = $('#phone'), sc = phone.getBoundingClientRect().width / phone.offsetWidth;
   const a = vf.getBoundingClientRect(), b = gb.getBoundingClientRect(), pr = phone.getBoundingClientRect();
@@ -3557,7 +3607,11 @@ async function stFetch(u, o, tries = 3) { for (let i = 0; ; i++) { try { const r
   catch (e) { if (i >= tries - 1) throw e; natPost({ kind: 'server' }); await new Promise(r => setTimeout(r, 300 + i * 400)); } } }
 const STQ = new Map();
 function stQ(id, fn) { const p = (STQ.get(id) || Promise.resolve()).catch(() => {}).then(fn); STQ.set(id, p); p.catch(() => {}).then(() => { if (STQ.get(id) === p) STQ.delete(id); }); return p; }
-async function stUp(id, f, b) { const name = stName(id, f, extOf(b)), r = await (await stFetch('/__st/f/' + name, { method: 'PUT', body: b })).json(); return { __n: name, t: b.type, n: r.n || b.size }; }
+const HEIC = { ok: null };
+async function heicOk() { if (HEIC.ok !== null) return HEIC.ok; try { const b = await (await fetch('/__st/heicprobe')).blob(), bm = await createImageBitmap(b); HEIC.ok = bm.width === 16; bm.close && bm.close(); } catch { HEIC.ok = false; } qlog('HEIC v galerii', HEIC.ok); return HEIC.ok; }
+async function stUp(id, f, b) { if (f === 'blob' && b.type === 'image/jpeg' && await heicOk()) { const name = stName(id, f, 'heic');
+    try { const r = await (await stFetch('/__st/f/' + name + '?heic=1', { method: 'PUT', body: b }, 1)).json(); if (r.ok) return { __n: name, t: 'image/heic', n: r.n || 0 }; } catch (e) { qlog('HEIC se nepovedl, ukládám JPEG', String(e.message || e)); } }
+  const name = stName(id, f, extOf(b)), r = await (await stFetch('/__st/f/' + name, { method: 'PUT', body: b })).json(); return { __n: name, t: b.type, n: r.n || b.size }; }
 /* čerstvý soubor z appky (/__cap/…) → galerie bez stahování */
 async function stAdopt(id, f, capUrl, ext) { const name = stName(id, f, ext), from = String(capUrl).replace(/^\/__cap\//, '');
   const r = await (await stFetch(`/__st/adopt?from=${encodeURIComponent(from)}&to=${encodeURIComponent(name)}`, { method: 'POST' })).json(); return { __n: name, t: ext === 'mp4' ? 'video/mp4' : '', n: r.n || 0 }; }
@@ -3598,7 +3652,7 @@ async function wantFull(ph) { if (!ph) return; const o = S.P && S.P.dx && S.P.dx
 /* IndexedDB: hotovo až po dokončení transakce (abort = plné úložiště apod. se dřív ztratil) */
 function idbPut(rec) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('photos', 'readwrite'); tx.objectStore('photos').put(rec);
   tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('zápis selhal')); tx.onabort = () => rej(tx.error || new Error('zápis zrušen (málo místa?)')); })); }
-async function dbPut(ph) { if (!ph || !ph.saved) return false; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dirty: !!ph.dirty });
+async function dbPut(ph) { if (!ph || !ph.saved) return false; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dng: ph.dng || null, dirty: !!ph.dirty });
   if (NST()) await stSave(ph, rec); else await idbPut(rec()); ph._saveErr = false; return true; }
   catch (e) { ph._saveErr = true; qlog('uložení fotky se nepovedlo', String(e.message || e)); toast(NST() ? 'Fotku se nepodařilo uložit do appky' : 'Fotku se nepodařilo uložit – v prohlížeči je asi málo místa'); return false; } }
 async function dbDel(id) { try { if (NST()) return await stQ(id, () => stFetch('/__st/del/' + id, { method: 'DELETE' })); const db = await idb(); db.transaction('photos', 'readwrite').objectStore('photos').delete(id); } catch {} }
@@ -3609,7 +3663,7 @@ async function dbLoad() {
 
       if (it.roll) { const sh = { id: it.id, src: c, P: Object.assign(DEF(), oldGv(it.P)), date: new Date(it.date), roll: it.roll, blob: it.blob }; // snímek z jednorázovky / zamčené role
         if (it.roll === 'active') { if (S.dispo) S.dispo.shots.push(sh); else orphans.push(sh); } else { const ro = ROLLS.find(r => r.id === it.roll); if (ro) ro.shots.push(sh); else orphans.push(sh); } continue; }
-      const ph = addPhoto(c, Object.assign(DEF(), oldGv(it.P)), it.kind, it.tags, false, it.id); ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.dirty = !!it.dirty; if (it.raw) ph.raw = it.raw; if (it.clip) { ph.clip = it.clip; ph.film = ph.P.cf && ph.P.cf !== 'NONE' ? ph.P.cf : 'KLIP'; if (it.csrc) { ph.csrc = it.csrc; ph.cframe = it.cframe || null; } }
+      const ph = addPhoto(c, Object.assign(DEF(), oldGv(it.P)), it.kind, it.tags, false, it.id); ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.dirty = !!it.dirty; if (it.raw) ph.raw = it.raw; if (it.dng) ph.dng = it.dng; if (it.clip) { ph.clip = it.clip; ph.film = ph.P.cf && ph.P.cf !== 'NONE' ? ph.P.cf : 'KLIP'; if (it.csrc) { ph.csrc = it.csrc; ph.cframe = it.cframe || null; } }
       if (it.hl) { try { ph.hl = await decodeTo(it.hl, 1024); ph.hlBlob = it.hl; withHl(ph.src, ph.hl); rethumb(ph); } catch {} } if (it.kind === 'arch') ph.film = 'ARCH';
       if (it.depth) { try { ph.depth = await decodeTo(it.depth, PREV); ph.depthBlob = it.depth; if (ph.P.depth || ph.P.lidar) rethumb(ph); } catch {} } }
     resumeDispo(orphans); if (S.dispo) updDispo();
@@ -3755,7 +3809,7 @@ const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${i
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });
-  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
       if (a === 'edit') openEditor(ph, el.querySelector('img'));
       if (a === 'blob') { S.blobFrom = ph; go('blob'); }
@@ -3764,10 +3818,46 @@ function photoActs(ph, el) {
       if (a === 'exp') exportMany([ph]);
       if (a === 'copy') copyLook(ph.P);
       if (a === 'paste' && pasteLook(ph)) { filterGallery(); toast('Úpravy vložené'); }
+      if (a === 'dng' && ph.dng) natPost({ kind: 'saveDng', name: ph.dng.__n, title: ph.date.toISOString().slice(0, 19).replace(/[:T]/g, '-') });
+      if (a === 'dngdel') dropDng([ph]);
       if (a === 'del') deletePhoto(ph, el); });
   });
 }
 /* originál klipu (~15 MB v appce) jde zahodit a nechat jen hotové video; dá se vrátit, dokud svítí hláška */
+const szT = n => n >= 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? Math.max(1, Math.round(n / 1e3)) + ' kB' : '0 MB';
+const plF = n => n + (n === 1 ? ' fotka' : n >= 2 && n <= 4 ? ' fotky' : ' fotek');
+/* DNG pryč (fotka zůstane), vratné 8 s – soubor smaže až zápis záznamu */
+function dropDng(list) { list = list.filter(ph => ph.dng); if (!list.length) return; const old = list.map(ph => [ph, ph.dng]); list.forEach(ph => { ph.dng = null; ph.tags = ph.tags.filter(x => x !== 'dng'); }); buzz(8);
+  const t = setTimeout(() => list.forEach(ph => { if (!ph.dng) dbPut(ph); }), 8000);
+  toast(list.length > 1 ? `DNG smazaná (${list.length})` : 'DNG smazané', { label: 'Vrátit', fn: () => { clearTimeout(t); old.forEach(([ph, d]) => { ph.dng = d; if (!ph.tags.includes('dng')) ph.tags.push('dng'); }); } }); }
+/* originály klipů pryč (hotový klip zůstane, film už nepůjde změnit), vratné 8 s */
+function dropClipSrcs(list) { list = list.filter(ph => ph.csrc); if (!list.length) return; const old = list.map(ph => [ph, ph.csrc, ph.cframe]); list.forEach(ph => { ph.csrc = null; ph.cframe = null; dbPut(ph); }); buzz(8);
+  const t = setTimeout(() => old.forEach(([ph, id]) => { if (!ph.csrc) natPost({ kind: 'clipDel', src: id }); }), 8000);
+  toast(`Originály klipů zahozené (${list.length})`, { label: 'Vrátit', fn: () => { clearTimeout(t); old.forEach(([ph, id, fr]) => { ph.csrc = id; ph.cframe = fr; dbPut(ph); }); } }); }
+async function openStorage() {
+  if (!NST()) { let e = {}; try { e = await navigator.storage.estimate(); } catch {}
+    return openActs(`<h4>Úložiště</h4><div class="strow"><span>Fotky v prohlížeči</span><b>${szT(e.usage || 0)}</b></div><div class="strow"><span>Volno pro appku</span><b>${szT(Math.max(0, (e.quota || 0) - (e.usage || 0)))}</b></div>`, () => {}); }
+  let u; try { u = await (await stFetch('/__st/usage')).json(); } catch (e) { toast('Úložiště se nepodařilo načíst'); return; }
+  const by = u.by || {}, per = u.per || {}, now = Date.now(), DAY = 864e5, sum = ks => ks.reduce((s, k) => s + (by[k] || 0), 0);
+  const orig = new Map((u.klipy || []).map(k => [k.id, k]));
+  const withSrc = S.photos.filter(ph => ph.saved && ph.csrc && orig.has(ph.csrc)), origN = withSrc.reduce((s, ph) => s + orig.get(ph.csrc).n, 0) + (u.klipy || []).filter(k => !withSrc.some(ph => ph.csrc === k.id)).reduce((s, k) => s + k.n, 0);
+  const lastT = ph => Math.max(orig.get(ph.csrc).t || 0, ((per[ph.id] || {}).clip || [0, 0])[1]); // naposledy natočený / znovu vyvolaný
+  const oldClips = withSrc.filter(ph => now - lastT(ph) > 14 * DAY), oldClipN = oldClips.reduce((s, ph) => s + orig.get(ph.csrc).n, 0);
+  const dngs = S.photos.filter(ph => ph.saved && ph.dng), dngN = dngs.reduce((s, ph) => s + (((per[ph.id] || {}).dng || [ph.dng.n || 0])[0]), 0);
+  const oldDng = dngs.filter(ph => now - (((per[ph.id] || {}).dng || [0, now])[1]) > 30 * DAY), oldDngN = oldDng.reduce((s, ph) => s + (((per[ph.id] || {}).dng || [0])[0]), 0);
+  const row = (l, n, sub) => `<div class="strow"><span>${l}${sub ? `<small>${sub}</small>` : ''}</span><b>${szT(n)}</b></div>`;
+  const total = sum(Object.keys(by)) + origN + (u.ladeni || 0) + (u.tmp || 0);
+  const html = `<h4>Úložiště · ${szT(total)}</h4>`
+    + row('Fotky', sum(['blob']), 'originály (vyvolané, max 4096 px)') + row('Mapy světel a hloubka', sum(['hl', 'depth']))
+    + row('Klipy', sum(['clip', 'cframe']), 'hotová videa') + row('Originály klipů', origN, `${(u.klipy || []).length} × Apple Log – jde z nich změnit film`)
+    + row('DNG', dngN, `${plF(dngs.length)} s RAW originálem`) + row('Ladění a dočasné', (u.ladeni || 0) + (u.tmp || 0)) + row('Záznamy úprav', by.rec || 0)
+    + `<div class="strow free"><span>Volno v telefonu</span><b>${szT(u.free || 0)}</b></div>`
+    + (oldClips.length ? actBtn('oldclips', 'film', `Zahodit originály klipů 14+ dní · ${szT(oldClipN)}`) : '')
+    + (oldDng.length ? actBtn('olddng', 'disk', `Smazat DNG 30+ dní (${oldDng.length}) · ${szT(oldDngN)}`) : '')
+    + (dngs.length ? actBtn('alldng', 'trash', `Smazat všechna DNG (${szT(dngN)})`, 'danger') : '');
+  openActs(html, root => $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
+    if (a === 'oldclips') dropClipSrcs(oldClips); if (a === 'olddng') dropDng(oldDng); if (a === 'alldng') dropDng(dngs); }));
+}
 function dropClipSrc(ph) { const id = ph.csrc, fr = ph.cframe; if (!id) return; ph.csrc = null; ph.cframe = null; dbPut(ph); buzz(8);
   const t = setTimeout(() => { if (!ph.csrc) natPost({ kind: 'clipDel', src: id }); }, 8000);
   toast('Originál klipu zahozen', { label: 'Vrátit', fn: () => { clearTimeout(t); ph.csrc = id; ph.cframe = fr; dbPut(ph); } }); }
@@ -4338,6 +4428,7 @@ const ADJ = [
   { k: 'con', l: 'Kontrast', ic: 'info', min: -1, max: 1, step: .01, f: pct },
   { k: 'hil', l: 'Světla', ic: 'hil', min: -1, max: 1, step: .01, f: pct },
   { k: 'shad', l: 'Stíny', ic: 'shad', min: -1, max: 1, step: .01, f: pct },
+  { k: 'tf', l: 'Fusion', ic: 'tfus', min: 0, max: .3, step: .01, f: v => Math.round(v * 100) },
   { k: 'sat', l: 'Saturace', ic: 'blob', min: -1, max: 1, step: .01, f: pct },
   { k: 'grain', l: 'Grain', ic: 'grain', min: 0, max: 1.5, step: .01, f: v => Math.round(v * 100), def: .5 },
   { k: 'hal', l: 'Halation', ic: 'halo', min: 0, max: 3, step: .02, f: v => Math.round(v * 100), def: 1 },
@@ -5353,7 +5444,7 @@ function buildPcRight() {
     <div class="pcsec"><h4>Film <span style="color:var(--amber)">${f.sub}</span><button class="resetbtn" id="pcReset" style="height:22px">${iconSVG('reset')}Vše</button></h4>${rangeRow('str', 'Síla filmu', 0, 1, P)}${rangeRow('hal', 'Halation', 0, 3, P)}${rangeRow('bloom', 'Bloom', 0, 1.5, P)}${rangeRow('glow', 'Glow', 0, 1.5, P)}</div>
     <div class="pcsec" id="pcFLab"><h4>Negativ <span>filtr · formát · expozice</span></h4>${filmCtlHtml(P, P.film, 'pk', true, ['nexp'])}</div>
     <div class="pcsec"><h4>Grain <span>${GRAINS[gtypeOf(P)].l}</span></h4><div class="gt" id="pcGt">${grainPills()}</div>${rangeRow('grain', 'Síla', 0, 1.5, P)}${rangeRow('gsize', 'Velikost', .5, 3, P)}</div>
-    <div class="pcsec"><h4>Základ</h4>${rangeRow('exp', 'Expozice', -3, 3, P)}${rangeRow('temp', 'Teplota', -1, 1, P)}${rangeRow('tint', 'Odstín', -1, 1, P)}${rangeRow('con', 'Kontrast', -1, 1, P)}${rangeRow('hil', 'Světla', -1, 1, P)}${rangeRow('shad', 'Stíny', -1, 1, P)}${rangeRow('sat', 'Saturace', -1, 1, P)}</div>
+    <div class="pcsec"><h4>Základ</h4>${rangeRow('exp', 'Expozice', -3, 3, P)}${rangeRow('temp', 'Teplota', -1, 1, P)}${rangeRow('tint', 'Odstín', -1, 1, P)}${rangeRow('con', 'Kontrast', -1, 1, P)}${rangeRow('hil', 'Světla', -1, 1, P)}${rangeRow('shad', 'Stíny', -1, 1, P)}${rangeRow('tf', 'Fusion', 0, .3, P)}${rangeRow('sat', 'Saturace', -1, 1, P)}</div>
     <div class="pcsec"><h4>Tónová křivka <span>RGB</span></h4><canvas class="curve" id="pcCurve" width="580" height="360"></canvas></div>
     <div class="pcsec"><h4>Efekty</h4>${rangeRow('vig', 'Vignette', 0, 1, P)}${rangeRow('fade', 'Fade', 0, 1, P)}${rangeRow('sharp', 'Ostrost', 0, 1.5, P)}${rangeRow('vflash', 'Flash', 0, 1, P)}</div>
     <div class="pcsec"><h4>Ořez <span>C = upravit tažením</span></h4><div class="seg" id="pcAr">${[['ORIG', 0], ['1:1', 1], ['4:5', .8], ['3:2', 1.5], ['16:9', 16 / 9], ['9:16', 9 / 16]].map(([l, v]) => `<button data-a="${v}" class="${P.crop.ar === v ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -5714,12 +5805,13 @@ function boot2(h) {
         natFocus(.5 + (u - .5) * (va > fa ? 1 : va / fa) / S.zoom, .5 + (v - .5) * (va > fa ? fa / va : 1) / S.zoom); } });
     vf.addEventListener('wheel', e => { e.preventDefault(); S.zoom = clamp(S.zoom * (1 - e.deltaY * .0015), 1, 5); zoomApi.sync(); syncZoomBtns(); }, { passive: false }); })();
   // menu
-  $('#menuGrid').innerHTML = [['gallery', 'Galerie', 'gallery'], ['films', 'Moje filmy', 'film'], ['scan', 'Film scan', 'ref'], ['dbl', 'Double ve foťáku', 'double'], ['dispo', 'Jednorázovka', 'clock'], ['sun', 'Světlo dnes', 'sun'], ['demo', 'DEMO scéna', 'camera'], ['about', 'O appce', 'info']].map(([k, l, ic]) => `<button data-k="${k}">${iconSVG(ic)}${l}</button>`).join('');
+  $('#menuGrid').innerHTML = [['gallery', 'Galerie', 'gallery'], ['films', 'Moje filmy', 'film'], ['scan', 'Film scan', 'ref'], ['dbl', 'Double ve foťáku', 'double'], ['dispo', 'Jednorázovka', 'clock'], ['sun', 'Světlo dnes', 'sun'], ['demo', 'DEMO scéna', 'camera'], ['store', 'Úložiště', 'disk'], ['about', 'O appce', 'info']].map(([k, l, ic]) => `<button data-k="${k}">${iconSVG(ic)}${l}</button>`).join('');
   $$('#menuGrid button').forEach(b => b.onclick = () => { sheet($('#menuSheet'), false); const k = b.dataset.k;
     if (k === 'reset') { S.isoIdx = 0; S.timeIdx = 0; iso.set(0); tim.set(0); ev.reset(); updLcd(); toast('Kolečka na výchozích hodnotách'); return; }
     if (k === 'dbl') { setMode(S.dbl ? 'FOTO' : 'DOUBLE'); if (!S.busy) toast(S.dbl ? 'Double: první snímek zůstane v hledáčku, druhý se přes něj prolne' : 'Double vypnutý'); return; }
     if (k === 'dispo') { setTimeout(dispoPick, 200); return; }
     if (k === 'sun') { setTimeout(openSun, 200); return; }
+    if (k === 'store') { setTimeout(openStorage, 200); return; }
     if (k === 'films') { setTimeout(() => go('films'), 120); return; }
     if (k === 'scan') { setTimeout(() => go('scan'), 120); return; }
     if (k === 'demo') { if (CAM.live) { liveOff(); store.set('cam', false); toast('DEMO scéna, kameru zapneš ikonou v hledáčku'); } else toast('Už běží DEMO scéna'); return; }

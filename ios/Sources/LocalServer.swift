@@ -1,5 +1,7 @@
 import Foundation
 import Network
+import ImageIO
+import CoreGraphics
 
 // Malý HTTP server jen na 127.0.0.1 uvnitř appky: podává webovou Qameru z balíčku appky.
 // http://127.0.0.1 je pro WebKit bezpečný kontext (kamera, IndexedDB, ES moduly, workery fungují),
@@ -145,6 +147,8 @@ final class LocalServer {
         let rest = String(path.dropFirst("/__st/".count))
         let json = { (o: Any) -> Data in (try? JSONSerialization.data(withJSONObject: o)) ?? Data("{}".utf8) }
         if rest == "list" { return send(c, status: "200 OK", type: "application/json", body: GalleryStore.list()) }
+        if rest == "usage" { return send(c, status: "200 OK", type: "application/json", body: json(GalleryStore.usage())) }
+        if rest == "heicprobe" { return send(c, status: "200 OK", type: "image/heic", body: Self.heicProbe) }
         if rest == "info" { let s = GalleryStore.summary(); return send(c, status: "200 OK", type: "application/json", body: json(["n": s.n, "bytes": s.bytes])) }
         if rest.hasPrefix("rec/"), method == "PUT", let body {
             let ok = GalleryStore.putRecord(String(rest.dropFirst(4)), body: body)
@@ -153,7 +157,7 @@ final class LocalServer {
         if rest.hasPrefix("f/") {
             let name = String(rest.dropFirst(2))
             if method == "PUT", let body {
-                guard let n = GalleryStore.putFile(name, body: body) else { return send(c, status: "400 Bad Request", type: "application/json", body: json(["ok": false])) }
+                guard let n = GalleryStore.putFile(name, body: body, heic: query["heic"] == "1") else { return send(c, status: "400 Bad Request", type: "application/json", body: json(["ok": false])) }
                 return send(c, status: "200 OK", type: "application/json", body: json(["ok": true, "n": n]))
             }
             guard let u = GalleryStore.file(name), FileManager.default.fileExists(atPath: u.path) else { return send(c, status: "404 Not Found", type: "text/plain", body: Data("404".utf8)) }
@@ -258,8 +262,20 @@ final class LocalServer {
         c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
     }
 
+    /// malý HEIC (16×16): web zkusí, jestli ho umí dekódovat – teprve pak se originály ukládají jako HEIC
+    static let heicProbe: Data = {
+        let w = 16, cs = CGColorSpaceCreateDeviceRGB(), out = NSMutableData()
+        guard let ctx = CGContext(data: nil, width: w, height: w, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return Data() }
+        ctx.setFillColor(red: 0.9, green: 0.3, blue: 0.1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: w))
+        guard let img = ctx.makeImage(), let d = CGImageDestinationCreateWithData(out, "public.heic" as CFString, 1, nil) else { return Data() }
+        CGImageDestinationAddImage(d, img, nil); return CGImageDestinationFinalize(d) ? out as Data : Data()
+    }()
+
     static func mime(_ ext: String) -> String {
         switch ext.lowercased() {
+        case "heic": return "image/heic"
+        case "dng": return "image/x-adobe-dng"
+
         case "html", "htm": return "text/html; charset=utf-8"
         case "js", "mjs": return "text/javascript; charset=utf-8"
         case "css": return "text/css; charset=utf-8"

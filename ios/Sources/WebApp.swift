@@ -287,7 +287,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let bayer = false // Honza 30. 11.: vždycky ProRAW (RAW bez úprav se střídal podle světla); dřív ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
             _ = isoNow
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
-                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual,
+                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
@@ -427,6 +427,26 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 try? FileManager.default.removeItem(at: tmp)
                 if (try? FileManager.default.copyItem(at: src, to: tmp)) != nil { saveVideoFile(tmp, id: 0) } else { js("window.toast && toast('Originál klipu v telefonu není')") }
             }
+        case "saveDng": // ponechané DNG fotky z galerie appky → Fotky
+            if let n = m["name"] as? String, let u = GalleryStore.file(n), FileManager.default.fileExists(atPath: u.path) {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-" + ((m["title"] as? String) ?? "RAW") + ".dng")
+                try? FileManager.default.removeItem(at: tmp)
+                guard (try? FileManager.default.copyItem(at: u, to: tmp)) != nil else { js("window.toast && toast('DNG se nepodařilo připravit')"); break }
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
+                    guard st == .authorized || st == .limited else { try? FileManager.default.removeItem(at: tmp); DispatchQueue.main.async { self.js("window.toast && toast('Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)')") }; return }
+                    PHPhotoLibrary.shared().performChanges({
+                        let o = PHAssetResourceCreationOptions(); o.originalFilename = tmp.lastPathComponent
+                        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: tmp, options: o)
+                    }) { ok, e in
+                        try? FileManager.default.removeItem(at: tmp)
+                        if !ok { Ladeni.log("DNG do Fotek: \(e?.localizedDescription ?? "?")") }
+                        DispatchQueue.main.async {
+                            if ok { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                            self.js("window.toast && toast(\(Self.jsStr(ok ? "DNG uložené do Fotek" : "DNG se do Fotek uložit nepovedlo")))")
+                        }
+                    }
+                }
+            } else { js("window.toast && toast('DNG u fotky v telefonu není')") }
         case "clipDel": // klip smazaný v galerii → smazat i jeho originál
             if let cid = m["src"] as? String { ClipStore.remove(cid) }
         case "cam":

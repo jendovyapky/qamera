@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /* Galerie appky jako soubory v Library/Application Support/Galerie – v Souborech NENÍ vidět (nejde omylem smazat), zálohuje se se zařízením:
    <id>.json = záznam (úpravy, štítky, datum…, místo dat odkazy {__n: jméno souboru}), <id>-<pole>-<náhoda>.<přípona> = data
@@ -46,10 +48,17 @@ enum GalleryStore {
     }
 
     /// data (tělo požadavku) → soubor; vrací velikost
-    static func putFile(_ name: String, body: URL) -> Int? {
+    static func putFile(_ name: String, body: URL, heic: Bool = false) -> Int? {
         guard let dst = file(name) else { return nil }
         ensureDir()
         try? FileManager.default.removeItem(at: dst)
+        // originál fotky jako HEIC (zhruba poloviční velikost); když převod nejde, web dostane chybu a nahraje JPEG
+        if heic {
+            guard let src = CGImageSourceCreateWithURL(body as CFURL, nil), let d = CGImageDestinationCreateWithURL(dst as CFURL, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImageFromSource(d, src, 0, [kCGImageDestinationLossyCompressionQuality: 0.86] as CFDictionary)
+            guard CGImageDestinationFinalize(d) else { try? FileManager.default.removeItem(at: dst); Ladeni.log("galerie: HEIC \(name) se nepovedl"); return nil }
+            return size(dst)
+        }
         do { try FileManager.default.moveItem(at: body, to: dst) } catch { Ladeni.log("galerie: soubor \(name) se nezapsal: \(error.localizedDescription)"); return nil }
         return size(dst)
     }
@@ -75,6 +84,28 @@ enum GalleryStore {
         for n in ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []) where n == id + ".json" || n.hasPrefix(id + "-") {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
         }
+    }
+
+    /// přehled místa: velikost podle druhu dat, originály klipů, DNG, ladění, volno v telefonu
+    static func usage() -> [String: Any] {
+        let fm = FileManager.default
+        var by: [String: Int] = [:], per: [String: [String: [Double]]] = [:]
+        for n in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+            let u = dir.appendingPathComponent(n), a = try? fm.attributesOfItem(atPath: u.path)
+            let sz = (a?[.size] as? NSNumber)?.intValue ?? 0, mt = (a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            if n.hasSuffix(".json") { by["rec", default: 0] += sz; continue }
+            let p = n.split(separator: "-"); let f = p.count > 1 ? String(p[1]) : "jine"
+            by[f, default: 0] += sz
+            if p.count > 1, f == "clip" || f == "dng" { per[String(p[0]), default: [:]][f] = [Double(sz), mt * 1000] }
+        }
+        let klipy: [[String: Any]] = ((try? fm.contentsOfDirectory(atPath: ClipStore.dir.path)) ?? []).compactMap { n in
+            guard n.hasSuffix(".mov") else { return nil }
+            let a = try? fm.attributesOfItem(atPath: ClipStore.dir.appendingPathComponent(n).path)
+            return ["id": String(n.dropLast(4)), "n": (a?[.size] as? NSNumber)?.intValue ?? 0, "t": ((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) * 1000]
+        }
+        let dsz = { (d: URL) -> Int in ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).reduce(0) { $0 + size(d.appendingPathComponent($1)) } }
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
+        return ["by": by, "per": per, "klipy": klipy, "ladeni": dsz(Ladeni.dir), "tmp": dsz(RawCapture.dir), "free": free]
     }
 
     /// počet záznamů a velikost (deník, O appce)
