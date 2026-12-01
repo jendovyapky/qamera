@@ -1813,7 +1813,7 @@ void main(){
   vec3 e = max(c - m * 1.1 - .01, 0.);
   float cl = pow(smoothstep(.8, .985, mx), 2.); e *= 1. + uGain * cl * (1.5 + 116. * pow(smoothstep(.993, 1., mx), 2.) * (1. - smoothstep(.02, .15, dot(m, vec3(.2126, .7152, .0722))))); // 8bit ořezané světlo je ve skutečnosti mnohem jasnější: ořezaný bod v tmavém okolí (lampa, LED, slunce v listí) i 100×, okraj oblohy jen trochu
   if (uHasE > .5) { vec4 hh = textureLod(uHL, uv, 0.); e += (hh.a > .001 ? pow(hh.rgb / hh.a, vec3(2.2)) : vec3(0.)) * hh.a * 20.; } // RAW: skutečná energie nad bílou
-  float d = textureLod(uDepth, uv, 0.).r, coc = min(abs(d - uFocus) * uK, 1.3), w = smoothstep(.02, .06, coc);
+  float d = textureLod(uDepth, uv, 0.).r, coc = min(abs(d - uFocus) * uK, 1.3), w = smoothstep(.02, .06, coc) * smoothstep(.7, 1.5, coc * .05 * uG.y);
   if (w <= 0. || dot(e, vec3(.2126, .7152, .0722)) < .004) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float r = max(coc * .05 * uB.y, 1.);
   vec2 q = (uv - .5) * vec2(uAr, 1.); float rdn = length(q) / length(vec2(uAr, 1.) * .5); vec2 rh = rdn > .001 ? normalize(q) : vec2(1., 0.);
@@ -1981,7 +1981,7 @@ void main(){
         vec3 sc = textureLod(uTex, sp, uBV > 1.5 ? lod + 1.3 : lod).rgb; float sd = textureLod(uDepth, sp, 0.).r;
         if (uBV > 2.5) { /* bv 3: tady jen hladké rozmazání bez světel – malá jasná místa (víc než okolí) kreslí zvlášť průchod kotoučků (uBk) */
           vec3 sl = pow(max(sc, 0.), vec3(2.2)), ml = pow(textureLod(uTex, sp, uLodG + 4.).rgb, vec3(2.2)); float cs = min(abs(sd - uFocus) * uDAmt, 1.3);
-          sl = mix(sl, min(sl, ml * 1.1 + .01), smoothstep(.02, .06, cs));
+          sl = mix(sl, min(sl, ml * 1.1 + .01), smoothstep(.02, .06, cs) * smoothstep(.7, 1.5, cs * .05 * ts.y / exp2(uLodG))); // stejná podmínka jako průchod kotoučků (energie se nezdvojí ani neztratí)
           float w = (sd > dep + .12 ? .25 : 1.) * wl; acc += sl * w; ws += w; }
         else if (uBV > 1.5) { /* bv 2: kolečka ze skutečné energie světla (lineárně) – bodové světlo nad bílou se rozlije do jasného kotoučku,
              jinak by se ořezané 8bit světlo rozmazáním ztratilo; velké bílé plochy (odhad z 8bit obrazu) energii nedostanou */
@@ -4117,7 +4117,7 @@ function layoutEditor() {
   if (fr) { pw = G.r.w; ph = G.r.h; Object.assign(cv.style, { left: G.r.x + 'px', top: G.r.y + 'px', width: pw + 'px', height: ph + 'px' }); S._fr = G.r; }
   else Object.assign(cv.style, { left: '', top: '', width: '', height: '' });
   S._pr = fr ? G.r : { x: 0, y: 0, w, h };
-  const dpr = S.P.depth && S.cur.depth && S.P.depth.mode !== 'map' ? 1 : Math.min(2, devicePixelRatio || 1);
+  const dpr = Math.min(2, devicePixelRatio || 1);
   if (edE.size(Math.round(pw * dpr), Math.round(ph * dpr))) renderEd(true); else renderEd();
   if (S.tab === 'crop') placeCropBox();
 }
@@ -4612,7 +4612,7 @@ async function depthModel() {
 async function computeDepth(ph) {
   const pipe = await depthModel(), s = ph.src, k = Math.min(1, 640 / Math.max(s.width, s.height)), c = mk(Math.round(s.width * k), Math.round(s.height * k)); c.getContext('2d').drawImage(s, 0, 0, c.width, c.height);
   const img = await DEPTH.T.RawImage.fromBlob(await new Promise(r => c.toBlob(r, 'image/png'))), out = await pipe(img), dc = out.depth.toCanvas(), d = mk(c.width, c.height);
-  d.getContext('2d').drawImage(dc, 0, 0, d.width, d.height); ph.depth = d;
+  d.getContext('2d').drawImage(dc, 0, 0, d.width, d.height); guideDepth(d, c); ph.depth = d;
   ph.dFocus = depthFocus(d);
   const sm = await subjectMask(s), rd = sm && refineDepth(d, sm); // appka: obrys předmětu z Vision → ostrý okraj hloubky, ostření na předmět
   if (rd) { d.getContext('2d').drawImage(rd.c, 0, 0); ph.dFocus = rd.f; qlog('hloubka: obrys předmětu', Math.round(rd.a * 100) + ' %'); }
@@ -4631,13 +4631,34 @@ function boxBlurA(a, W, H, r) { const t = new Float32Array(a.length), o = new Fl
   for (let x = 0; x < W; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[clamp(y, 0, H - 1) * W + x];
     for (let y = 0; y < H; y++) { o[y * W + x] = s / (2 * r + 1); s += t[Math.min(y + r + 1, H - 1) * W + x] - t[Math.max(y - r, 0) * W + x]; } }
   return o; }
+/* Hloubka podle fotky: barevný guided filter (He a kol.) – mapa převezme hrany fotky, hladké plochy zůstanou hladké.
+   Model dává rozmazané okraje; bez toho kolem ostrého předmětu zůstával pruh ostrého pozadí (tmavý / světlý lem). */
+function guideDepth(d, g) { const W = d.width, H = d.height, n = W * H; if (!W || !H) return d;
+  const dg = d.getContext('2d', { willReadFrequently: true }), dp = dg.getImageData(0, 0, W, H), t = mk(W, H), tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(g, 0, 0, W, H); const gp = tg.getImageData(0, 0, W, H).data; freeCanvas(t);
+  const P = new Float32Array(n), I = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) { P[i] = dp.data[i * 4] / 255; for (let k = 0; k < 3; k++) I[k][i] = gp[i * 4 + k] / 255; }
+  const r = Math.max(2, Math.round(Math.max(W, H) * .012)), eps = 1e-3, bx = a => boxBlurA(a, W, H, r), mul = (a, b) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[i] * b[i]; return o; };
+  const mI = I.map(bx), mP = bx(P), mIP = I.map(a => bx(mul(a, P))), S2 = [[0, 0], [0, 1], [0, 2], [1, 1], [1, 2], [2, 2]].map(([a, b]) => bx(mul(I[a], I[b])));
+  const A = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], B = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const m0 = mI[0][i], m1 = mI[1][i], m2 = mI[2][i], mp = mP[i];
+    const c0 = mIP[0][i] - m0 * mp, c1 = mIP[1][i] - m1 * mp, c2 = mIP[2][i] - m2 * mp;
+    const a = S2[0][i] - m0 * m0 + eps, b = S2[1][i] - m0 * m1, c = S2[2][i] - m0 * m2, e = S2[3][i] - m1 * m1 + eps, f = S2[4][i] - m1 * m2, h = S2[5][i] - m2 * m2 + eps;
+    const i00 = e * h - f * f, i01 = c * f - b * h, i02 = b * f - c * e, i11 = a * h - c * c, i12 = b * c - a * f, i22 = a * e - b * b, det = a * i00 + b * i01 + c * i02;
+    const a0 = (i00 * c0 + i01 * c1 + i02 * c2) / det, a1 = (i01 * c0 + i11 * c1 + i12 * c2) / det, a2 = (i02 * c0 + i12 * c1 + i22 * c2) / det;
+    A[0][i] = a0; A[1][i] = a1; A[2][i] = a2; B[i] = mp - a0 * m0 - a1 * m1 - a2 * m2; }
+  const mA = A.map(bx), mB = bx(B);
+  for (let i = 0; i < n; i++) { const q = clamp(mA[0][i] * I[0][i] + mA[1][i] * I[1][i] + mA[2][i] * I[2][i] + mB[i], 0, 1); dp.data[i * 4] = dp.data[i * 4 + 1] = dp.data[i * 4 + 2] = Math.round(q * 255); dp.data[i * 4 + 3] = 255; }
+  dg.putImageData(dp, 0, 0); return d; }
 function pushPull(v, w, W, H) { /* doplní neznámá místa (w = 0) z okolí přes pyramidu */
   const out = new Float32Array(W * H); if (W <= 1 && H <= 1) { out[0] = v[0]; return out; }
   const W2 = Math.ceil(W / 2), H2 = Math.ceil(H / 2), v2 = new Float32Array(W2 * H2), w2 = new Float32Array(W2 * H2);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, j = (y >> 1) * W2 + (x >> 1); v2[j] += v[i] * w[i]; w2[j] += w[i]; }
   for (let j = 0; j < v2.length; j++) { if (w2[j] > 0) v2[j] /= w2[j]; w2[j] = Math.min(1, w2[j]); }
   const c = pushPull(v2, w2, W2, H2);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; out[i] = w[i] * v[i] + (1 - w[i]) * c[(y >> 1) * W2 + (x >> 1)]; }
+  for (let y = 0; y < H; y++) { const fy = clamp((y - .5) / 2, 0, H2 - 1), y0 = Math.floor(fy), y1 = Math.min(y0 + 1, H2 - 1), ty = fy - y0;
+    for (let x = 0; x < W; x++) { const fx = clamp((x - .5) / 2, 0, W2 - 1), x0 = Math.floor(fx), x1 = Math.min(x0 + 1, W2 - 1), tx = fx - x0, i = y * W + x;
+      const cv = (c[y0 * W2 + x0] * (1 - tx) + c[y0 * W2 + x1] * tx) * (1 - ty) + (c[y1 * W2 + x0] * (1 - tx) + c[y1 * W2 + x1] * tx) * ty;
+      out[i] = w[i] * v[i] + (1 - w[i]) * cv; } }
   return out; }
 /* předmět = ostře ohraničený podle masky (okraj nesmí sklouznout k pozadí), pás kolem něj (~4 % delší strany) se doplní z pozadí venku */
 function refineDepth(d, mc) { const W = d.width, H = d.height, n = W * H;
