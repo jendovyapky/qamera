@@ -19,12 +19,15 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
+      # AI model na oblohu (Apple DETR, Apache-2.0) – stáhne workflow, Xcode ho přeloží na SkySeg.mlmodelc
+      - path: Models
+        optional: true
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Qamera DEV
-        CFBundleShortVersionString: "0.8.50"
-        CFBundleVersion: "67"
+        CFBundleShortVersionString: "0.8.51"
+        CFBundleVersion: "68"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent

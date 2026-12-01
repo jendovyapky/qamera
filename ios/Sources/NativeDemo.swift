@@ -168,7 +168,7 @@ final class DemoModel: ObservableObject {
     let aspect: CGFloat
     @Published var P: [String: Any]
     private static let ud = UserDefaults.standard
-    @Published var tab = DemoModel.ud.object(forKey: "demo.tab") as? Int ?? 0 { didSet { Self.ud.set(tab, forKey: "demo.tab") } }   // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
+    @Published var tab = DemoModel.ud.object(forKey: "demo.tab") as? Int ?? 0 { didSet { Self.ud.set(tab, forKey: "demo.tab"); if tab == 1, oldValue != 1, adv == "mask" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.flashMask() } } } }   // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
     @Published var param = DemoModel.ud.string(forKey: "demo.param") ?? "exp" { didSet { Self.ud.set(param, forKey: "demo.param"); lastChip = param } }
     @Published var adv: String? { didSet { if let a = adv { lastChip = a } } }       // "curve" / "hsl" / "grade"
     @Published var curveCh = DemoModel.ud.string(forKey: "demo.curveCh") ?? "rgb" { didSet { Self.ud.set(curveCh, forKey: "demo.curveCh") } }
@@ -400,7 +400,7 @@ final class DemoModel: ObservableObject {
         let lx = max(0, 0.5 - 0.5 * cv.0 * need / s), ly = max(0, 0.5 - 0.5 * cv.1 * need / s)
         c["x"] = min(lx, max(-lx, c["x"] ?? 0)); c["y"] = min(ly, max(-ly, c["y"] ?? 0))
     }
-    func setCrop(_ c0: [String: Double], fit: Bool = true) { var c = c0; if fit { fitCrop(&c) }; P["crop"] = c; render() }
+    func setCrop(_ c0: [String: Double], fit: Bool = true) { var c = c0; if fit { fitCrop(&c) }; P["crop"] = c; render(); scheduleThumbs() }
     func setRatio(_ ar: Double) {
         var c = crop; c["ar"] = ar; fitCrop(&c)
         withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { P["crop"] = c }
@@ -561,12 +561,13 @@ final class DemoModel: ObservableObject {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard g == self.thumbGen, let src = self.small else { return }
-            let tw = 192, th = 240
+            let (tw, th) = self.outSize(4000, 4000, 240)
+            let tsrc = CropMath.apply(src, self.crop, Double(tw), Double(th)), tmask = self.maskFor(Double(tw), Double(th))
             for f in self.films {
                 guard g == self.thumbGen else { return }
                 var p = self.P; p["film"] = f.id
                 guard let u = await self.uniAsync(p, tw, th), g == self.thumbGen else { continue }
-                if let im = self.off.image(src, u, tw, th, mask: self.maskImage) { self.thumbs[f.id] = im }
+                if let im = self.off.image(tsrc, u, tw, th, mask: tmask) { self.thumbs[f.id] = im }
             }
         }
     }
