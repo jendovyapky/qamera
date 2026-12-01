@@ -3829,7 +3829,7 @@ const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${i
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });
-  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Pokus A / B / C z DNG') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Pokus A / B / C z DNG') : ''}${window.QNATIVE && QNATIVE.demo ? actBtn('ndemo', 'sliders', 'Nativní editor (ukázka)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
       if (a === 'edit') openEditor(ph, el.querySelector('img'));
       if (a === 'blob') { S.blobFrom = ph; go('blob'); }
@@ -3841,6 +3841,7 @@ function photoActs(ph, el) {
       if (a === 'dng' && ph.dng) natPost({ kind: 'saveDng', name: ph.dng.__n, title: ph.date.toISOString().slice(0, 19).replace(/[:T]/g, '-') });
       if (a === 'dngdel') dropDng([ph]);
       if (a === 'dngpz') dngAbc(ph);
+      if (a === 'ndemo') nativeDemo(ph);
       if (a === 'del') deletePhoto(ph, el); });
   });
 }
@@ -4301,6 +4302,17 @@ function natDng(msg, ms = 120000) { return new Promise((res, rej) => { const id 
 const dngOk = ph => !!(window.QNATIVE && QNATIVE.dngx && ph && ph.dng && ph.dng.__n && ph.dngx && NST());
 const capName = u => String(u).replace(/^\/__cap\//, '');
 // Pokus A / B / C (Codex): A = běžné vyvolání (uložené EV + zisky), B = čistý RAW filtr se stejným EV + zisky, C = čistý filtr, EV 0 (jen BaselineExposure z DNG), bez zisků. Všechny s P400, „bez filmu“ = podržet (před).
+/* Ukázka nativního editoru (iOS, SwiftUI + Metal): appka otevře fotku z galerie appky, posuvníky jsou nativní; hodnoty shaderu zatím
+   počítá web (__qDemoUni, jako u hledáčku v Metalu), Hotovo vrátí úpravy (__qDemoSave). */
+const NDEMO = { ph: null };
+function nativeDemo(ph) { const f = ph.blob; if (!isRef(f)) { toast('Fotka se ještě ukládá, zkus to za chvilku'); return; }
+  NDEMO.ph = ph; try { if (!util.e || util.e.dead) utilReset(); util.e.setSource(ph.src); } catch {}
+  const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2 }));
+  natPost({ kind: 'demo', file: f.__n, P: JSON.parse(JSON.stringify(ph.P)), films, w: ph.src.width, h: ph.src.height }); }
+window.__qDemoUni = (pj, w, h) => { const ph = NDEMO.ph; if (!ph) return ''; try { if (!util.e || util.e.dead) { utilReset(); util.e.setSource(ph.src); }
+    const P = Object.assign(DEF(), JSON.parse(pj)); util.e.hasE = false; const U = shaderUni(util.e, P, w || 1200, h || 1600, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 });
+    return U ? JSON.stringify(U) : 'null'; } catch (e) { qlog('ukázka: hodnoty shaderu', String(e.message || e)); return 'null'; } };
+window.__qDemoSave = pj => { const ph = NDEMO.ph; if (!ph) return; try { ph.P = Object.assign(DEF(), JSON.parse(pj)); ph.film = ph.P.film; ph.dirty = true; rethumb(ph); dbPut(ph); filterGallery(); toast('Úpravy z nativního editoru uložené'); } catch (e) { toast('Uložení nešlo: ' + String(e.message || e).slice(0, 60)); } };
 async function dngAbc(ph) { for (const v of ['A', 'B', 'C']) { toast('Vyvolávám pokus ' + v + '…'); if (!(await dngClean(ph, v))) return; } toast('Pokusy A / B / C jsou vedle originálu (P400, podržení = bez filmu)'); }
 async function dngClean(ph, v = 'B') { const x = ph.dngx;
   try { const a = await natDng({ mode: 'src', clean: v !== 'A', noev: v === 'C', file: ph.dng.__n, x });

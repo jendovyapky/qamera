@@ -429,6 +429,21 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 try? FileManager.default.removeItem(at: tmp)
                 if (try? FileManager.default.copyItem(at: src, to: tmp)) != nil { saveVideoFile(tmp, id: 0) } else { js("window.toast && toast('Originál klipu v telefonu není')") }
             }
+        case "demo": // ukázka nativního editoru (SwiftUI + Metal) nad webem
+            guard let name = m["file"] as? String, let url = GalleryStore.file(name) else { js("toast('Originál fotky v appce chybí')"); return }
+            let model = DemoModel(file: url, P: (m["P"] as? [String: Any]) ?? [:], films: (m["films"] as? [[String: Any]]) ?? [])
+            model.uni = { [weak self] pj, w, h, done in
+                guard let self else { done(nil); return }
+                self.web.evaluateJavaScript("window.__qDemoUni ? window.__qDemoUni(\(Self.jsStr(pj)), \(w), \(h)) : ''") { r, e in
+                    if let e { Ladeni.log("ukázka editoru: hodnoty z webu \(e.localizedDescription)") }
+                    done(r as? String)
+                }
+            }
+            model.onSave = { [weak self] pj in self?.js("window.__qDemoSave && window.__qDemoSave(\(Self.jsStr(pj)))") }
+            let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in self?.dismiss(animated: true) })
+            hc.modalPresentationStyle = .fullScreen
+            hc.overrideUserInterfaceStyle = .dark
+            present(hc, animated: true)
         case "dngDev": // export / nové vyvolání fotky z uloženého DNG (DngExport), výsledek do tmp/qcap → web si ho stáhne přes /__cap/
             let id = m["id"] as? Int ?? 0
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -612,7 +627,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

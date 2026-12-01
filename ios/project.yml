@@ -14,12 +14,17 @@ targets:
       - path: Web
         type: folder
         buildPhase: resources
+      # fonty pro nativní obrazovky (TTF z Google Fonts – stáhne workflow), registrují se za běhu (QFont)
+      - path: Fonts
+        type: folder
+        buildPhase: resources
+        optional: true
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: Qamera DEV
-        CFBundleShortVersionString: "0.8.42"
-        CFBundleVersion: "59"
+        CFBundleShortVersionString: "0.8.43"
+        CFBundleVersion: "60"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent
