@@ -94,6 +94,20 @@ final class LocalServer {
         var hdr: [String: String] = [:]
         for l in lines.dropFirst() { if let i = l.firstIndex(of: ":") { hdr[l[..<i].trimmingCharacters(in: .whitespaces).lowercased()] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
 
+        // /__seg = maska hlavního předmětu fotky pro Bokeh (tělo = JPEG, odpověď PNG / 204 = nic nenašel)
+        if path == "/__seg", method == "POST" {
+            let len = Int(hdr["content-length"] ?? "") ?? 0
+            guard len > 0, len < 60_000_000 else { return send(c, status: "413 Payload Too Large", type: "text/plain", body: Data()) }
+            return readBody(c, have: rest, total: len) { body in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { if let body { try? FileManager.default.removeItem(at: body) } }
+                    let t = Date(); let (png, how) = body.map { SubjectMask.png(from: $0) } ?? (nil, "bez těla")
+                    Ladeni.log("maska předmětu: \(how), \(Int(Date().timeIntervalSince(t) * 1000)) ms")
+                    if let png { self.send(c, status: "200 OK", type: "image/png", body: png, length: png.count) }
+                    else { self.send(c, status: "204 No Content", type: "text/plain", body: Data()) }
+                }
+            }
+        }
         // /__st/… = galerie appky (GalleryStore): seznam, záznamy, data fotek a klipů
         if path.hasPrefix("/__st/") {
             let len = Int(hdr["content-length"] ?? "") ?? 0

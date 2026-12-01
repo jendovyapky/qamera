@@ -4137,8 +4137,44 @@ async function computeDepth(ph) {
   const img = await DEPTH.T.RawImage.fromBlob(await new Promise(r => c.toBlob(r, 'image/png'))), out = await pipe(img), dc = out.depth.toCanvas(), d = mk(c.width, c.height);
   d.getContext('2d').drawImage(dc, 0, 0, d.width, d.height); ph.depth = d;
   ph.dFocus = depthFocus(d);
+  const sm = await subjectMask(s), rd = sm && refineDepth(d, sm); // appka: obrys předmětu z Vision → ostrý okraj hloubky, ostření na předmět
+  if (rd) { d.getContext('2d').drawImage(rd.c, 0, 0); ph.dFocus = rd.f; qlog('hloubka: obrys předmětu', Math.round(rd.a * 100) + ' %'); }
   ph.depthBlob = await new Promise(r => d.toBlob(r, 'image/png')); dbPut(ph); return d;
 }
+/* Obrys předmětu pro Bokeh: appka pošle fotku do Vision (LocalServer POST /__seg) a dostane masku hlavního předmětu (osoba, zvíře, věc).
+   Hloubkový model dělá rozmazané okraje a „svatozář“ blízké hloubky kolem postavy → pozadí kolem ostré postavy zůstávalo ostré. */
+async function subjectMask(s) { if (!(window.QNATIVE && QNATIVE.seg) || !s) return null;
+  try { const k = Math.min(1, 1024 / Math.max(s.width, s.height)), c = mk(Math.round(s.width * k), Math.round(s.height * k)); c.getContext('2d').drawImage(s, 0, 0, c.width, c.height);
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); freeCanvas(c);
+    const r = await withTimeout(fetch('/__seg', { method: 'POST', body: b }), 25000, 'Obrys předmětu'); if (r.status !== 200) { qlog('maska: nic'); return null; }
+    return await decodeTo(await r.blob(), 1024); } catch (e) { qlog('maska chyba', e.message); return null; } }
+function boxBlurA(a, W, H, r) { const t = new Float32Array(a.length), o = new Float32Array(a.length);
+  for (let y = 0; y < H; y++) { let s = 0; const row = y * W; for (let x = -r; x <= r; x++) s += a[row + clamp(x, 0, W - 1)];
+    for (let x = 0; x < W; x++) { t[row + x] = s / (2 * r + 1); s += a[row + Math.min(x + r + 1, W - 1)] - a[row + Math.max(x - r, 0)]; } }
+  for (let x = 0; x < W; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[clamp(y, 0, H - 1) * W + x];
+    for (let y = 0; y < H; y++) { o[y * W + x] = s / (2 * r + 1); s += t[Math.min(y + r + 1, H - 1) * W + x] - t[Math.max(y - r, 0) * W + x]; } }
+  return o; }
+function pushPull(v, w, W, H) { /* doplní neznámá místa (w = 0) z okolí přes pyramidu */
+  const out = new Float32Array(W * H); if (W <= 1 && H <= 1) { out[0] = v[0]; return out; }
+  const W2 = Math.ceil(W / 2), H2 = Math.ceil(H / 2), v2 = new Float32Array(W2 * H2), w2 = new Float32Array(W2 * H2);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, j = (y >> 1) * W2 + (x >> 1); v2[j] += v[i] * w[i]; w2[j] += w[i]; }
+  for (let j = 0; j < v2.length; j++) { if (w2[j] > 0) v2[j] /= w2[j]; w2[j] = Math.min(1, w2[j]); }
+  const c = pushPull(v2, w2, W2, H2);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; out[i] = w[i] * v[i] + (1 - w[i]) * c[(y >> 1) * W2 + (x >> 1)]; }
+  return out; }
+/* předmět = ostře ohraničený podle masky (okraj nesmí sklouznout k pozadí), pás kolem něj (~4 % delší strany) se doplní z pozadí venku */
+function refineDepth(d, mc) { const W = d.width, H = d.height, n = W * H;
+  const dp = d.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H), D = new Float32Array(n), M = new Float32Array(n);
+  for (let i = 0; i < n; i++) D[i] = dp.data[i * 4] / 255;
+  const t = mk(W, H), tg = t.getContext('2d', { willReadFrequently: true }); tg.drawImage(mc, 0, 0, W, H); const mp = tg.getImageData(0, 0, W, H).data; freeCanvas(t);
+  let a = 0; for (let i = 0; i < n; i++) { M[i] = mp[i * 4] / 255; a += M[i]; } a /= n;
+  if (a < .004 || a > .85) return null;
+  const ins = []; for (let i = 0; i < n; i += 2) if (M[i] > .5) ins.push(D[i]); if (ins.length < 8) return null; ins.sort((x, y) => x - y); const pD = ins[ins.length >> 1];
+  const r = Math.max(2, Math.round(Math.max(W, H) * .04)), B = new Float32Array(n); for (let i = 0; i < n; i++) B[i] = M[i] > .08 ? 1 : 0;
+  const Bd = boxBlurA(B, W, H, r), w = new Float32Array(n); for (let i = 0; i < n; i++) w[i] = Bd[i] > .001 ? 0 : 1;
+  const F = boxBlurA(pushPull(D, w, W, H), W, H, Math.max(1, r >> 1));
+  for (let i = 0; i < n; i++) { const bg = w[i] ? D[i] : F[i], fg = Math.max(D[i], pD - .04), m = M[i]; dp.data[i * 4] = dp.data[i * 4 + 1] = dp.data[i * 4 + 2] = Math.round(clamp(bg * (1 - m) + fg * m, 0, 1) * 255); dp.data[i * 4 + 3] = 255; }
+  const c = mk(W, H); c.getContext('2d').putImageData(dp, 0, 0); return { c, f: pD, a }; }
 // výchozí ostření = nejbližší objekt (90. percentil hloubky, blízko = světlé)
 function depthFocus(d) { const px = d.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, d.width, d.height).data, hs = []; for (let i = 0; i < px.length; i += 16) hs.push(px[i]); hs.sort((a, b) => a - b); return hs[Math.floor(hs.length * .9)] / 255; }
 const MB = b => (b / 1048576).toFixed(1).replace('.', ',');
