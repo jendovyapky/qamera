@@ -373,9 +373,15 @@ final class DemoModel: ObservableObject {
         render(); commit()
         say("\(what): vráceno na původní", undo: true)
     }
+    private var toastGen = 0
     func say(_ t: String, undo: Bool = false) {
         toastUndo = undo
+        toastGen += 1; let g = toastGen
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toast = t }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (undo ? 3.2 : 2.2)) { [weak self] in
+            guard let self, g == self.toastGen else { return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { self.toast = nil }
+        }
     }
 
     var json: String { Self.json(P) }
@@ -577,7 +583,10 @@ final class DemoCanvasView: UIView {
         ml.framebufferOnly = true
         ml.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         ml.isOpaque = true
+        ml.contentsGravity = .resizeAspectFill
+        layer.masksToBounds = true
     }
+    private var pend: DispatchWorkItem?
     required init?(coder: NSCoder) { fatalError() }
 
     var pixelSize: CGSize { ml.drawableSize }
@@ -586,7 +595,11 @@ final class DemoCanvasView: UIView {
         super.layoutSubviews()
         let sc = window?.screen.scale ?? 3, k = min(1, 1600 / max(bounds.width * sc, bounds.height * sc, 1))
         let p = CGSize(width: (bounds.width * sc * k).rounded(), height: (bounds.height * sc * k).rounded())
-        if p.width > 2, p != lastSize { lastSize = p; ml.drawableSize = p; onLayout?() }
+        guard p.width > 2, p != lastSize else { return }
+        pend?.cancel()
+        if lastSize == .zero { lastSize = p; ml.drawableSize = p; onLayout?(); return }
+        let w = DispatchWorkItem { [weak self] in guard let self else { return }; self.lastSize = p; self.ml.drawableSize = p; self.onLayout?() }
+        pend = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w) // během animace rámu se nekreslí do měnících se velikostí
     }
 
     func draw(_ uni: [String: Any], crop: [String: Double], mask: CIImage? = nil) {
@@ -638,7 +651,7 @@ struct DemoView: View {
             }
             tabBar.padding(.horizontal, 40).padding(.bottom, 2)
             if let t = model.toast { toastView(t) }
-            if let im = model.full { FullView(image: im, before: model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
+            if let im = model.full { FullView(image: im, before: model.beforeImg ?? model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $model.tuneOpen) {
@@ -695,8 +708,9 @@ struct DemoView: View {
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .contentShape(Rectangle())
         .overlay { if model.tab == 2 { CropGestureLayer(model: model) } }
-        .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 12, pressing: { p in
-            withAnimation(.easeOut(duration: 0.12)) { model.before = p }
+        .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 12, pressing: { p in
+            if p != model.before { UIImpactFeedbackGenerator(style: p ? .light : .soft).impactOccurred() }
+            withAnimation(.easeOut(duration: 0.1)) { model.before = p }
         }, perform: {})
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -749,30 +763,27 @@ struct DemoView: View {
             QRuler(value: model.crop["rot"] ?? 0, p: DemoModel.rotP, def: 0, label: "NAROVNÁNÍ",
                    set: { v in var c = model.crop; c["rot"] = v; model.setCrop(c) }, end: { model.commit() },
                    reset: { var c = model.crop; c["rot"] = 0; model.setCrop(c); model.commit() })
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+            HStack(spacing: 5) {
                     Button { model.level() } label: {
                         PixelIcon("level", px: 1.5, color: model.leveling ? QC.amber : QC.fg.opacity(0.85)).qGlow(model.leveling, 4)
-                            .frame(width: 44, height: 34).contentShape(Rectangle())
+                            .frame(width: 42, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
                     ForEach(DemoModel.ratios, id: \.0) { r in
                         let on = abs((model.crop["ar"] ?? 0) - r.1) < 1e-4
                         Button { model.setRatio(r.1); tick.selectionChanged() } label: {
-                            Text(r.0).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.7))
-                                .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+                            Text(r.0).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.7)).lineLimit(1).fixedSize()
+                                .frame(maxWidth: .infinity).frame(height: 34).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .background(Capsule().stroke(on ? QC.amber : QC.line, lineWidth: on ? 1.5 : 1))
+                        .background(Capsule().strokeBorder(on ? QC.amber : QC.line, lineWidth: on ? 1.5 : 1))
                     }
                     Button { model.resetCrop(); tick.selectionChanged() } label: {
-                        Text("RESET").font(QFont.pixel(9)).foregroundStyle(model.cropChanged ? QC.fg : QC.dim)
-                            .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+                        PixelIcon("reset", px: 1.5, color: model.cropChanged ? QC.fg : QC.dim).frame(width: 42, height: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
-                }
-                .padding(.horizontal, 16)
             }
+            .padding(.horizontal, 12).padding(.vertical, 2)
         }
     }
 
@@ -819,7 +830,7 @@ struct DemoView: View {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
                             tick.selectionChanged()
                         }
-                        .onLongPressGesture(minimumDuration: 0.3, maximumDistance: 12, pressing: { p in if !p { model.peek = nil } },
+                        .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
                                             perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
                     }
                 }
@@ -900,10 +911,6 @@ struct DemoView: View {
         .qGlass(Capsule())
         .frame(maxHeight: .infinity, alignment: .top).padding(.top, 60)
         .transition(.move(edge: .top).combined(with: .opacity))
-        .task(id: t) {
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { model.toast = nil }
-        }
         .zIndex(6)
     }
 }
@@ -924,6 +931,9 @@ struct QRuler: View {
     @State private var vel = 0.0           // setrvačnost: hodnota za snímek
     private let gap: CGFloat = 7
     private let tick = UISelectionFeedbackGenerator()
+    private let thump = UIImpactFeedbackGenerator(style: .medium)
+    @State private var holdX: CGFloat?       // magnet: kde prst „chytil“ výchozí hodnotu
+    @State private var anchorX: CGFloat = 0
 
     private var n: Int { Int(((p.max - p.min) / p.step).rounded()) }
     private var major: Int { n <= 130 ? 5 : 10 }
@@ -967,17 +977,26 @@ struct QRuler: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged { v in
                     coast?.invalidate(); coast = nil
-                    if start == nil { start = cur ?? value; tick.prepare() }
-                    move(to: (start ?? value) - Double(v.translation.width / gap) * p.step)
+                    let t = v.translation.width
+                    if start == nil { start = cur ?? value; anchorX = 0; holdX = nil; tick.prepare(); thump.prepare() }
+                    var raw = (start ?? value) - Double((t - anchorX) / gap) * p.step
+                    if let h = holdX {
+                        if abs(t - h) < 12 { raw = def }
+                        else { start = def; anchorX = h + (t > h ? 12 : -12); holdX = nil; raw = def - Double((t - anchorX) / gap) * p.step }
+                    } else {
+                        let prev = cur ?? value
+                        if (prev - def) * (raw - def) < 0 { holdX = anchorX + CGFloat(((start ?? value) - def) / p.step) * gap; raw = def; thump.impactOccurred() }
+                    }
+                    move(to: raw)
                 }.onEnded { v in
-                    start = nil
+                    start = nil; holdX = nil
                     vel = -Double(v.velocity.width / gap) * p.step / 60
                     guard abs(vel) > p.step * 0.4 else { finish(); return }
                     coast = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { _ in
                         DispatchQueue.main.async { step() }
                     }
                 })
-                .simultaneousGesture(TapGesture(count: 2).onEnded { coast?.invalidate(); coast = nil; cur = nil; reset() })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { coast?.invalidate(); coast = nil; cur = nil; reset(); thump.impactOccurred() })
             }
             .frame(height: 40).padding(.top, 4)
         }
@@ -985,7 +1004,9 @@ struct QRuler: View {
     }
     private func step() {
         guard coast != nil else { return }
-        move(to: (cur ?? value) + vel); vel *= 0.92
+        let prev = cur ?? value, nx = prev + vel
+        if (prev - def) * (nx - def) < 0 { move(to: def); thump.impactOccurred(); coast?.invalidate(); coast = nil; finish(); return } // setrvačnost se zastaví na výchozí
+        move(to: nx); vel *= 0.92
         let c = cur ?? value
         if abs(vel) < p.step * 0.15 || c <= p.min || c >= p.max { coast?.invalidate(); coast = nil; finish() }
     }
@@ -995,7 +1016,7 @@ struct QRuler: View {
         let old = Int((((cur ?? value) - p.min) / p.step).rounded()), ni = Int(((c - p.min) / p.step).rounded())
         cur = c
         if ni != old {
-            if (ni - di) % major == 0 { tick.selectionChanged() }
+            if ni != di, (ni - di) % major == 0 { tick.selectionChanged() }
             set(snap(c))
         }
     }
@@ -1011,6 +1032,9 @@ struct QRangeRow: View {
     let set: (Double) -> Void
     let end: () -> Void
     @State private var start: Double?
+    @State private var holdX: CGFloat?
+    @State private var anchorX: CGFloat = 0
+    private let thump = UIImpactFeedbackGenerator(style: .medium)
     var body: some View {
         HStack(spacing: 12) {
             Text(label).font(QFont.text(13)).foregroundStyle(QC.mute).frame(width: 96, alignment: .leading).lineLimit(1)
@@ -1027,11 +1051,18 @@ struct QRangeRow: View {
                 .frame(width: W, height: g.size.height)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged { v in
-                    if start == nil { start = value }
-                    let nv = Swift.min(max, Swift.max(min, (start ?? value) + Double(v.translation.width / W) * (max - min)))
-                    set((nv * 100).rounded() / 100)
-                }.onEnded { _ in start = nil; end() })
-                .simultaneousGesture(TapGesture(count: 2).onEnded { set(def); end() })
+                    let t = v.translation.width, r = max - min
+                    if start == nil { start = value; anchorX = 0; holdX = nil; thump.prepare() }
+                    var nv = (start ?? value) + Double((t - anchorX) / W) * r
+                    if let h = holdX { // magnet: výchozí drží 10 bodů tahu, pak jede dál od ní (jdou i malé hodnoty)
+                        if abs(t - h) < 10 { nv = def }
+                        else { start = def; anchorX = h + (t > h ? 10 : -10); holdX = nil; nv = def + Double((t - anchorX) / W) * r }
+                    } else if (value - def) * (nv - def) < 0 {
+                        holdX = anchorX + CGFloat((def - (start ?? value)) / r) * W; nv = def; thump.impactOccurred()
+                    }
+                    set((Swift.min(max, Swift.max(min, nv)) * 100).rounded() / 100)
+                }.onEnded { _ in start = nil; holdX = nil; end() })
+                .simultaneousGesture(TapGesture(count: 2).onEnded { set(def); end(); thump.impactOccurred() })
             }
             .frame(height: 30)
             Text(text(value)).font(QFont.mono(12, .medium)).monospacedDigit().foregroundStyle(QC.fg.opacity(0.85)).frame(width: 40, alignment: .trailing)
@@ -1295,22 +1326,35 @@ struct FullView: View {
     @State private var off: CGSize = .zero
     @State private var offBase: CGSize = .zero
     @State private var showBefore = false
+    @State private var gone = false
     var body: some View {
         let d = hypot(off.width, off.height), zoomed = scale > 1.01
         return ZStack {
-            Color.black.opacity(zoomed ? 1 : Double(Swift.max(0.25, 1 - d / 420))).ignoresSafeArea()
-            Image(uiImage: showBefore ? (before ?? image) : image).resizable().aspectRatio(contentMode: .fit)
+            Color.black.opacity(gone ? 0 : zoomed ? 1 : Double(Swift.max(0.25, 1 - d / 420))).ignoresSafeArea()
+            ZStack { // před leží pod / nad po ve stejném rámu → přepnutí jen průhledností, nic neposkočí
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+                if let b = before { Image(uiImage: b).resizable().aspectRatio(contentMode: .fit).opacity(showBefore ? 1 : 0) }
+            }
+                .compositingGroup()
+                .opacity(gone ? 0 : 1)
                 .scaleEffect(scale * (zoomed ? 1 : Swift.max(0.82, 1 - d / 1600))).offset(off)
                 .gesture(MagnificationGesture().onChanged { scale = Swift.max(1, base * $0) }.onEnded { _ in base = scale; if scale <= 1.01 { withAnimation(.spring()) { off = .zero; offBase = .zero } } })
-                .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { g in
+                .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .global).onChanged { g in
+                    guard !gone else { return }
                     off = CGSize(width: offBase.width + g.translation.width, height: offBase.height + g.translation.height)
                 }.onEnded { g in
                     if scale > 1.01 { offBase = off; return }
                     let far = hypot(g.translation.width, g.translation.height), fling = hypot(g.predictedEndTranslation.width, g.predictedEndTranslation.height)
-                    if far > 90 || fling > 260 { close() } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { off = .zero; offBase = .zero } }
+                    if far > 90 || fling > 260 {
+                        let k = 1.6 / Swift.max(1, far) * Swift.max(far, 260) // dojet ve směru tahu a zmizet
+                        withAnimation(.easeOut(duration: 0.22)) { off = CGSize(width: g.translation.width * k, height: g.translation.height * k); gone = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { close() }
+                    } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { off = .zero; offBase = .zero } }
                 })
                 .onTapGesture(count: 2) { withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { if scale > 1.01 { scale = 1; base = 1; off = .zero; offBase = .zero } else { scale = 2.5; base = 2.5 } } }
-                .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 10, pressing: { p in withAnimation(.easeOut(duration: 0.12)) { showBefore = p } }, perform: {})
+                .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 10, pressing: { p in
+                    if p != showBefore { UIImpactFeedbackGenerator(style: p ? .light : .soft).impactOccurred() }
+                    withAnimation(.easeOut(duration: 0.1)) { showBefore = p } }, perform: {})
             if showBefore {
                 Text("PŘED").font(QFont.pixel(11)).foregroundStyle(QC.fg).padding(.horizontal, 12).frame(height: 28).qGlass(Capsule())
                     .frame(maxHeight: .infinity, alignment: .top).padding(.top, 60).allowsHitTesting(false)
