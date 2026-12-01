@@ -1447,9 +1447,7 @@ const RFILMS = [
   { code: 'RING', base: 'G200P', sub: 'recept · jantarové světlo', desc: 'Recept nad G200P: jantarové střední tóny, hlubší a kontrastnější obraz, tlumená modrá. Pro žárovky, cihlu, tmavé pozadí.', c: ['#e8a24a', '#5a2a1c', '#b8322c'],
     look: { exp: -.2, con: .2, temp: .2, grade: { sh: [3.4, .2], mid: [.6, .4], hi: [.5, .15] }, hsl: { 0: [0, .2, 0], 1: [0, .1, -.05], 5: [0, -.4, 0] } } },
   { code: 'PRACH', base: 'P400', sub: 'recept · tlumený den', desc: 'Recept nad P400: méně sytý, lehce vybledlý, krémová světla, tlumená zeleň a modrá.', c: ['#efe2c4', '#8a8a6a', '#6b6a74'],
-    look: { con: -.1, sat: -.25, fade: .15, temp: .08, grade: { sh: [0, 0], mid: [0, 0], hi: [.9, .25] }, hsl: { 3: [0, -.3, 0], 5: [0, -.3, 0] } } },  { code: 'REMBR', base: 'P400', sub: 'recept · šero', desc: 'Recept nad P400: tmavší obraz s hlubokými stíny a měkkými světly, tlumené teplé barvy, pleť do zlata, modré k fialové. Na portréty a interiéry.', c: ['#d9b27a', '#2a2420', '#3b4a8c'],
-    look: { exp: -.5, con: -.05, sat: -.15, hsl: { 0: [.04, .1, -.05], 1: [.18, -.05, -.05], 2: [.06, -.125, 0], 4: [.3, 0, -.1], 5: [.2, .225, -.125], 6: [0, .075, 0] } } },
-];
+    look: { con: -.1, sat: -.25, fade: .15, temp: .08, grade: { sh: [0, 0], mid: [0, 0], hi: [.9, .25] }, hsl: { 3: [0, -.3, 0], 5: [0, -.3, 0] } } },];
 RFILMS.forEach(r => { const f = Object.assign(JSON.parse(JSON.stringify(FILM[r.base])), r, { rc: 1, fav: undefined }); delete f.v2; FILMS.push(f); FILM[r.code] = f; });
 function applyLook(P, f, k) { const L = f && f.look; if (!L || !k) return P;
   const Q = Object.assign({}, P); ['exp', 'temp', 'tint', 'con', 'sat', 'fade'].forEach(n => { if (L[n]) Q[n] = (P[n] || 0) + L[n] * k; });
@@ -1461,7 +1459,7 @@ let FAV = store.get('fav', []);
 let HIDDEN = store.get('hiddenFilms', []);
 /* DEV (dev.qamera.pages.dev a appka): ve výběru jen sada, kterou Honza vybral 15. 11. – z každé skupiny skoro stejných filmů jeden
    (změřená ΔE mezi všemi filmy, nic v sadě není blíž než 2,4) + 4 nové černobílé. Ostatní filmy mají definice dál (uložené fotky se vykreslí) */
-const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH', 'REMBR'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
+const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
 const devOut = f => DEVHIDE && !f.own && !f.scan && f.code !== 'NONE' && !DEVSET.includes(f.code);
 const filmsOrdered = () => { let vis = FILMS.filter(f => (!HIDDEN.includes(f.code) && !devOut(f)) || f.code === S.film || (S.P && f.code === S.P.film));
   if (DEVHIDE) { const ix = f => { const i = DEVSET.indexOf(f.code); return i < 0 ? (f.code === 'NONE' ? 999 : -1) : i; }; vis = vis.slice().sort((a, b) => ix(a) - ix(b)); return [...vis.filter(f => FAV.includes(f.code)), ...vis.filter(f => !FAV.includes(f.code))]; }
@@ -5056,7 +5054,7 @@ const negHal = c => { const b = (FILM[c] && FILM[c].base) || c, k = (FILM[b] && 
   if (/^(G200|G200P|UM400|C200|C200C|SX400|KC64)$/.test(k)) return [.08, .02, 0, 65];
   if (/^(V3-|VR200)/.test(k)) return [.015, .005, 0, 50];
   return [.015, .005, 0, 65]; };
-const oldGv = P => { if (P && P.gv == null) P.gv = 1; if (P && P.fv == null) P.fv = 1; if (P && P.hv == null) P.hv = 1; if (P && P.grv == null) P.grv = 1; if (P && P.nv == null) P.nv = 0; if (P && P.film === 'G200C') P.film = 'G200'; return P; }; // uložené úpravy si nechají starou záři / starý film
+const oldGv = P => { if (P && P.gv == null) P.gv = 1; if (P && P.fv == null) P.fv = 1; if (P && P.hv == null) P.hv = 1; if (P && P.grv == null) P.grv = 1; if (P && P.nv == null) P.nv = 0; if (P && P.film === 'G200C') P.film = 'G200'; if (P && P.film === 'REMBR') P.film = 'P400'; return P; }; // uložené úpravy si nechají starou záři / starý film
 let RECIPES = store.get('recipes', []); RECIPES.forEach(r => oldGv(r.P));
 /* kopírovat / vložit úpravy mezi fotkami: všechno kromě ořezu a druhé fotky z Double */
 let CLIP = oldGv(store.get('clip', null));
