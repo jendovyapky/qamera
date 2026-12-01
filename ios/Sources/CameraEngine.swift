@@ -32,6 +32,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         var t0: CMTime?
         var started: (() -> Void)?
         var done: ((URL?, String?) -> Void)?
+        var vN = 0, vDrop = 0, aN = 0, aDrop = 0, maxGap = 0.0, lastV: CMTime? // vynechané snímky / vzorky a nejdelší mezera (deník)
         init(writer: AVAssetWriter, input: AVAssetWriterInput, url: URL, dur: Double) { self.writer = writer; self.input = input; self.url = url; self.dur = dur }
     }
     private var rec: Rec?
@@ -401,6 +402,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             let e = r.writer.error?.localizedDescription ?? "kamera neposlala snímky"
             r.writer.cancelWriting(); r.done?(nil, e); return
         }
+        Ladeni.log("klip ze session: snímků \(r.vN), vynecháno \(r.vDrop), zvuk \(r.aN) / vynecháno \(r.aDrop), nejdelší mezera \(Int(r.maxGap * 1000)) ms\(r.writer.error.map { ", chyba zápisu " + $0.localizedDescription } ?? "")")
         _ = QCatch.run { r.input.markAsFinished(); r.audio?.markAsFinished() }
         r.writer.finishWriting { Ladeni.log("klip ze session konec stav=\(r.writer.status.rawValue) \(r.writer.error?.localizedDescription ?? "ok")"); r.done?(r.writer.status == .completed ? r.url : nil, r.writer.error?.localizedDescription) }
     }
@@ -482,7 +484,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output is AVCaptureAudioDataOutput { // zvuk jen do běžícího klipu, od prvního snímku obrazu (stejné hodiny session)
             if let r = rec, let a = r.audio, let t0 = r.t0, r.writer.status == .writing, a.isReadyForMoreMediaData,
-               CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sb), t0) >= 0 { _ = QCatch.run { _ = a.append(sb) } }
+               CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sb), t0) >= 0 { var ok = false; _ = QCatch.run { ok = a.append(sb) }; if ok { r.aN += 1 } else { r.aDrop += 1 } }
+            else if let r = rec, r.t0 != nil, r.writer.status == .writing { r.aDrop += 1 }
             return
         }
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
@@ -491,7 +494,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if let r = rec {
             let ts = CMSampleBufferGetPresentationTimeStamp(sb)
             if r.t0 == nil { r.t0 = ts; r.writer.startSession(atSourceTime: ts); r.started?(); r.started = nil }
-            if r.writer.status == .writing, r.input.isReadyForMoreMediaData { _ = QCatch.run { _ = r.input.append(sb) } }
+            if let l = r.lastV { r.maxGap = max(r.maxGap, CMTimeSubtract(ts, l).seconds) }; r.lastV = ts
+            if r.writer.status == .writing, r.input.isReadyForMoreMediaData { var ok = false; _ = QCatch.run { ok = r.input.append(sb) }; if ok { r.vN += 1 } else { r.vDrop += 1 } } else { r.vDrop += 1 }
             if r.writer.status != .writing || CMTimeGetSeconds(CMTimeSubtract(ts, r.t0 ?? ts)) >= r.dur { finishRec(r) }
         }
         sent += 1

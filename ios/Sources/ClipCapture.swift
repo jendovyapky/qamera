@@ -31,6 +31,8 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
         var src = "", sjpg = "" // uložený originál klipu (ClipStore) a jeho první snímek jako v hledáčku – pro pozdější změnu filmu
         var log = false
         var lensZoom = 1.0
+        var fail = ""       // vyvolání selhalo, originál je uložený (src) → web ho vyvolá znovu
+        var keepErr = false // hotový klip je, ale originál se neuložil (nepůjde změnit film)
     }
 
     // Zařízení: ultraširokáč / tele / hlavní (stejně jako RAW)
@@ -120,10 +122,15 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 res.lensZoom = lensZoom
                 let mp4 = RawCapture.dir.appendingPathComponent(id + ".mp4"), jpg = RawCapture.dir.appendingPathComponent(id + ".jpg")
                 let sj = RawCapture.dir.appendingPathComponent(id + "-s.jpg")
+                let kid = ClipStore.keep(url), su = kid.map { ClipStore.url($0) } ?? url
                 do {
-                    try ClipDevelop.process(src: url, dst: mp4, thumb: jpg, log: log, film: o.film, rot: o.rot, str: o.str, grain: o.grain, hal: o.hal, vig: o.vig, apl: o.apl, ev: o.ev, con: o.con, sat: o.sat, gn: o.gn, bloom: o.bloom, glow: o.glow, srcThumb: sj, webLut: o.lut, shader: o.shader, progress: progress)
-                } catch { try? FileManager.default.removeItem(at: url); throw error }
-                if let cid = ClipStore.keep(url) { res.src = cid; if FileManager.default.fileExists(atPath: sj.path) { res.sjpg = id + "-s.jpg" } }
+                    try ClipDevelop.process(src: su, dst: mp4, thumb: jpg, log: log, film: o.film, rot: o.rot, str: o.str, grain: o.grain, hal: o.hal, vig: o.vig, apl: o.apl, ev: o.ev, con: o.con, sat: o.sat, gn: o.gn, bloom: o.bloom, glow: o.glow, srcThumb: sj, webLut: o.lut, shader: o.shader, progress: progress)
+                } catch {
+                    guard let kid else { try? FileManager.default.removeItem(at: url); throw error }
+                    Ladeni.log("klip: vyvolání selhalo, originál zůstává \(kid.prefix(8)): \(error.localizedDescription)")
+                    res.src = kid; res.fail = error.localizedDescription; done(.success(res)); return
+                }
+                if let kid { res.src = kid; if FileManager.default.fileExists(atPath: sj.path) { res.sjpg = id + "-s.jpg" } } else { res.keepErr = true; try? FileManager.default.removeItem(at: url) }
                 res.mp4 = id + ".mp4"; res.jpg = id + ".jpg"
                 done(.success(res))
             } catch {
@@ -423,7 +430,7 @@ enum ClipDevelop {
                 var cvt: CVMetalTexture?
                 CVMetalTextureCacheCreateTextureFromImage(nil, tc, opb, nil, .bgra8Unorm, w, h, 0, &cvt)
                 guard let cvt, let mt = CVMetalTextureGetTexture(cvt), let cb = f.gpu.queue.makeCommandBuffer() else { cut = "Metal: textura snímku"; break }
-                do { try f.encode(src, log: log, mirror: false, zoom: 1, time: Float(frame) / 30, est: log ? 0 : 1, maxSide: 4096, out: mt, cb: cb) }
+                do { try f.encode(src, log: log, mirror: false, zoom: 1, time: Float(CMTimeSubtract(pts, t0!).seconds), est: log ? 0 : 1, maxSide: 4096, out: mt, cb: cb) }
                 catch { cut = "Metal: " + error.localizedDescription; break }
                 cb.commit(); cb.waitUntilCompleted()
                 if cb.status == .error { cut = "Metal: " + (cb.error?.localizedDescription ?? "chyba GPU"); break }

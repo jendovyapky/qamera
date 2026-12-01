@@ -335,7 +335,11 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let r):
-                        var o: [String: Any] = ["mp4": "/__cap/" + r.mp4, "jpg": "/__cap/" + r.jpg, "log": r.log, "lensZoom": r.lensZoom, "same": same]
+                        var o: [String: Any] = ["log": r.log, "lensZoom": r.lensZoom, "same": same]
+                        if !r.mp4.isEmpty { o["mp4"] = "/__cap/" + r.mp4 }
+                        if !r.jpg.isEmpty { o["jpg"] = "/__cap/" + r.jpg }
+                        if !r.fail.isEmpty { o["fail"] = r.fail }
+                        if r.keepErr { o["keepErr"] = true }
                         if !r.src.isEmpty { o["src"] = r.src }
                         if !r.sjpg.isEmpty { o["sjpg"] = "/__cap/" + r.sjpg }
                         let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -387,10 +391,16 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                                 res.lensZoom = lz
                                 let cid = UUID().uuidString
                                 let sj = RawCapture.dir.appendingPathComponent(cid + "-s.jpg")
-                                try ClipDevelop.process(src: url, dst: RawCapture.dir.appendingPathComponent(cid + ".mp4"), thumb: RawCapture.dir.appendingPathComponent(cid + ".jpg"),
-                                                        log: log, film: opts.film, rot: opts.rot, str: opts.str, grain: opts.grain, hal: opts.hal, vig: opts.vig, apl: opts.apl, ev: opts.ev, con: opts.con, sat: opts.sat, gn: opts.gn, bloom: opts.bloom, glow: opts.glow, srcThumb: sj, webLut: opts.lut, shader: opts.shader, progress: progress)
-                                // originál zůstane (ClipStore) → film jde změnit i později
-                                if let kid = ClipStore.keep(url) { res.src = kid; if FileManager.default.fileExists(atPath: sj.path) { res.sjpg = cid + "-s.jpg" } }
+                                // originál nejdřív do úložiště: když vyvolání selže, natočený záběr zůstane a web ho vyvolá znovu
+                                let kid = ClipStore.keep(url), su = kid.map { ClipStore.url($0) } ?? url
+                                do { try ClipDevelop.process(src: su, dst: RawCapture.dir.appendingPathComponent(cid + ".mp4"), thumb: RawCapture.dir.appendingPathComponent(cid + ".jpg"),
+                                                        log: log, film: opts.film, rot: opts.rot, str: opts.str, grain: opts.grain, hal: opts.hal, vig: opts.vig, apl: opts.apl, ev: opts.ev, con: opts.con, sat: opts.sat, gn: opts.gn, bloom: opts.bloom, glow: opts.glow, srcThumb: sj, webLut: opts.lut, shader: opts.shader, progress: progress) }
+                                catch {
+                                    guard let kid else { throw error }
+                                    Ladeni.log("klip: vyvolání selhalo, originál zůstává \(kid.prefix(8)): \(error.localizedDescription)")
+                                    res.src = kid; res.fail = error.localizedDescription; finish(.success(res), true); return
+                                }
+                                if let kid { res.src = kid; if FileManager.default.fileExists(atPath: sj.path) { res.sjpg = cid + "-s.jpg" } } else { res.keepErr = true; try? FileManager.default.removeItem(at: url) }
                                 res.mp4 = cid + ".mp4"; res.jpg = cid + ".jpg"
                                 finish(.success(res), true)
                             } catch {
