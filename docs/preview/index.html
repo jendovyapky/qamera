@@ -2771,7 +2771,7 @@ function camParams() {
 /* bílá podle filmu: kamera appky vyvažuje bílou automaticky (P.awb = teplota z AWB), film má pevné vyvážení (denní 5500 K, filmy T 3200 K)
    → obraz se převede na vyvážení filmu a barevný negativ pak lab srovná jen zčásti (LABK v mired), diapozitiv a ČB vůbec. Odstín (tint) zůstává z AWB.
    Bez P.awb (staré fotky, kamera z WebKitu, import) beze změny; při změně filmu v editoru se přepočítá. */
-const LABK = .75, SLIDES = ['KC64', 'EC100', 'PV100', 'VEL'];
+const LABK = .7, SLIDES = ['KC64', 'EC100', 'PV100', 'VEL'];
 function planckRgb(T) { T = clamp(T, 1700, 20000); const t = 1e3 / T, x = T <= 4000 ? -.2661239 * t ** 3 - .2343589 * t * t + .8776956 * t + .17991 : -3.0258469 * t ** 3 + 2.1070379 * t * t + .2226347 * t + .24039;
   const y = T <= 2222 ? -1.1063814 * x ** 3 - 1.3481102 * x * x + 2.18555832 * x - .20219683 : T <= 4000 ? -.9549476 * x ** 3 - 1.37418593 * x * x + 2.09137015 * x - .16748867 : 3.081758 * x ** 3 - 5.8733867 * x * x + 3.75112997 * x - .37001483;
   const X = x / y, Z = (1 - x - y) / y; return [3.2406 * X - 1.5372 - .4986 * Z, -.9689 * X + 1.8758 + .0415 * Z, .0557 * X - .204 + 1.057 * Z]; }
