@@ -3829,7 +3829,7 @@ const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${i
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });
-  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Vyvolat DNG čistě (pokus)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Pokus A / B / C z DNG') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
       if (a === 'edit') openEditor(ph, el.querySelector('img'));
       if (a === 'blob') { S.blobFrom = ph; go('blob'); }
@@ -3840,7 +3840,7 @@ function photoActs(ph, el) {
       if (a === 'paste' && pasteLook(ph)) { filterGallery(); toast('Úpravy vložené'); }
       if (a === 'dng' && ph.dng) natPost({ kind: 'saveDng', name: ph.dng.__n, title: ph.date.toISOString().slice(0, 19).replace(/[:T]/g, '-') });
       if (a === 'dngdel') dropDng([ph]);
-      if (a === 'dngpz') dngClean(ph);
+      if (a === 'dngpz') dngAbc(ph);
       if (a === 'del') deletePhoto(ph, el); });
   });
 }
@@ -4300,22 +4300,25 @@ window.__qDng = (id, ok, a) => { const w = NDNG.w[id]; if (!w) return; delete ND
 function natDng(msg, ms = 120000) { return new Promise((res, rej) => { const id = ++NDNG.seq; NDNG.w[id] = { res, rej }; setTimeout(() => { if (NDNG.w[id]) { delete NDNG.w[id]; rej(new Error('appka neodpověděla')); } }, ms); natPost(Object.assign({ kind: 'dngDev', id }, msg)); }); }
 const dngOk = ph => !!(window.QNATIVE && QNATIVE.dngx && ph && ph.dng && ph.dng.__n && ph.dngx && NST());
 const capName = u => String(u).replace(/^\/__cap\//, '');
-async function dngClean(ph) { const x = ph.dngx; toast('Vyvolávám DNG čistě…');
-  try { const a = await natDng({ mode: 'src', clean: true, file: ph.dng.__n, x });
+// Pokus A / B / C (Codex): A = běžné vyvolání (uložené EV + zisky), B = čistý RAW filtr se stejným EV + zisky, C = čistý filtr, EV 0 (jen BaselineExposure z DNG), bez zisků. Všechny s P400, „bez filmu“ = podržet (před).
+async function dngAbc(ph) { for (const v of ['A', 'B', 'C']) { toast('Vyvolávám pokus ' + v + '…'); if (!(await dngClean(ph, v))) return; } toast('Pokusy A / B / C jsou vedle originálu (P400, podržení = bez filmu)'); }
+async function dngClean(ph, v = 'B') { const x = ph.dngx;
+  try { const a = await natDng({ mode: 'src', clean: v !== 'A', noev: v === 'C', file: ph.dng.__n, x });
     const [bj, bh] = await Promise.all([capGet(a.jpg), a.hl ? capGet(a.hl) : null]); natPost({ kind: 'rawDone', files: [a.jpg, a.hl].filter(Boolean).map(capName) });
     if (!bj || !bj.size) throw new Error('prázdný soubor');
     const d = await decodeTo(bj, 8192), h0 = bh ? await decodeTo(bh, 8192) : null;
     const cut = c => { if (!c) return null; const w = Math.round(c.width * x.cw), h = Math.round(c.height * x.ch), o = mk(w, h); o.getContext('2d').drawImage(c, (c.width - w) / 2, (c.height - h) / 2, w, h, 0, 0, w, h); return o; };
     const flip = c => { if (!x.mir || !c) return c; const o = mk(c.width, c.height), g = o.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(c, 0, 0); return o; };
-    let full = flip(cut(d)); freeCanvas(d); if (x.gains) applyGains(full, x.gains); if (x.rot) { const f2 = rotCanvas(full, x.rot); freeCanvas(full); full = f2; }
+    let full = flip(cut(d)); freeCanvas(d); if (x.gains && v !== 'C') applyGains(full, x.gains); if (x.rot) { const f2 = rotCanvas(full, x.rot); freeCanvas(full); full = f2; }
     const hl = h0 ? rotCanvas(flip(cut(h0)), x.rot) : null;
     const blob = await new Promise(r => full.toBlob(r, 'image/jpeg', .95)), hlBlob = hl ? await new Promise(r => hl.toBlob(r, 'image/png')) : null;
     if (!blob) throw new Error('Došla paměť na obrázky');
     const src = shrink(full, WORK); if (src !== full) freeCanvas(full);
-    const n = addPhoto(hl ? withHl(src, hl) : src, JSON.parse(JSON.stringify(ph.P)), ph.kind, ph.tags.filter(t => t !== 'dng').concat(['pokus']), true, uid());
-    n.date = new Date(+ph.date + 1000); n.blob = blob; n.raw = ph.raw; if (hl) { n.hl = hl; n.hlBlob = hlBlob; } rethumb(n); keep(n); filterGallery();
-    qlog('DNG čistě', n.src.width + 'x' + n.src.height); toast('Čisté vyvolání je vedle originálu (štítek pokus)');
-  } catch (e) { qlog('DNG čistě CHYBA', String(e.message || e)); toast('Čisté vyvolání nešlo: ' + String(e.message || e).slice(0, 80)); } }
+    const P = JSON.parse(JSON.stringify(ph.P)); P.film = 'P400'; P.str = 1;
+    const n = addPhoto(hl ? withHl(src, hl) : src, P, ph.kind, ph.tags.filter(t => t !== 'dng').concat(['pokus', 'pokus ' + v]), true, uid());
+    n.date = new Date(+ph.date + 1000 * (1 + 'ABC'.indexOf(v))); n.blob = blob; n.raw = ph.raw; if (hl) { n.hl = hl; n.hlBlob = hlBlob; } rethumb(n); keep(n); filterGallery();
+    qlog('DNG pokus ' + v, n.src.width + 'x' + n.src.height, 'ev', v === 'C' ? 0 : x.ev, 'zisky', v === 'C' ? '1,1,1' : String(x.gains || '1,1,1')); return true;
+  } catch (e) { qlog('DNG pokus ' + v + ' CHYBA', String(e.message || e)); toast('Pokus ' + v + ' nešel: ' + String(e.message || e).slice(0, 80)); return false; } }
 async function renderFull(ph, P, st = () => {}, MAXS = 4096) {
   if (!util.e || util.e.dead || util.e.gl.isContextLost()) utilReset();
   if (P.dx && P.dx.other) { await ensureFull(ph); await ensureFull(S.photos.find(p => p.id === P.dx.other)); }

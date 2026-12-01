@@ -35,10 +35,10 @@ const out = process.argv[2] || '.';
   const btns = await p.evaluate(() => [...document.querySelectorAll('#actSheet [data-a]')].map(x => x.dataset.a));
   console.log('tlačítka', btns.join(','));
   if (btns.includes('dngpz')) { await p.click('#actSheet [data-a=dngpz]'); } else await p.evaluate(i => dngClean(S.photos.find(x => x.id === i)), id);
-  await p.waitForTimeout(2500);
-  const pz = await p.evaluate(n0 => { const n = S.photos.find(x => x.tags.includes('pokus')); return n ? [S.photos.length - n0, n.src.width, n.src.height, n.tags.join(' '), !!n.dng, !!n.hl] : null; }, n0);
-  console.log('pokus (nové, w, h, štítky, dng, hl)', pz);
-  const src = await p.evaluate(() => { const m = __msgs.find(m => m.kind === 'dngDev' && m.mode === 'src'); return m && [m.clean, m.file, JSON.stringify(m.x)]; });
+  await p.waitForTimeout(6000);
+  const pz = await p.evaluate(n0 => S.photos.filter(x => x.tags.includes('pokus')).map(n => [n.film, n.P.film, n.src.width, n.src.height, n.tags.join(' '), !!n.dng, !!n.hl]), n0);
+  console.log('pokusy (film, P.film, w, h, štítky, dng, hl)', JSON.stringify(pz));
+  const src = await p.evaluate(() => __msgs.filter(m => m.kind === 'dngDev' && m.mode === 'src').map(m => [m.clean, m.noev, m.file, JSON.stringify(m.x)]));
   console.log('zpráva src', src);
   // export z DNG: ořez + otočení
   const ex = await p.evaluate(async i => { const ph = S.photos.find(x => x.id === i); ph.P.crop = Object.assign(ph.P.crop, { ar: 1, s: 1.3, x: .05, y: -.03, rot: 4 });

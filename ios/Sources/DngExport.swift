@@ -17,7 +17,7 @@ enum DngExport {
         }
         let id = (m["id"] as? Int) ?? 0, clean = (m["clean"] as? Bool) ?? false
         let x = (m["x"] as? [String: Any]) ?? [:]
-        let ev = (x["ev"] as? Double) ?? 0
+        let noev = (m["noev"] as? Bool) ?? false, ev = noev ? 0 : ((x["ev"] as? Double) ?? 0)
         let gains = ((x["gains"] as? [Double]) ?? [1, 1, 1]).map { Float($0) }
         let t0 = Date()
         try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
@@ -28,7 +28,7 @@ enum DngExport {
             var files = ["jpg": tag + ".jpg"]
             try o.jpg.write(to: RawCapture.dir.appendingPathComponent(tag + ".jpg"))
             if let hl = o.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(tag + "-hl.png")); files["hl"] = tag + "-hl.png" }
-            Ladeni.log("DNG znovu\(clean ? " čistě" : "") ev=\(String(format: "%.2f", ev)) \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            Ladeni.log("DNG znovu\(clean ? " čistě" : "")\(noev ? " bez EV (jen baseline)" : "") ev=\(String(format: "%.2f", ev)) \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             return files
         }
 
