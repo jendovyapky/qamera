@@ -249,7 +249,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         CameraEngine.markStarting()
         q.async {
             self.stopNow()
-            self.sent = 0
+            self.sent = 0; self.errRetry = 0
             do {
                 guard let (dev, lz) = self.pick(lens) else { throw QError(message: "kamera nenalezena") }
                 guard let (fmt, log) = self.format(dev, full: full, og: og && dev.position != .front) else { throw QError(message: "kamera neumí video") }
@@ -302,8 +302,11 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 if let exc { throw QError(message: exc) }
                 if let cfgErr { throw cfgErr }
                 self.session = s; self.device = dev; self.log = log; self.lens = lens; self.lensZoom = lz
-                self.errObs = NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: s, queue: nil) { n in
+                self.errObs = NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: s, queue: nil) { [weak self] n in
                     Ladeni.log("kamera CHYBA běhu \(lens)\(og ? " og" : ""): \((n.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription ?? "?")")
+                    // session po chybě stojí (žádné snímky) → jednou znovu rozjet, ať hledáček nezamrzne
+                    self?.q.asyncAfter(deadline: .now() + 0.3) { guard let self, self.session === s, !s.isRunning, self.errRetry < 2 else { return }
+                        self.errRetry += 1; _ = QCatch.run { s.startRunning() }; Ladeni.log("kamera znovu rozjetá po chybě: \(s.isRunning)") }
                 }
                 self.videoOut = s.outputs.compactMap { $0 as? AVCaptureVideoDataOutput }.first
                 let dm = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
@@ -331,6 +334,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // Synchronně: RawCapture / ClipCapture si hned potom otevřou vlastní session
     func stop() { q.sync { self.stopNow() }; CameraEngine.markOk() }
     private var errObs: NSObjectProtocol?
+    private var errRetry = 0
     private func stopNow() {
         vq.sync { if let r = self.rec { self.rec = nil; r.writer.cancelWriting(); r.done?(nil, "kamera se zastavila") } }
         if let o = errObs { NotificationCenter.default.removeObserver(o); errObs = nil }

@@ -1757,7 +1757,7 @@ function updModes() { const path = capPath(), r = $('#tRaw'), c = $('#tClip'), k
   if (r) { r.classList.toggle('on', path === 'raw'); r.classList.toggle('wait', !!S.nraw && !S.nclip && path !== 'raw'); }
   const m = $('#lModeV'); if (m) m.textContent = path === 'clip' ? 'KLIP' : path === 'long' ? SLOW_MODES[S.slowMode] : path === 'raw' ? 'RAW' : 'FOTO';
   drawShutter(); }
-let natAudioOn = null; function natAudio() { const on = !!(S.nclip && S.nmic !== false && CAM.nat && window.QNATIVE && QNATIVE.clip && CAM.facing !== 'user' && !S.dbl && !S.dispo); if (on === natAudioOn) return; natAudioOn = on; shQuiet(1800); natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
+let natAudioOn = null; function natAudio() { if (CAM.switching && !CAM.nat) return; const on = !!(S.nclip && S.nmic !== false && CAM.nat && window.QNATIVE && QNATIVE.clip && CAM.facing !== 'user' && !S.dbl && !S.dispo); if (on === natAudioOn) return; natAudioOn = on; shQuiet(1800); natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
 function natStop() { if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' }); CAM.nat = false; }
 // ťuknutí do hledáčku = ostření a expozice na to místo (x, y 0…1 v obraze)
 function natFocus(x, y) { if (CAM.nat && CAM.live) natPost({ kind: 'ncam', op: 'focus', x: clamp(x, 0, 1), y: clamp(y, 0, 1) }); }
