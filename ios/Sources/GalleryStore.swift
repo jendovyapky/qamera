@@ -58,7 +58,11 @@ enum GalleryStore {
     static func adopt(from: String, to: String) -> Int? {
         guard let f = safe(from), let dst = file(to) else { return nil }
         let src = RawCapture.dir.appendingPathComponent(f)
-        guard FileManager.default.fileExists(atPath: src.path) else { return nil }
+        // opakovaný pokus po ztracené odpovědi: první přesun už proběhl (cíl má jedinečné jméno) → potvrdit výsledek
+        guard FileManager.default.fileExists(atPath: src.path) else {
+            if FileManager.default.fileExists(atPath: dst.path) { Ladeni.log("galerie: přesun \(f) už hotový (opakování)"); return size(dst) }
+            return nil
+        }
         ensureDir()
         try? FileManager.default.removeItem(at: dst)
         do { try FileManager.default.moveItem(at: src, to: dst) } catch { Ladeni.log("galerie: přesun \(f) se nepovedl: \(error.localizedDescription)"); return nil }

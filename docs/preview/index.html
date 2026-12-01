@@ -51,6 +51,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,[contenteditable]:focus
 a{color:var(--amber)}
 .px{width:24px;height:24px;display:block;shape-rendering:crispEdges;fill:currentColor}
 .on .px,.px.on{color:var(--amber);filter:var(--glow)}
+.wait .px{color:var(--amber);opacity:.4}
 .hs{scrollbar-width:none}
 .hs::-webkit-scrollbar{display:none}
 .hs.dragging{cursor:grabbing}
@@ -1618,8 +1619,19 @@ window.__qCtl = (k, v) => {
   else if (k === 'expo') { const [iso, d] = v || []; if (iso && d) { NCAM.expo = [iso, d]; ctlHud('ISO ' + iso + ' · ' + durTxt(d), 'sun'); qlog('ruční expozice', iso, durTxt(d)); } }
 };
 /* RAW a KLIP jsou dva režimy spouště: když je zapnutý KLIP, spoušť točí a RAW se nepoužije → svítí jen jeden */
-function updModes() { const r = $('#tRaw'), c = $('#tClip'); if (c) c.classList.toggle('on', !!S.nclip); if (r) r.classList.toggle('on', !!S.nraw && !S.nclip); natAudio(); }
-let natAudioOn = null; function natAudio() { const on = !!(S.nclip && CAM.nat && window.QNATIVE && QNATIVE.clip); if (on === natAudioOn) return; natAudioOn = on; shQuiet(1800); natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
+/* Co spoušť skutečně udělá (stejné pořadí jako capture). Uložené přání (S.nraw, S.nclip) ≠ aktivní režim:
+   tlačítko svítí jen když se režim opravdu použije, zapamatované, ale teď nepoužité = tlumené (.wait) s důvodem po ťuknutí. */
+function capPath() { if (nativeClipOk()) return 'clip'; if (S.timeIdx > 0) return 'long'; if (nativeRawOk()) return 'raw'; if (nativeStillOk()) return 'still'; return 'stream'; }
+function clipWhy() { if (!CAM.live) return 'Klip jde jen se zapnutou kamerou'; if (CAM.facing === 'user') return 'Klip zatím jen zadní kamerou'; if (S.dbl) return 'Klip nejde s Double – vypni Double'; if (S.dispo) return 'Klip nejde s jednorázovkou'; return ''; }
+function rawWhy() { if (S.nclip) return ''; if (!CAM.live) return 'RAW jde jen se zapnutou kamerou'; if (S.timeIdx > 0) return 'Dlouhá expozice se skládá z hledáčku, RAW se nepoužije'; if (S.fmt === 'half') return 'Half se skládá z hledáčku, RAW se nepoužije'; if (S.dbl) return 'Double se skládá z hledáčku, RAW se nepoužije'; if (S.dispo) return 'Jednorázovka fotí z hledáčku, RAW se nepoužije'; if (CAM.facing === 'user') return 'Přední kamera tady RAW neumí'; return ''; }
+let modeKey = '';
+function updModes() { const path = capPath(), r = $('#tRaw'), c = $('#tClip'), key = [path, S.nraw, S.nclip, S.timeIdx > 0].join();
+  natAudio(); if (key === modeKey) return; modeKey = key;
+  if (c) { c.classList.toggle('on', path === 'clip'); c.classList.toggle('wait', !!S.nclip && path !== 'clip'); }
+  if (r) { r.classList.toggle('on', path === 'raw'); r.classList.toggle('wait', !!S.nraw && !S.nclip && path !== 'raw'); }
+  const m = $('#lModeV'); if (m) m.textContent = path === 'clip' ? 'KLIP' : path === 'long' ? SLOW_MODES[S.slowMode] : path === 'raw' ? 'RAW' : 'FOTO';
+  drawShutter(); }
+let natAudioOn = null; function natAudio() { const on = !!(S.nclip && CAM.nat && window.QNATIVE && QNATIVE.clip && CAM.facing !== 'user' && !S.dbl && !S.dispo); if (on === natAudioOn) return; natAudioOn = on; shQuiet(1800); natPost({ kind: 'ncam', op: 'audio', on }); } // mikrofon do kamery appky jen v režimu KLIP
 function natStop() { if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' }); CAM.nat = false; }
 // ťuknutí do hledáčku = ostření a expozice na to místo (x, y 0…1 v obraze)
 function natFocus(x, y) { if (CAM.nat && CAM.live) natPost({ kind: 'ncam', op: 'focus', x: clamp(x, 0, 1), y: clamp(y, 0, 1) }); }
@@ -2705,7 +2717,9 @@ const FORMATS = { full: { l: '3:4', n: 'Plný snímek 3:4 (celý senzor)', ar: 3
   half: { l: 'HALF', n: 'Half-frame: dva snímky vedle sebe na jedno políčko', ar: 3 / 4 }, '66': { l: '6×6', n: '6×6, čtverec středního formátu', ar: 1 }, '67': { l: '6×7', n: '6×7, střední formát', ar: 6 / 7 } };
 const FMT_ORDER = ['full', 'tall', '35', 'half', '66', '67'];
 function updOg() { $$('#ogSeg button').forEach(x => x.classList.toggle('on', (x.dataset.o === '1') === !!S.og)); }
-function setFmt(f, quiet) { S.fmt = f; S.halfPending = null; updFmt(); layoutVf(true); if (!quiet) { buzz(4); toast(FORMATS[f].n); } }
+function setFmt(f, quiet) { const lost = S.halfPending && f !== 'half', off = f === 'half' && S.dbl; S.fmt = f; S.halfPending = null;
+  if (off) { S.dbl = false; S.dblFirst = null; showGhost(null); } updFmt(); layoutVf(true); modeKey = ''; updModes();
+  if (!quiet) { buzz(4); toast(off ? 'Half: Double vypnutý (nejdou spolu)' : lost ? FORMATS[f].n + ' – rozpracovaná půlka zahozena' : FORMATS[f].n); } }
 function updFmt() {
   $('#fmtBadge').textContent = S.fmt === 'half' ? (S.halfPending ? 'HALF 2/2' : 'HALF 1/2') : FORMATS[S.fmt].l;
   $$('#fmtSeg button').forEach(x => x.classList.toggle('on', x.dataset.f === S.fmt)); $('#lFmt').textContent = FORMATS[S.fmt].l;
@@ -2730,7 +2744,7 @@ function buildShutter() {
   for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2 - Math.PI / 2; dots += `<rect x="${Math.round(19.5 + Math.cos(a) * 18.6)}" y="${Math.round(19.5 + Math.sin(a) * 18.6)}" width="1" height="1"/>`; }
   $('#shutSvg').innerHTML = `<g class="sd">${dots}</g><path class="sdisc" d="${disc}"/><path class="sband" d="${band}"/><path class="sx" d="${x}"/>`;
 }
-function drawShutter(k) { const el = $('#shutter'); el.classList.toggle('slow', S.timeIdx > 0); el.classList.toggle('busy', !!S.busy); $$('#shutSvg .sd rect').forEach((r, i) => r.classList.toggle('lit', k != null && i < k * 40)); }
+function drawShutter(k) { const el = $('#shutter'); el.classList.toggle('slow', S.timeIdx > 0 && !nativeClipOk()); el.classList.toggle('busy', !!S.busy); $$('#shutSvg .sd rect').forEach((r, i) => r.classList.toggle('lit', k != null && i < k * 40)); }
 function startCam() {
   if (camRaf || !READY) return;
   const loop = (now) => {
@@ -2738,6 +2752,7 @@ function startCam() {
     const t = (now - camT0) / 1000, fresh = drawLive(t) !== false;
     if (CAM.nat && CAM.live && NCAM.last && performance.now() - NCAM.last > 2500) natRevive(); // snímky z kamery appky nechodí → znovu spustit
     if (CAM.nat && camN % 45 === 0) natCtl(); // boční tlačítko: pořadí filmů se mohlo změnit (oblíbené)
+    if (camN % 15 === 0) updModes(); // přední kamera, ztráta kamery… → tlačítka RAW / KLIP podle skutečné cesty
     if (capturing) capturing.step(now);
     const vf = $('#vf'), dpr = Math.min(2, devicePixelRatio || 1);
     camE.size(Math.round(vf.clientWidth * dpr), Math.round(vf.clientHeight * dpr));
@@ -2811,8 +2826,7 @@ function updLcd() {
   $('#lEv').textContent = fmtEv(S.ev); $('#pEv').textContent = 'EV ' + fmtEv(S.ev); $('#pEv').classList.toggle('on', Math.abs(S.ev) > .01);
   $('#pIso').textContent = 'ISO ' + (iso === 'A' ? FILM[S.film].iso : iso); $('#pIso').classList.toggle('on', Math.abs(k) > .05);
   $('#lMeter').style.left = (50 + S.ev / 3 * 50) + '%';
-  $('#lModeV').textContent = slow ? SLOW_MODES[S.slowMode] : 'FOTO';
-  drawShutter(); $('#pTime').hidden = !(S.collapsed && slow); $('#pTime').textContent = tLabel(S.timeIdx);
+  modeKey = ''; updModes(); $('#pTime').hidden = !(S.collapsed && slow); $('#pTime').textContent = tLabel(S.timeIdx);
   if (CAM.nat) natCtl(false);
 }
 function setFilm(code) {
@@ -2864,6 +2878,7 @@ function shoot() { // během odpočtu / dlouhé expozice spoušť ruší, jinak 
 }
 async function capture() {
   const slow = S.timeIdx > 0, dur = SLOW_MS[S.timeIdx] || 0;
+  if (S.nclip && window.QNATIVE && QNATIVE.clip && !nativeClipOk()) { toast(clipWhy() || 'Klip teď nejde'); buzz(8); return; }
   miniEyes.blink(); buzz(12);
   let torch = false;
   if (S.flash) { if (CAM.live && CAM.caps.torch) { torch = await setTorch(true); await new Promise(r => setTimeout(r, 350)); }
@@ -3240,21 +3255,24 @@ async function ensureFull(ph) { if (!ph || ph._full || !ph.blob || Math.max(ph.s
 /* otevřená fotka (+ druhá fotka u Double) se po načtení plné verze tiše překreslí */
 async function wantFull(ph) { if (!ph) return; const o = S.P && S.P.dx && S.P.dx.other ? S.photos.find(p => p.id === S.P.dx.other) : null;
   const a = await ensureFull(ph), b = o ? await ensureFull(o) : false; if ((a || b) && S.cur === ph && typeof dxChanged === 'function') dxChanged(); }
-async function dbPut(ph) { if (!ph || !ph.saved) return; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dirty: !!ph.dirty });
-  if (NST()) return await stSave(ph, rec);
-  const db = await idb(); db.transaction('photos', 'readwrite').objectStore('photos').put(rec()); } catch (e) { if (NST()) { qlog('uložení fotky se nepovedlo', String(e.message || e)); toast('Fotku se nepodařilo uložit do appky'); } } }
+/* IndexedDB: hotovo až po dokončení transakce (abort = plné úložiště apod. se dřív ztratil) */
+function idbPut(rec) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('photos', 'readwrite'); tx.objectStore('photos').put(rec);
+  tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error || new Error('zápis selhal')); tx.onabort = () => rej(tx.error || new Error('zápis zrušen (málo místa?)')); })); }
+async function dbPut(ph) { if (!ph || !ph.saved) return false; try { if (!ph.blob) { ph.blob = await new Promise(r => ph.src.toBlob(r, 'image/jpeg', .93)); if (Math.max(ph.src.width, ph.src.height) > PREV) noteFull(ph); } if (Math.max(ph.src.width, ph.src.height) > WORK) { ph.src = shrink(ph.src); ph._dxKey = null; } const rec = () => ({ id: ph.id, kind: ph.kind, tags: ph.tags, date: +ph.date, P: ph.P, blob: ph.blob, depth: ph.depthBlob || null, hl: ph.hlBlob || null, raw: ph.raw || null, clip: ph.clip || null, csrc: ph.csrc || null, cframe: ph.cframe || null, dirty: !!ph.dirty });
+  if (NST()) await stSave(ph, rec); else await idbPut(rec()); ph._saveErr = false; return true; }
+  catch (e) { ph._saveErr = true; qlog('uložení fotky se nepovedlo', String(e.message || e)); toast(NST() ? 'Fotku se nepodařilo uložit do appky' : 'Fotku se nepodařilo uložit – v prohlížeči je asi málo místa'); return false; } }
 async function dbDel(id) { try { if (NST()) return await stQ(id, () => stFetch('/__st/del/' + id, { method: 'DELETE' })); const db = await idb(); db.transaction('photos', 'readwrite').objectStore('photos').delete(id); } catch {} }
 async function dbLoad() {
   try { const all = NST() ? await stLoadAll() : await idbAll();
-    all.sort((a, b) => a.date - b.date);
+    all.sort((a, b) => a.date - b.date); const orphans = [];
     for (const it of all) { let c; try { c = await decodeTo(it.blob, PREV); } catch { continue; } // v paměti jen malá verze, plná až při otevření
 
       if (it.roll) { const sh = { id: it.id, src: c, P: Object.assign(DEF(), oldGv(it.P)), date: new Date(it.date), roll: it.roll, blob: it.blob }; // snímek z jednorázovky / zamčené role
-        if (it.roll === 'active' && S.dispo) S.dispo.shots.push(sh); else { const ro = ROLLS.find(r => r.id === it.roll); if (ro) ro.shots.push(sh); } continue; }
+        if (it.roll === 'active') { if (S.dispo) S.dispo.shots.push(sh); else orphans.push(sh); } else { const ro = ROLLS.find(r => r.id === it.roll); if (ro) ro.shots.push(sh); else orphans.push(sh); } continue; }
       const ph = addPhoto(c, Object.assign(DEF(), oldGv(it.P)), it.kind, it.tags, false, it.id); ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.dirty = !!it.dirty; if (it.raw) ph.raw = it.raw; if (it.clip) { ph.clip = it.clip; ph.film = ph.P.cf && ph.P.cf !== 'NONE' ? ph.P.cf : 'KLIP'; if (it.csrc) { ph.csrc = it.csrc; ph.cframe = it.cframe || null; } }
       if (it.hl) { try { ph.hl = await decodeTo(it.hl, 1024); ph.hlBlob = it.hl; withHl(ph.src, ph.hl); rethumb(ph); } catch {} } if (it.kind === 'arch') ph.film = 'ARCH';
       if (it.depth) { try { ph.depth = await decodeTo(it.depth, PREV); ph.depthBlob = it.depth; if (ph.P.depth || ph.P.lidar) rethumb(ph); } catch {} } }
-    if (S.dispo) updDispo();
+    resumeDispo(orphans); if (S.dispo) updDispo();
     clipSweep(all.map(it => it.csrc).filter(Boolean)); // jen po úspěšném načtení databáze a podle všech záznamů (i těch, co se nepovedlo zobrazit)
     if (all.length) { $('#galThumb').src = S.photos[0].thumb; if (S.screen === 'gallery') renderGallery(); }
   } catch {}
@@ -3415,14 +3433,26 @@ function dropClipSrc(ph) { const id = ph.csrc, fr = ph.cframe; if (!id) return; 
   toast('Originál klipu zahozen', { label: 'Vrátit', fn: () => { clearTimeout(t); ph.csrc = id; ph.cframe = fr; dbPut(ph); } }); }
 /* úklid: originály klipů, ke kterým v galerii nic není (appka spadla mezi natočením a uložením…). Appka smaže jen ty starší než 2 dny */
 function clipSweep(ids) { if (!(window.QNATIVE && QNATIVE.cedit && window.webkit)) return; natPost({ kind: 'clipKeep', ids }); }
-function deleteMany(list) { const keep2 = S.photos.slice(); list.forEach(ph => { const i = S.photos.indexOf(ph); if (i >= 0) S.photos.splice(i, 1); if (ph.saved) dbDel(ph.id); });
-  filterGallery(); if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb; buzz(10);
-  toast(`Smazáno: ${list.length}`, { label: 'Vrátit', fn: () => { S.photos.length = 0; S.photos.push(...keep2); list.forEach(dbPut); filterGallery(); if (S.view === 'pc') openPc(); } }); }
+/* Mazání s „Vrátit“: z galerie zmizí hned, z úložiště (originál, hloubka, klip…) až po vypršení možnosti vrátit.
+   Vrácení tedy nic nezapisuje zpět – data jsou pořád na místě. Vše podle identity fotky, ne podle indexu. */
+const PDEL = new Map(), DEL_MS = 7000;
+function delCommit(ph) { const p = PDEL.get(ph.id); if (!p) return; PDEL.delete(ph.id); clearTimeout(p);
+  if (S.photos.includes(ph)) return; if (ph.saved) dbDel(ph.id); if (ph.csrc && window.QNATIVE && window.webkit) natPost({ kind: 'clipDel', src: ph.csrc }); }
+function delLater(ph) { clearTimeout(PDEL.get(ph.id)); PDEL.set(ph.id, setTimeout(() => delCommit(ph), DEL_MS)); }
+const slotOf = ph => { const i = S.photos.indexOf(ph); return { i, prev: S.photos[i - 1] || null, next: S.photos[i + 1] || null }; };
+function delUndo(ph, pos) { const pend = PDEL.has(ph.id); if (pend) { clearTimeout(PDEL.get(ph.id)); PDEL.delete(ph.id); }
+  if (S.photos.includes(ph)) return; let j = pos.prev ? S.photos.indexOf(pos.prev) + 1 : 0;
+  if (!(pos.prev && j > 0)) { const n = pos.next ? S.photos.indexOf(pos.next) : -1; j = n >= 0 ? n : Math.min(Math.max(pos.i, 0), S.photos.length); }
+  S.photos.splice(j, 0, ph); ph.fresh = true; if (!pend && ph.saved) dbPut(ph); } // už smazané z úložiště (nemělo by nastat) → aspoň znovu uložit
+const galTop = () => { if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb; };
+function deleteMany(list) { const pos = list.filter(ph => S.photos.includes(ph)).map(ph => [ph, slotOf(ph)]).sort((a, b) => a[1].i - b[1].i);
+  pos.forEach(([ph]) => { S.photos.splice(S.photos.indexOf(ph), 1); delLater(ph); });
+  filterGallery(); galTop(); buzz(10);
+  toast(`Smazáno: ${pos.length}`, { label: 'Vrátit', fn: () => { pos.forEach(([ph, p]) => delUndo(ph, p)); filterGallery(); galTop(); if (S.view === 'pc') openPc(); } }); }
 function deletePhoto(ph, el) {
-  const i = S.photos.indexOf(ph); if (i < 0) return; el && el.classList.add('gone'); buzz(10);
-  setTimeout(() => { S.photos.splice(i, 1); filterGallery(); if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb; if (ph.saved) dbDel(ph.id); }, 230);
-  if (ph.csrc && window.QNATIVE && window.webkit) setTimeout(() => { if (!S.photos.includes(ph)) natPost({ kind: 'clipDel', src: ph.csrc }); }, 9000); // originál klipu v appce až po vypršení „Vrátit“
-  toast('Fotka smazaná', { label: 'Vrátit', fn: () => { S.photos.splice(i, 0, ph); ph.fresh = true; filterGallery(); $('#galThumb').src = S.photos[0].thumb; dbPut(ph); } });
+  if (!S.photos.includes(ph)) return; const pos = slotOf(ph); el && el.classList.add('gone'); buzz(10); delLater(ph);
+  setTimeout(() => { const i = S.photos.indexOf(ph); if (i >= 0 && PDEL.has(ph.id)) { S.photos.splice(i, 1); filterGallery(); galTop(); } }, 230); // animace zvlášť: rychlé „Vrátit“ fotku nesmaže
+  toast('Fotka smazaná', { label: 'Vrátit', fn: () => { el && el.classList.remove('gone'); delUndo(ph, pos); filterGallery(); galTop(); } });
 }
 function galleryAdd() {
   openActs(`<h4>Přidat</h4>${actBtn('imp', 'gallery', 'Importovat fotky z telefonu')}${actBtn('dispo', 'film', 'Jednorázovka')}${actBtn('arch', 'sheet', 'Arch')}`, root => {
@@ -3530,18 +3560,28 @@ function updDispo() {
   const d = S.dispo; $('#chipCode').innerHTML = d ? `<span class="dispo">${d.film} · ${d.shots.length}</span>` : S.film;
   if (d) $('#galThumb').src = 'data:image/svg+xml;utf8,' + encodeURIComponent(cassette(FILM[d.film]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" style="background:#221f1c"'));
 }
-const saveDispo = () => store.set('dispo', S.dispo ? { film: S.dispo.film, from: S.dispo.from, to: S.dispo.to, dev: S.dispo.dev } : null);
+const saveDispo = (d = S.dispo) => store.set('dispo', d ? { film: d.film, from: d.from, to: d.to, dev: d.dev, rid: d.rid || null } : null);
 const saveRolls = () => store.set('rolls', ROLLS.filter(r => r.id).map(r => ({ id: r.id, name: r.name, meta: r.meta, film: r.film, glow: r.glow, lock: true, dev: r.dev })));
-function endDispo() {
-  const d = S.dispo; S.dispo = null; saveDispo(); updDispo(); if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb;
-  if (!d || !d.shots.length) return toast('Jednorázovka ukončená');
-  const id = uid(); d.shots.forEach(sh => { sh.roll = id; dbPutShot(sh); });
-  ROLLS.unshift({ id, name: 'Jednorázovka ' + d.film, meta: `${d.shots.length} ${d.shots.length < 5 ? 'snímky' : 'snímků'} · ${d.dev}`, film: d.film, dev: d.dev, glow: ['#e6493a', '#efa73b'], lock: true, shots: d.shots });
-  saveRolls(); toast(`Role je zamčená, vyvolá se v ${d.dev}`);
-}
+/* Ukončení jednorázovky: role dostane id a uloží se DŘÍV než snímky; uložená jednorázovka si id pamatuje (rid), dokud nejsou
+   zapsané všechny snímky → když appka mezitím spadne, start převod dokončí (resumeDispo). */
+const shotsMeta = (n, dev) => `${n} ${n < 5 ? 'snímky' : 'snímků'} · ${dev}`;
+async function endDispo(quiet) {
+  const d = S.dispo; if (!d) return; S.dispo = null; updDispo(); galTop();
+  if (!d.shots.length) { saveDispo(null); if (!quiet) toast('Jednorázovka ukončená'); return; }
+  const id = d.rid || (d.rid = uid()); saveDispo(d);
+  let ro = ROLLS.find(r => r.id === id);
+  if (ro) { d.shots.forEach(sh => { if (!ro.shots.includes(sh)) ro.shots.push(sh); }); ro.meta = shotsMeta(ro.shots.length, ro.dev); }
+  else { ro = { id, name: 'Jednorázovka ' + d.film, meta: shotsMeta(d.shots.length, d.dev), film: d.film, dev: d.dev, glow: ['#e6493a', '#efa73b'], lock: true, shots: d.shots.slice() }; ROLLS.unshift(ro); }
+  saveRolls(); if (!quiet) toast(`Role je zamčená, vyvolá se v ${d.dev}`);
+  const ok = (await Promise.all(d.shots.map(sh => { sh.roll = id; return dbPutShot(sh); }))).every(Boolean);
+  if (ok) { if (!S.dispo) saveDispo(null); } else { qlog('jednorázovka: část snímků se neuložila', id); toast('Část snímků role se nepodařilo uložit, zkusím to při dalším spuštění'); } }
+function resumeDispo(orphans) {
+  if (S.dispo && S.dispo.rid) { qlog('jednorázovka: dokončuji převod na roli', S.dispo.rid); endDispo(true); }
+  if (orphans.length) { const id = uid(), f = orphans[0].P.film || 'P400';
+    ROLLS.unshift({ id, name: 'Jednorázovka (obnovená)', meta: shotsMeta(orphans.length, 'hned'), film: f, dev: 'hned', glow: ['#e6493a', '#efa73b'], lock: true, shots: orphans });
+    saveRolls(); orphans.forEach(sh => { sh.roll = id; dbPutShot(sh); }); qlog('jednorázovka: obnoveno snímků bez role', orphans.length); } }
 async function dbPutShot(sh) { try { if (!sh.blob) sh.blob = await new Promise(r => sh.src.toBlob(r, 'image/jpeg', .93)); if (sh.blob && Math.max(sh.src.width, sh.src.height) > PREV) sh.src = shrink(sh.src, PREV); const rec = () => ({ id: sh.id, kind: 'dispo', tags: [], date: +sh.date, P: sh.P, blob: sh.blob, roll: sh.roll });
-  if (NST()) return await stSave(sh, rec);
-  const db = await idb(); db.transaction('photos', 'readwrite').objectStore('photos').put(rec()); } catch (e) { if (NST()) qlog('uložení snímku se nepovedlo', String(e.message || e)); } }
+  if (NST()) await stSave(sh, rec); else await idbPut(rec()); return true; } catch (e) { qlog('uložení snímku se nepovedlo', String(e.message || e)); return false; } }
 function developAsk(roll) { // před vyvoláním se zeptá na název role
   openActs(`<h4>Vyvolat roli</h4><p class="actnote">Jak se má role jmenovat? Název bude na archu.</p><div class="rsave"><input id="dvName" value="${roll.name}" maxlength="28" autocomplete="off"><button class="go" id="dvGo">Vyvolat</button></div>`, root => {
     $('#dvGo', root).onclick = () => { roll.name = $('#dvName', root).value.trim() || roll.name; closeActs(); setTimeout(() => develop(roll), 250); }; });
@@ -5293,9 +5333,9 @@ function boot2(h) {
   $('#tTimer').onclick = () => { S.timer = S.timer === 0 ? 3 : S.timer === 3 ? 10 : 0; $('#tTimer').classList.toggle('on', S.timer > 0); buzz(4); toast(S.timer ? `Samospoušť ${S.timer} s` : 'Samospoušť vypnutá'); };
   // RAW z appky: jeden snímek přímo ze senzoru bez Apple úprav (Bayer); co Bayer neumí, vyfotí appka jako ProRAW
   if (window.QNATIVE && QNATIVE.clip) { const b = $('#tClip'); b.hidden = false; S.nclip = !!store.get('nclip', false); b.classList.toggle('on', S.nclip);
-    b.onclick = () => { S.nclip = !S.nclip; store.set('nclip', S.nclip); updModes(); buzz(4); toast(S.nclip ? 'KLIP: spoušť natočí 5 s s filmem (Apple Log)' : 'KLIP vypnutý, spoušť fotí'); }; }
+    b.onclick = () => { S.nclip = !S.nclip; store.set('nclip', S.nclip); modeKey = ''; updModes(); buzz(4); toast(S.nclip ? (clipWhy() || 'KLIP: spoušť natáčí, další stisk zastaví') : 'KLIP vypnutý, spoušť fotí'); }; }
   if (window.QNATIVE && QNATIVE.raw) { const b = $('#tRaw'); b.hidden = false; S.nraw = !!store.get('nraw', false);
-    b.onclick = () => { if (S.nclip) { S.nclip = false; store.set('nclip', false); S.nraw = true; } else S.nraw = !S.nraw; store.set('nraw', S.nraw); updModes(); buzz(4); toast(S.nraw ? 'RAW: fotka z čipu v plném rozlišení' : 'RAW vypnutý, fotí se z hledáčku'); }; }
+    b.onclick = () => { if (S.nclip) { S.nclip = false; store.set('nclip', false); S.nraw = true; } else S.nraw = !S.nraw; store.set('nraw', S.nraw); modeKey = ''; updModes(); buzz(4); toast(S.nraw ? (rawWhy() || 'ProRAW: fotka z čipu v plném rozlišení') : 'RAW vypnutý, fotí se z hledáčku'); }; }
   updModes();
   $('#tFlash').onclick = () => { S.flash = ((S.flash || 0) + 1) % 3; $('#tFlash').classList.toggle('on', S.flash > 0); $('#tFlash').classList.toggle('vint', S.flash === 2); buzz(4);
     const how = CAM.live ? (CAM.caps.torch ? ' (svítilna)' : CAM.facing === 'user' ? ' (displej)' : '') : '';
@@ -5328,7 +5368,8 @@ function boot2(h) {
   $('#menuGrid').innerHTML = [['gallery', 'Galerie', 'gallery'], ['films', 'Moje filmy', 'film'], ['scan', 'Film scan', 'ref'], ['dbl', 'Double ve foťáku', 'double'], ['dispo', 'Jednorázovka', 'clock'], ['sun', 'Světlo dnes', 'sun'], ['demo', 'DEMO scéna', 'camera'], ['about', 'O appce', 'info']].map(([k, l, ic]) => `<button data-k="${k}">${iconSVG(ic)}${l}</button>`).join('');
   $$('#menuGrid button').forEach(b => b.onclick = () => { sheet($('#menuSheet'), false); const k = b.dataset.k;
     if (k === 'reset') { S.isoIdx = 0; S.timeIdx = 0; iso.set(0); tim.set(0); ev.reset(); updLcd(); toast('Kolečka na výchozích hodnotách'); return; }
-    if (k === 'dbl') { S.dbl = !S.dbl; S.dblFirst = null; showGhost(null); updFmt(); buzz(6); toast(S.dbl ? 'Double: první snímek zůstane v hledáčku, druhý se přes něj prolne' : 'Double vypnutý'); return; }
+    if (k === 'dbl') { const lost = !!S.dblFirst, half = !S.dbl && S.fmt === 'half'; S.dbl = !S.dbl; S.dblFirst = null; showGhost(null); if (half) setFmt('35', true); updFmt(); modeKey = ''; updModes(); buzz(6);
+      toast(S.dbl ? (half ? 'Double: formát přepnutý z Half na 35 mm (nejdou spolu)' : 'Double: první snímek zůstane v hledáčku, druhý se přes něj prolne') : lost ? 'Double vypnutý, první snímek zahozen' : 'Double vypnutý'); return; }
     if (k === 'dispo') { setTimeout(dispoPick, 200); return; }
     if (k === 'sun') { setTimeout(openSun, 200); return; }
     if (k === 'films') { setTimeout(() => go('films'), 120); return; }
