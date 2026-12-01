@@ -1787,6 +1787,7 @@ void main(){
              jinak by se ořezané 8bit světlo rozmazáním ztratilo; velké bílé plochy (odhad z 8bit obrazu) energii nedostanou */
           vec4 hh = textureLod(uHL, sp, max(0., lod + 1.3 - hlo)); vec3 hc = hh.a > .001 ? hh.rgb / hh.a : vec3(0.);
           float ee = hh.a * (uEst > .5 ? 1. - smoothstep(.04, .22, textureLod(uHL, sp, max(0., lod + 1.3 - hlo) + 2.).a) : 1.);
+          ee *= 1. - smoothstep(.12, .4, luma(pow(textureLod(uTex, sp, lod + 4.).rgb, vec3(2.2)))); // lampa = jasný bod v tmavém okolí; obloha mezi větvemi, mraky a okna ve dne energii navíc nedostanou
           float w = (sd > dep + .12 ? .25 : 1.) * wl; acc += (pow(max(sc, 0.), vec3(2.2)) + pow(hc, vec3(2.2)) * ee * 24.) * w; ws += w; }
         else { float w = (1. + pow(luma(sc), 5.) * 10.) * (sd > dep + .12 ? .25 : 1.) * wl; acc += sc * w; ws += w; } }
       vec3 bc = acc / max(ws, 1e-4); if (uBV > 1.5) bc = pow(bc, vec3(1. / 2.2));
