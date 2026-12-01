@@ -340,6 +340,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                         if !r.jpg.isEmpty { o["jpg"] = "/__cap/" + r.jpg }
                         if !r.fail.isEmpty { o["fail"] = r.fail }
                         if r.keepErr { o["keepErr"] = true }
+                        if r.tmp { o["tmp"] = true }
                         if !r.src.isEmpty { o["src"] = r.src }
                         if !r.sjpg.isEmpty { o["sjpg"] = "/__cap/" + r.sjpg }
                         let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -396,7 +397,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                                 do { try ClipDevelop.process(src: su, dst: RawCapture.dir.appendingPathComponent(cid + ".mp4"), thumb: RawCapture.dir.appendingPathComponent(cid + ".jpg"),
                                                         log: log, film: opts.film, rot: opts.rot, str: opts.str, grain: opts.grain, hal: opts.hal, vig: opts.vig, apl: opts.apl, ev: opts.ev, con: opts.con, sat: opts.sat, gn: opts.gn, bloom: opts.bloom, glow: opts.glow, srcThumb: sj, webLut: opts.lut, shader: opts.shader, progress: progress) }
                                 catch {
-                                    guard let kid else { throw error }
+                                    guard let kid = kid ?? ClipStore.keep(url) else {
+                                        Ladeni.log("klip: vyvolání i uložení originálu selhaly, zůstává v tmp: \(error.localizedDescription)")
+                                        res.fail = error.localizedDescription; res.tmp = true; finish(.success(res), true); return
+                                    }
                                     Ladeni.log("klip: vyvolání selhalo, originál zůstává \(kid.prefix(8)): \(error.localizedDescription)")
                                     res.src = kid; res.fail = error.localizedDescription; finish(.success(res), true); return
                                 }
@@ -417,6 +421,12 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         case "clipKeep": // úklid osiřelých originálů klipů
             let ids = (m["ids"] as? [String]) ?? []
             DispatchQueue.global(qos: .utility).async { ClipStore.sweep(keep: ids) }
+        case "clipOrig": // nevyvolaný klip: uložit originál (Apple Log .mov) do Fotek
+            if let cid = m["src"] as? String {
+                let src = ClipStore.url(cid), tmp = FileManager.default.temporaryDirectory.appendingPathComponent("orig-" + cid + ".mov")
+                try? FileManager.default.removeItem(at: tmp)
+                if (try? FileManager.default.copyItem(at: src, to: tmp)) != nil { saveVideoFile(tmp, id: 0) } else { js("window.toast && toast('Originál klipu v telefonu není')") }
+            }
         case "clipDel": // klip smazaný v galerii → smazat i jeho originál
             if let cid = m["src"] as? String { ClipStore.remove(cid) }
         case "cam":

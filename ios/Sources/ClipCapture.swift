@@ -33,6 +33,7 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
         var lensZoom = 1.0
         var fail = ""       // vyvolání selhalo, originál je uložený (src) → web ho vyvolá znovu
         var keepErr = false // hotový klip je, ale originál se neuložil (nepůjde změnit film)
+        var tmp = false     // vyvolání i uložení originálu selhaly, soubor zůstal jen v dočasné složce
     }
 
     // Zařízení: ultraširokáč / tele / hlavní (stejně jako RAW)
@@ -126,7 +127,10 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 do {
                     try ClipDevelop.process(src: su, dst: mp4, thumb: jpg, log: log, film: o.film, rot: o.rot, str: o.str, grain: o.grain, hal: o.hal, vig: o.vig, apl: o.apl, ev: o.ev, con: o.con, sat: o.sat, gn: o.gn, bloom: o.bloom, glow: o.glow, srcThumb: sj, webLut: o.lut, shader: o.shader, progress: progress)
                 } catch {
-                    guard let kid else { try? FileManager.default.removeItem(at: url); throw error }
+                    guard let kid = kid ?? ClipStore.keep(url) else {
+                        Ladeni.log("klip: vyvolání i uložení originálu selhaly, zůstává v tmp: \(error.localizedDescription)")
+                        res.fail = error.localizedDescription; res.tmp = true; done(.success(res)); return
+                    }
                     Ladeni.log("klip: vyvolání selhalo, originál zůstává \(kid.prefix(8)): \(error.localizedDescription)")
                     res.src = kid; res.fail = error.localizedDescription; done(.success(res)); return
                 }

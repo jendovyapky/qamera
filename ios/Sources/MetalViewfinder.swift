@@ -101,7 +101,7 @@ final class MetalViewfinder: UIView {
             var fail: String?
             let exc = QCatch.run {
                 guard let drawable = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: 1280, out: drawable.texture, cb: cb) }
+                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: peak > 0 ? 2160 : 1280, out: drawable.texture, cb: cb) }
                 catch { fail = error.localizedDescription; return }
                 cb.present(drawable)
                 cb.commit()

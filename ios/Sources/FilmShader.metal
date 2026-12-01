@@ -72,6 +72,7 @@ using namespace metal;
 #define uNH float4(U[115], U[116], U[117], U[118])
 #define uHE U[119]
 #define uDirA U[120]
+#define uZeb U[121]
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -162,7 +163,7 @@ float3 lookOf(float3 s, float2 vUv, constant float* U, texture3d<float> lut, flo
     return clamp(mix(c, f, uStr), float3(0.0), float3(1.0)); }
 
 fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], texture2d<float> tex [[texture(0)]], texture2d<float> curve [[texture(1)]],
-                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]]) {
+                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]]) {
     float2 vUv = in.uv, q = vUv - 0.5;
     float2 uv = q * uCover / uZoom + 0.5;
     float2 tsz0 = float2(tex.get_width(), tex.get_height());
@@ -269,11 +270,17 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     }
     if (uBW.r + uBW.g + uBW.b > 0.01 && uStr > 0.001) c = mix(c, float3(dot(c, float3(0.299, 0.587, 0.114))) * uBTone, clamp(uStr, 0.0, 1.0));
     /* focus peaking (jen hledáček při ručním ostření): ostré hrany zdroje (Sobel jasu, krok = pixel výstupu) červeně jako ve foťácích */
-    if (uPeak > 0.0) { float2 dp = uCover / uZoom / uRes; float t00 = luma(tex.sample(SM, uv + float2(-dp.x, -dp.y)).rgb), t10 = luma(tex.sample(SM, uv + float2(0.0, -dp.y)).rgb), t20 = luma(tex.sample(SM, uv + float2(dp.x, -dp.y)).rgb);
-        float t01 = luma(tex.sample(SM, uv + float2(-dp.x, 0.0)).rgb), t21 = luma(tex.sample(SM, uv + float2(dp.x, 0.0)).rgb);
-        float t02 = luma(tex.sample(SM, uv + float2(-dp.x, dp.y)).rgb), t12 = luma(tex.sample(SM, uv + float2(0.0, dp.y)).rgb), t22 = luma(tex.sample(SM, uv + float2(dp.x, dp.y)).rgb);
-        float gx = (t20 + 2.0 * t21 + t22) - (t00 + 2.0 * t01 + t02), gy = (t02 + 2.0 * t12 + t22) - (t00 + 2.0 * t10 + t20);
-        float pk = ss(0.22, 0.42, length(float2(gx, gy))) * uPeak; c = mix(c, float3(1.0, 0.1, 0.08), pk); }
+    if (uPeak > 0.0) { float2 t = 1.0 / tsz0, tx = float2(t.x, 0.0), ty = float2(0.0, t.y);
+        float gx1 = luma(tex.sample(SM, uv + tx).rgb) - luma(tex.sample(SM, uv - tx).rgb), gy1 = luma(tex.sample(SM, uv + ty).rgb) - luma(tex.sample(SM, uv - ty).rgb);
+        float gx3 = luma(tex.sample(SM, uv + 3.0 * tx).rgb) - luma(tex.sample(SM, uv - 3.0 * tx).rgb), gy3 = luma(tex.sample(SM, uv + 3.0 * ty).rgb) - luma(tex.sample(SM, uv - 3.0 * ty).rgb);
+        float g1 = length(float2(gx1, gy1)), g3 = length(float2(gx3, gy3));
+        float pk = ss(0.6, 0.85, g1 / (g3 + 0.03)) * ss(0.06, 0.12, g1) * uPeak; c = mix(c, float3(1.0, 0.1, 0.08), pk); }
+    /* zebra: 1 = přepal senzoru (kód Apple Logu ≥ ~0,86 v kterémkoli kanálu – strop senzoru změřený na Honzových záběrech ~0,88), utopené stíny ve zdroji;
+       2 = přepal / utopení ve výsledném filmu */
+    if (uZeb > 0.5) { float st = step(7.0, fmod(in.pos.x + in.pos.y, 14.0)), zh, zl;
+        if (uZeb < 1.5) { float3 zm = zbT.sample(SM, uv).rgb; zh = clamp(max(zm.r, max(zm.g, zm.b)), 0.0, 1.0); zl = 1.0 - ss(0.035, 0.06, max(col.r, max(col.g, col.b))); }
+        else { float lc = luma(c); zh = ss(0.955, 0.985, lc); zl = 1.0 - ss(0.025, 0.045, lc); }
+        c = mix(c, float3(1.0, 0.77, 0.24), 0.85 * st * zh); c = mix(c, float3(0.2, 0.45, 1.0), 0.7 * st * zl * (1.0 - zh)); }
     return float4(clamp(c, float3(0.0), float3(1.0)), 1.0);
 }
 

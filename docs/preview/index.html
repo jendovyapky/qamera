@@ -1628,13 +1628,13 @@ const NCAM = { seq: 0, wait: null, ctrl: null, info: null, last: 0 };
    clipLut + zrno, halation, bloom, glow, vinětace) a kreslí je pod průhledný web na místo #vf. Web posílá obdélník, zoom, zrcadlení,
    rozmazání a vzhled; vlastní render vypne až po prvním nakresleném snímku (__qMvf). Dlouhý čas, half, double a zebra kreslí web. */
 function natVf() {
-  const ok = !!(window.QNATIVE && QNATIVE.mvf && !NCAM.mvfBad && S.screen === 'camera' && !S.timeIdx && S.fmt !== 'half' && !S.dbl && !S.zebra && !capturing);
+  const ok = !!(window.QNATIVE && QNATIVE.mvf && !NCAM.mvfBad && S.screen === 'camera' && !S.timeIdx && S.fmt !== 'half' && !S.dbl && !capturing);
   const vf = $('#vf'), r = vf.getBoundingClientRect(), dpr = devicePixelRatio || 1, kp = Math.min(1, 1600 / Math.max(r.width * dpr, r.height * dpr, 1));
   const pw = Math.max(2, Math.round(r.width * dpr * kp)), ph = Math.max(2, Math.round(r.height * dpr * kp));
   /* hodnoty filmového shaderu (stejné jako pro web) – ~10× za s, poslat jen při změně; nastavení, které Metal neumí → web kreslí sám */
   const now = performance.now();
   if (ok && CAM.nat && now - (NCAM.uniT || 0) > 100) { NCAM.uniT = now; const U = clipUni(camParams(), camE && camE.st, pw, ph, S.zoom);
-    NCAM.uniOk = !!U; if (U) { const k2 = JSON.stringify(U); if (k2 !== NCAM.uniKey) { NCAM.uniKey = k2; natPost(Object.assign({ kind: 'ncam', op: 'uni' }, U)); } } }
+    NCAM.uniOk = !!U; if (U) { U.u.uZeb = +S.zebra || 0; const k2 = JSON.stringify(U); if (k2 !== NCAM.uniKey) { NCAM.uniKey = k2; natPost(Object.assign({ kind: 'ncam', op: 'uni' }, U)); } } }
   const want = ok && NCAM.uniOk !== false && ((CAM.nat && CAM.live && CAM.nlog) || (NCAM.mvf && CAM.switching)); // při přepínání objektivu / RAW drží appka poslední snímek rozmazaný
   const st = { on: want, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), pw, ph, r: 22, mir: CAM.facing === 'user', zoom: +(S.zoom || 1).toFixed(3), blur: !!CAM.switching };
   const k = JSON.stringify(st); if (k !== NCAM.vfKey) { NCAM.vfKey = k; NCAM.vfOn = want; natPost(Object.assign({ kind: 'ncam', op: 'vf' }, st)); }
@@ -2163,8 +2163,10 @@ void main(){
     if (uGMot > 0.) { vec2 mp = vUv*vec2(ar,1.)*2.3; c += vec3(vnoise(mp+3.), vnoise(mp+17.), vnoise(mp+29.))*.045*uGMot*uGrain; }
   }
   if (uBW.r + uBW.g + uBW.b > .01 && uStr > .001) c = mix(c, vec3(dot(c, vec3(.299, .587, .114))) * uBTone, clamp(uStr, 0., 1.)); // ČB film: halation i zrno bez barvy
-  if (uZebra > .5) { float Lz = luma(pow(clamp(pow(max(col,0.),vec3(2.2))*exp2(uExp),0.,1.), vec3(1./2.2))), st = step(5., mod(gl_FragCoord.x + gl_FragCoord.y, 10.)); // měří scénu před filmem, ne výsledek
-    if (Lz > .9) c = mix(c, vec3(1.,.77,.24), .85*st); if (Lz < .07) c = mix(c, vec3(.2,.45,1.), .7*st); }
+  if (uZebra > .5) { float st = step(7., mod(gl_FragCoord.x + gl_FragCoord.y, 14.)), zh, zl; // 1 = zdroj před filmem (ořez = přepal), 2 = výsledný film
+    if (uZebra < 1.5) { vec3 ce = clamp(pow(max(col,0.),vec3(2.2))*exp2(uExp),0.,1.); float mx = max(ce.r, max(ce.g, ce.b)); zh = smoothstep(.95, .985, mx); zl = 1. - smoothstep(.003, .006, mx); }
+    else { float lc = luma(c); zh = smoothstep(.955, .985, lc); zl = 1. - smoothstep(.025, .045, lc); }
+    c = mix(c, vec3(1.,.77,.24), .85*st*zh); c = mix(c, vec3(.2,.45,1.), .7*st*zl*(1.-zh)); }
   o = vec4(clamp(c,0.,1.), 1.);
 }`;
 const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
@@ -2308,7 +2310,7 @@ class Engine {
     gl.uniform1f(u.uGlow, (P.glow ?? f.gl ?? .12) * k); gl.uniform1f(u.uIR, f.ir || 0); gl.uniform1f(u.uIRHue, f.irh || 0);
     const st = (!o.bypass && P.style) || {}, sty = st.type === 'dither' ? 1 : st.type === 'pixel' ? 2 : 0, pal = (st.pal || []).slice(0, 6), pf = new Float32Array(18);
     pal.forEach((c, i) => { const v = rgbOf(c); pf.set([v[0] / 255, v[1] / 255, v[2] / 255], i * 3); });
-    gl.uniform1f(u.uStyle, sty); gl.uniform1f(u.uCells, st.cells || 200); gl.uniform1f(u.uLevels, st.levels || 2); gl.uniform3fv(u.uPal, pf); gl.uniform1f(u.uPalN, pal.length || 2); gl.uniform1f(u.uZebra, o.zebra ? 1 : 0);
+    gl.uniform1f(u.uStyle, sty); gl.uniform1f(u.uCells, st.cells || 200); gl.uniform1f(u.uLevels, st.levels || 2); gl.uniform3fv(u.uPal, pf); gl.uniform1f(u.uPalN, pal.length || 2); gl.uniform1f(u.uZebra, +o.zebra || 0);
     gl.uniform1f(u.uTr, T ? T.k : 0);
     gl.uniform3fv(u.uTrMs, T ? T.ms : [0, 0, 0]); gl.uniform3fv(u.uTrSs, T ? T.ss : [1, 1, 1]); gl.uniform3fv(u.uTrMr, T ? T.mr : [0, 0, 0]); gl.uniform3fv(u.uTrSr, T ? T.sr : [1, 1, 1]);
     if (!o.dry) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -2988,9 +2990,9 @@ function placeModes() { const t = $('#modeTrack'); if (!t || !t.children.length)
   t.style.transform = `translateX(${-(b.offsetLeft + b.offsetWidth / 2)}px)`; [...t.children].forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); }); }
 function updPP() { const k = pushK(), rk = Math.round(k); $$('#ppSeg button').forEach(b => b.classList.toggle('on', +b.dataset.k === rk && Math.abs(k - rk) < .2)); const o = $('#ppIso'); if (o) { const iso = ISO_STOPS[S.isoIdx]; o.textContent = 'ISO ' + (iso === 'A' ? FILM[S.film].iso : iso); } }
 function updPop() { const set = (sel, on, t) => { const b = $(sel); if (!b) return; b.classList.toggle('on', !!on); const e = b.querySelector('em'); if (e) e.textContent = t; };
-  set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra ? 'ZAP' : 'VYP'); set('#pSun', 0, S.sunTxt || '');
+  set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra === 2 ? 'FILM' : S.zebra ? 'SENZOR' : 'VYP'); set('#pSun', 0, S.sunTxt || '');
   const tb = $('#toolsBtn'); if (tb) tb.classList.toggle('dot', !!(S.grid || S.timer || S.zebra));
-  const bd = $('#qBadges'); if (bd) bd.innerHTML = [S.timer ? S.timer + ' S' : '', S.zebra ? 'ZEBRA' : ''].filter(Boolean).map(t => `<span>${t}</span>`).join(''); }
+  const bd = $('#qBadges'); if (bd) bd.innerHTML = [S.timer ? S.timer + ' S' : '', S.zebra ? (S.zebra === 2 ? 'ZEBRA FILM' : 'ZEBRA') : ''].filter(Boolean).map(t => `<span>${t}</span>`).join(''); }
 function camUi() { const el = $('#ctxA'); if (!el) return; placeModes();
   if (!CTX.hold && !(CTX.pk && el.querySelector('.pk'))) { const h = ctxHtml(); if (h.replace(' anim', '') !== (el._h || '').replace(' anim', '')) { el.innerHTML = h; el._h = h; qBind(el); } c4Gap(); }
   $$('#popFmt button').forEach(b => b.classList.toggle('on', b.dataset.f === S.fmt)); updPP(); }
@@ -3299,16 +3301,20 @@ async function captureNativeRaw(mode) {
 /* KLIP v appce (iPhone): 5 s videa v Apple Logu (15 Pro a novější, jinak běžné video), appka na něj nativně nanese film
    (log LUT z luts/log = film v2) a zrno → HEVC .mp4 + náhled. V galerii se přehrává, Export = do Fotek. Hledáček mezitím drží
    poslední snímek rozmazaný (kameru má na chvíli appka). Klip je vždy na výšku 9:16, formát hledáčku se nepoužije */
-const NCLIP = { seq: 0, wait: null, sec: 5, max: 60 };
+const NCLIP = { seq: 0, wait: null, waits: {}, sec: 5, max: 60 };
+/* jedna operace s klipem v appce (natočení / nové vyvolání / obnova): vlastní ID, vlastní časový limit; NCLIP.wait = jen právě natáčený klip (spoušť, HUD) */
+function clipCall(msg, o = {}) { return new Promise((res, rej) => { const id = ++NCLIP.seq, w = Object.assign({ id, res, rej }, o); NCLIP.waits[id] = w; if (o.cap) NCLIP.wait = w;
+  setTimeout(() => { if (NCLIP.waits[id] === w) { delete NCLIP.waits[id]; if (NCLIP.wait === w) NCLIP.wait = null; rej(new Error('appka neodpověděla')); } }, 400000);
+  try { const m = typeof msg === 'function' ? msg() : msg; window.webkit.messageHandlers.qamera.postMessage(Object.assign({ kind: 'clip' }, m, { id })); } catch (e) { delete NCLIP.waits[id]; if (NCLIP.wait === w) NCLIP.wait = null; rej(e); } }); }
 const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 function clipStopReq() { const w = NCLIP.wait; if (!w || !w.t0 || w.stop || performance.now() - w.t0 < 700) return; w.stop = true; buzz(10); natPost({ kind: 'clipStop' }); clearInterval(NCLIP.iv); hud('raw', ['VYVOLÁVÁM', 0, 'clip']); }
 const nativeClipOk = () => !!(window.QNATIVE && QNATIVE.clip && S.nclip && CAM.live && CAM.facing !== 'user' && !S.dbl && !S.dispo);
-window.__qClip = (id, ok, a) => { const w = NCLIP.wait; if (!w || w.id !== id) return; NCLIP.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
-window.__qClipRec = id => { const w = NCLIP.wait; if (!w || w.id !== id) return; w.t0 = performance.now(); buzz(10);
+window.__qClip = (id, ok, a) => { const w = NCLIP.waits[id]; if (!w) return; delete NCLIP.waits[id]; if (NCLIP.wait === w) NCLIP.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
+window.__qClipRec = id => { const w = NCLIP.waits[id]; if (!w) return; w.t0 = performance.now(); buzz(10);
   const len = w.len || NCLIP.sec; clearInterval(NCLIP.iv); NCLIP.iv = setInterval(() => { const t = (performance.now() - w.t0) / 1000, k = clamp(t / len, 0, 1); drawShutter(k);
     hud('raw', [w.len > NCLIP.sec ? `● ${mmss(t)}` : `NATÁČÍM ${Math.min(len, Math.floor(k * len) + 1)}/${len}`, k, 'clip']);
     if (k >= 1) { clearInterval(NCLIP.iv); hud('raw', ['VYVOLÁVÁM', 0, 'clip']); } }, 100); };
-window.__qClipProg = (id, p) => { const w = NCLIP.wait; if (!w || w.id !== id) return; if (w.prog) return w.prog(clamp(p, 0, 1)); clearInterval(NCLIP.iv); drawShutter(clamp(p, 0, 1)); hud('raw', ['VYVOLÁVÁM', clamp(p, 0, 1), 'clip']); };
+window.__qClipProg = (id, p) => { const w = NCLIP.waits[id]; if (!w) return; if (w.prog) return w.prog(clamp(p, 0, 1)); clearInterval(NCLIP.iv); drawShutter(clamp(p, 0, 1)); hud('raw', ['VYVOLÁVÁM', clamp(p, 0, 1), 'clip']); };
 /* soubor z nativní spouště přes LocalServer appky; když iOS mezitím (uspání, zamčení) zrušil naslouchání serveru,
    fetch spadne s „Load failed“ → požádat appku o nový server a zkusit znovu (až 4×) */
 async function capGet(u) { if (!u) return null;
@@ -3334,11 +3340,12 @@ function clipParams(P, iso, apl) { const f = FILM[P.film] || {}, film = f.base |
     bloom: clamp(P.bloom * (vm.bloom || 1) * k, 0, 1), glow: clamp((P.glow ?? f.gl ?? .12) * k, 0, 1.5), hal: clamp(P.hal * (f.hal ?? .5) * P.str, 0, 2), apl: apl || 0, vig: clamp(P.vig * P.str, 0, 1) }; }
 const CLIPKEYS = ['str', 'grain', 'gsize', 'hal', 'bloom', 'glow', 'vig', 'exp', 'con', 'sat'];
 /* Změna filmu u hotového klipu (appka má jeho originál v logu, ph.csrc): nové vyvolání jde vždy z originálu, hotové video se jen nahradí */
+/* ISO pro vyvolání klipu: stejný film jako při natočení → efektivní ISO z natočení (push / pull), jiný film / starý klip → ISO filmu */
+const clipIso = (film, cf, ciso) => (ciso && film === cf) ? ciso : (FILM[film] || {}).iso;
 async function redevelopClip(ph, film, onProg) {
-  const P2 = Object.assign(DEF(), ph.P.cp || {}, { film }), msg = clipParams(P2, (FILM[film] || {}).iso, 0); msg.rot = ph.P.crot || 0;
-  let lut = null; try { let st = null; if (ph.cframe && (FILM[film] || {}).scan) { const fr = await decodeTo(ph.cframe, 640); st = stats(fr); freeCanvas(fr); } lut = clipLut(P2, !!ph.P.clog, st); var uni = ph.P.clog ? clipUni(P2, st, 0, 0, 1, (FILM[film] || {}).iso) : null; } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
-  const r = await new Promise((res, rej) => { const id = ++NCLIP.seq; NCLIP.wait = { id, res, rej, prog: onProg }; setTimeout(() => { if (NCLIP.wait && NCLIP.wait.id === id) { NCLIP.wait = null; rej(new Error('appka neodpověděla')); } }, 400000);
-    window.webkit.messageHandlers.qamera.postMessage(Object.assign({ kind: 'clip', id, src: ph.csrc, log: !!ph.P.clog, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {})); });
+  const iso = clipIso(film, ph.P.cf, ph.P.ciso), P2 = Object.assign(DEF(), ph.P.cp || {}, { film }), msg = clipParams(P2, iso, 0); msg.rot = ph.P.crot || 0;
+  let lut = null; try { let st = null; if (ph.cframe && (FILM[film] || {}).scan) { const fr = await decodeTo(ph.cframe, 640); st = stats(fr); freeCanvas(fr); } lut = clipLut(P2, !!ph.P.clog, st); var uni = ph.P.clog ? clipUni(P2, st, 0, 0, 1, iso) : null; } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
+  const r = await clipCall(Object.assign({ src: ph.csrc, log: !!ph.P.clog, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}), { prog: onProg });
   const st = NST(), old = ph.clip;
   const [bv, bj] = await Promise.all([st ? stQ(ph.id, async () => { const v = await stAdopt(ph.id, 'clip', r.mp4, 'mp4'); if (v.n) ph.clip = v; return v; }) : capGet(r.mp4), capGet(r.jpg)]);
   window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files: [st ? null : r.mp4, r.jpg].filter(Boolean) });
@@ -3348,49 +3355,74 @@ async function redevelopClip(ph, film, onProg) {
 async function captureNativeClip() {
   S.busy = 'clip'; drawShutter(0);
   const st = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {}, zoom = (st.zoom || 1) * (CAM.ultra ? 1 : S.zoom);
-  const P = camParams(), cmsg = clipParams(P, camIso(), CAM.nat && CAM.nlog ? 0 : APLK), film = cmsg.film; cmsg.rot = S.orient || 0;
+  const P = camParams(), ciso = camIso(), cmsg = clipParams(P, ciso, CAM.nat && CAM.nlog ? 0 : APLK), film = cmsg.film; cmsg.rot = S.orient || 0;
   const cc = $('#camCanvas'), same = !!(CAM.nat && CAM.nlog && QNATIVE.crec); // kamera appky v logu: klip se točí ze stejné běžící kamery, hledáček jede dál
   if (!same) { CAM.switching = true; spring(0, 1, v => cc.style.filter = `blur(${v * 14}px) brightness(${1 - v * .35})`, { k: 260, c: 30 }); liveStop(); }
   hud('raw', ['PŘIPRAVUJU', null, 'clip']);
   let r;
   const done = () => { clearInterval(NCLIP.iv); S.busy = null; drawShutter(); hud(); if (same && (!r || r.same)) return; if (S.screen === 'camera') { NCAM.wd = performance.now(); liveOn(); } else { CAM.switching = false; cc.style.filter = ''; } };
   const len = same ? NCLIP.max : NCLIP.sec;
-  try { r = await new Promise((res, rej) => { const id = ++NCLIP.seq; NCLIP.wait = { id, res, rej, len }; setTimeout(() => { if (NCLIP.wait && NCLIP.wait.id === id) { NCLIP.wait = null; rej(new Error('kamera neodpověděla')); } }, 400000);
+  try { r = await clipCall(() => {
       let lut = null; try { lut = clipLut(P, CAM.nat && CAM.nlog, camE && camE.st); } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
-      const uni = CAM.nat && CAM.nlog ? clipUni(P, camE && camE.st) : null; // klip v logu = filmový shader fotky v Metalu
-      window.webkit.messageHandlers.qamera.postMessage(Object.assign({ kind: 'clip', id, sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same }, cmsg, lut ? { lut } : {}, uni ? { uni } : {})); }); }
+      const uni = CAM.nat && CAM.nlog ? clipUni(P, camE && camE.st, 0, 0, 1, ciso) : null; // klip v logu = filmový shader fotky v Metalu
+      return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}); }, { len, cap: true }); }
   catch (e) { done(); toast('Klip se nepovedl: ' + e.message); return; }
   done();
-  if (r.fail) { clipPendAdd({ src: r.src, log: !!r.log, film, rot: cmsg.rot, cp: (() => { const c = JSON.parse(JSON.stringify(P)); delete c.film; delete c.apl; delete c.vflash; return c; })(), err: r.fail });
-    toast('Klip se nevyvolal (' + String(r.fail).slice(0, 50) + ') – záběr je uložený, zkouším znovu'); setTimeout(clipPendRun, 800); return; }
-  await saveClipResult(r, film, P, cmsg.rot);
+  const nid = uid(), pend = { src: r.src, nid, log: !!r.log, film, rot: cmsg.rot, ciso, cp: cpOf(P) };
+  if (r.fail) { if (r.src) { clipPendAdd(Object.assign(pend, { err: r.fail })); toast('Klip se nevyvolal (' + String(r.fail).slice(0, 50) + ') – záběr je uložený, zkouším znovu'); setTimeout(clipPendRun, 800); }
+    else toast('Klip se nevyvolal: ' + String(r.fail).slice(0, 60) + (r.tmp ? ' – originál zůstal jen v dočasné složce' : '')); return; }
+  /* hotové video se uloží do galerie; když zápis selže, originál zůstane ve frontě obnovy (vyvolá se znovu) */
+  if (!(await saveClipResult(r, film, P, cmsg.rot, nid, ciso)) && r.src) { clipPendAdd(Object.assign(pend, { err: 'zápis do galerie' })); setTimeout(clipPendRun, 3000); }
 }
-async function saveClipResult(r, film, P, rot) {
+const cpOf = P => { const c = JSON.parse(JSON.stringify(P)); delete c.film; delete c.apl; delete c.vflash; return c; };
+async function saveClipResult(r, film, P, rot, nid, ciso) {
+  nid = nid || uid(); if (S.photos.some(p => p.id === nid && p.clip && p.saved && !p._saveErr)) return true; // už uložený (restart mezi zápisem a potvrzením)
+  let ph = null;
   try {
-    const nid = uid(), st = NST();
+    const st = NST();
     const [bv, bj, bs] = await Promise.all([st ? stQ(nid, () => stAdopt(nid, 'clip', r.mp4, 'mp4')) : capGet(r.mp4), capGet(r.jpg), r.sjpg ? capGet(r.sjpg).catch(() => null) : null]);
-    window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files: [st ? null : r.mp4, r.jpg, r.sjpg].filter(Boolean) });
     if (!bv || !(bv.size || bv.n)) throw new Error('prázdný soubor');
     const src = bj ? await decodeTo(bj, PREV) : mk(360, 640);
-    const N = Object.assign(DEF(), { film: 'NONE', str: 0, grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, cf: film, clog: !!r.log, crot: rot, cp: (() => { const c = JSON.parse(JSON.stringify(P)); delete c.film; delete c.apl; delete c.vflash; return c; })() });
-    const ph = addPhoto(src, N, 'klip', ['klip', 'video'].concat(r.log ? ['log'] : []), true, nid); ph.clip = bv; ph.blob = bj || null; if (r.src) { ph.csrc = r.src; ph.cframe = bs || null; } ph.film = film === 'NONE' ? 'KLIP' : film;
-    keep(ph); $('#galThumb').src = ph.thumb; const gb = $('#galBtn'); spring(.85, 1, v => gb.style.transform = `scale(${v})`, { k: 300, c: 12 });
+    const N = Object.assign(DEF(), { film: 'NONE', str: 0, grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, cf: film, clog: !!r.log, crot: rot, ciso: ciso || null, cp: cpOf(P) });
+    ph = addPhoto(src, N, 'klip', ['klip', 'video'].concat(r.log ? ['log'] : []), true, nid); ph.clip = bv; ph.blob = bj || null; if (r.src) { ph.csrc = r.src; ph.cframe = bs || null; } ph.film = film === 'NONE' ? 'KLIP' : film;
+    ph.saved = true; if (!(await dbPut(ph))) throw new Error('zápis do galerie se nepovedl');
+    window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files: [st ? null : r.mp4, r.jpg, r.sjpg].filter(Boolean) });
+    $('#galThumb').src = ph.thumb; const gb = $('#galBtn'); spring(.85, 1, v => gb.style.transform = `scale(${v})`, { k: 300, c: 12 });
     toast(r.keepErr ? 'Klip hotový, ale originál se neuložil – film nepůjde změnit' : r.log ? 'Klip hotový · Apple Log + ' + ph.film : 'Klip hotový (bez Apple Logu) · ' + ph.film); return true;
-  } catch (e) { toast('Klip se nepodařilo uložit: ' + String((e && e.message) || e).slice(0, 80)); return false; }
+  } catch (e) { if (ph) { const i = S.photos.indexOf(ph); if (i >= 0) S.photos.splice(i, 1); }
+    qlog('klip se neuložil', nid, String((e && e.message) || e)); toast('Klip se nepodařilo uložit: ' + String((e && e.message) || e).slice(0, 60) + (r.src ? ' – originál je uložený' : '')); return false; }
 }
-/* nevyvolané klipy (vyvolání v appce selhalo, originál zůstal v úložišti): zkusí se znovu hned a při každém startu, dokud se nepovedou (max 5×) */
+/* nevyvolané klipy (vyvolání nebo zápis selhal, originál zůstal v úložišti appky): automaticky hned a při startu, max 5 pokusů;
+   pak čekají na uživatele (Zkusit znovu / Uložit originál do Fotek / Smazat záběr) – originál se nikdy nesmaže sám (clipSweep ho zná) */
 const clipPend = () => store.get('clipPend', []) || [];
-function clipPendAdd(it) { const l = clipPend().filter(x => x.src !== it.src); l.push(Object.assign({ n: 0, t: Date.now() }, it)); store.set('clipPend', l); }
+const clipPendSet = l => store.set('clipPend', l);
+function clipPendAdd(it) { const l = clipPend().filter(x => x.src !== it.src); l.push(Object.assign({ n: 0, t: Date.now() }, it)); clipPendSet(l); }
 let clipPendBusy = false;
-async function clipPendRun() { if (clipPendBusy || !(window.QNATIVE && QNATIVE.cedit && window.webkit)) return; clipPendBusy = true;
-  try { for (const it of clipPend()) { if (S.busy) break; it.n = (it.n || 0) + 1; store.set('clipPend', clipPend().map(x => x.src === it.src ? it : x));
-      const P2 = Object.assign(DEF(), it.cp || {}, { film: it.film }), msg = clipParams(P2, (FILM[it.film] || {}).iso, 0); msg.rot = it.rot || 0;
-      let lut = null, uni = null; try { lut = clipLut(P2, !!it.log, null); uni = it.log ? clipUni(P2, null, 0, 0, 1, (FILM[it.film] || {}).iso) : null; } catch {}
-      try { const r = await new Promise((res, rej) => { const id = ++NCLIP.seq; NCLIP.wait = { id, res, rej }; setTimeout(() => { if (NCLIP.wait && NCLIP.wait.id === id) { NCLIP.wait = null; rej(new Error('appka neodpověděla')); } }, 400000);
-          window.webkit.messageHandlers.qamera.postMessage(Object.assign({ kind: 'clip', id, src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {})); });
-        r.src = it.src; r.log = it.log; if (await saveClipResult(r, it.film, P2, it.rot)) store.set('clipPend', clipPend().filter(x => x.src !== it.src)); }
-      catch (e) { qlog('nevyvolaný klip', it.src, 'pokus', it.n, String(e.message || e)); if (it.n >= 5) { store.set('clipPend', clipPend().filter(x => x.src !== it.src)); toast('Klip se ani napodruhé nevyvolal: ' + String(e.message || e).slice(0, 60)); } } } }
+async function clipPendRun(force) { if (clipPendBusy || !(window.QNATIVE && QNATIVE.cedit && window.webkit)) return; clipPendBusy = true;
+  try { for (const it0 of clipPend()) { if (S.busy === 'clip') break; const it = Object.assign({}, it0);
+      if (it.nid && S.photos.some(p => p.id === it.nid && p.clip)) { clipPendSet(clipPend().filter(x => x.src !== it.src)); continue; } // uložený už dřív
+      if (it.stuck && !force) continue;
+      if (force) { it.stuck = false; it.n = 0; }
+      if (!it.nid) it.nid = uid();
+      it.n = (it.n || 0) + 1; clipPendSet(clipPend().map(x => x.src === it.src ? it : x));
+      const iso = clipIso(it.film, it.film, it.ciso), P2 = Object.assign(DEF(), it.cp || {}, { film: it.film }), msg = clipParams(P2, iso, 0); msg.rot = it.rot || 0;
+      let lut = null, uni = null; try { lut = clipLut(P2, !!it.log, null); uni = it.log ? clipUni(P2, null, 0, 0, 1, iso) : null; } catch {}
+      let err = '';
+      try { const r = await clipCall(Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}));
+        r.src = it.src; r.log = it.log; if (r.fail) err = r.fail; else if (!(await saveClipResult(r, it.film, P2, it.rot, it.nid, it.ciso))) err = 'zápis do galerie'; }
+      catch (e) { err = String(e.message || e); }
+      if (!err) { clipPendSet(clipPend().filter(x => x.src !== it.src)); continue; }
+      qlog('nevyvolaný klip', it.src, 'pokus', it.n, err);
+      if (it.n >= 5) { it.stuck = true; clipPendSet(clipPend().map(x => x.src === it.src ? it : x)); clipPendAsk(); } } }
   finally { clipPendBusy = false; } }
+/* klipy, které se ani po 5 pokusech nevyvolaly: hláška s volbou, okno s možnostmi pro každý */
+function clipPendAsk() { const n = clipPend().filter(x => x.stuck).length; if (n) toast(n === 1 ? 'Jeden klip se nevyvolal – originál je uložený' : n + ' klipy se nevyvolaly – originály jsou uložené', { label: 'Co s ním', fn: clipPendSheet }); }
+function clipPendSheet() { const l = clipPend(); if (!l.length) return;
+  openActs(`<h4>Nevyvolané klipy</h4>` + l.map((it, i) => `<p style="margin:10px 4px 4px;opacity:.7;font-size:13px">${it.film} · ${new Date(it.t).toLocaleString('cs-CZ')} · ${String(it.err || '').slice(0, 40)}</p>${actBtn('r' + i, 'clip', 'Zkusit znovu vyvolat')}${actBtn('o' + i, 'share', 'Uložit originál (Apple Log) do Fotek')}${actBtn('d' + i, 'trash', 'Smazat záběr', 'danger')}`).join(''), root => {
+    $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const k = b.dataset.a[0], it = l[+b.dataset.a.slice(1)]; if (!it) return;
+      if (k === 'r') clipPendRun(true);
+      if (k === 'o') natPost({ kind: 'clipOrig', src: it.src });
+      if (k === 'd') { clipPendSet(clipPend().filter(x => x.src !== it.src)); natPost({ kind: 'clipDel', src: it.src }); toast('Záběr smazaný'); } }); }); }
 /* přehrání klipu z galerie: smyčka bez zvuku, Export = do Fotek (v appce) / stažení */
 function openClip(ph) {
   const host = document.body.classList.contains('pcapp') && !document.body.classList.contains('pcphone') ? document.body : $('#phone');
@@ -3581,7 +3613,7 @@ async function dbLoad() {
       if (it.hl) { try { ph.hl = await decodeTo(it.hl, 1024); ph.hlBlob = it.hl; withHl(ph.src, ph.hl); rethumb(ph); } catch {} } if (it.kind === 'arch') ph.film = 'ARCH';
       if (it.depth) { try { ph.depth = await decodeTo(it.depth, PREV); ph.depthBlob = it.depth; if (ph.P.depth || ph.P.lidar) rethumb(ph); } catch {} } }
     resumeDispo(orphans); if (S.dispo) updDispo();
-    clipSweep(all.map(it => it.csrc).filter(Boolean).concat(clipPend().map(x => x.src))); if (clipPend().length) setTimeout(clipPendRun, 4000); // jen po úspěšném načtení databáze a podle všech záznamů (i těch, co se nepovedlo zobrazit)
+    clipSweep(all.map(it => it.csrc).filter(Boolean).concat(clipPend().map(x => x.src))); if (clipPend().length) setTimeout(() => { clipPendRun(); clipPendAsk(); }, 4000); // jen po úspěšném načtení databáze a podle všech záznamů (i těch, co se nepovedlo zobrazit)
     if (all.length) { $('#galThumb').src = S.photos[0].thumb; if (S.screen === 'gallery') renderGallery(); }
   } catch {}
 }
@@ -5585,7 +5617,8 @@ function boot2(h) {
   const cycleFmt = () => setFmt(FMT_ORDER[(FMT_ORDER.indexOf(S.fmt) + 1) % FMT_ORDER.length]);
   $('#fmtBadge').onclick = cycleFmt; $('#lFmtC').onclick = cycleFmt;
   $('#favBtn').onclick = toggleFav; $('#tuneBtn').onclick = () => toggleTune();
-  $('#tMeter').onclick = () => { S.zebra = !S.zebra; $('#tMeter').classList.toggle('on', S.zebra); buzz(4); toast(S.zebra ? 'Expozimetr: žluté pruhy = přepálená světla, modré = utopené stíny' : 'Expozimetr vypnutý'); };
+  $('#tMeter').onclick = () => { S.zebra = ((+S.zebra || 0) + 1) % 3; $('#tMeter').classList.toggle('on', !!S.zebra); buzz(4);
+    toast(S.zebra === 1 ? 'Zebra SENZOR: žlutá = přepal čipu' : S.zebra === 2 ? 'Zebra FILM: bílá a černá ve fotce' : 'Zebra vypnutá'); };
   (() => { const ep = $('#pEv'); let lt = 0; ep.addEventListener('click', () => { const n = performance.now(); if (n - lt < 330) { S.ev = 0; evApi.sync(); updLcd(); buzz(12); hud('ev'); hud(null); } lt = n; }); })();
   $('#scanSave').onclick = saveScan;
   $('#dxClose').onclick = () => sheet($('#dxSheet'), false); sheetDrag($('#dxSheet'));
