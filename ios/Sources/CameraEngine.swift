@@ -302,11 +302,19 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 if let exc { throw QError(message: exc) }
                 if let cfgErr { throw cfgErr }
                 self.session = s; self.device = dev; self.log = log; self.lens = lens; self.lensZoom = lz
+                self.errObs = NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError, object: s, queue: nil) { n in
+                    Ladeni.log("kamera CHYBA běhu \(lens)\(og ? " og" : ""): \((n.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription ?? "?")")
+                }
                 self.videoOut = s.outputs.compactMap { $0 as? AVCaptureVideoDataOutput }.first
                 let dm = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
                 self.size = CGSize(width: Int(min(dm.width, dm.height)), height: Int(max(dm.width, dm.height)))
                 if let e2 = QCatch.run({ s.startRunning() }) { throw QError(message: e2) }
                 guard s.isRunning else { throw QError(message: "kamera se nespustila") }
+                if og && dev.position != .front {
+                    let t0 = CACurrentMediaTime(); while self.sent == 0 && CACurrentMediaTime() - t0 < 3 { usleep(50_000) }
+                    Ladeni.log("open gate: první snímek \(self.sent > 0 ? "za \(Int((CACurrentMediaTime() - t0) * 1000)) ms" : "NEPŘIŠEL")")
+                    if self.sent == 0 { throw QError(message: "open gate neposílá obraz") }
+                }
                 if self.manIso != nil || self.manDur != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyExposure() } }
                 if self.manFocus != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyFocus() } }
                 if self.wantAudio { self.applyAudio() }
@@ -322,8 +330,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // Synchronně: RawCapture / ClipCapture si hned potom otevřou vlastní session
     func stop() { q.sync { self.stopNow() }; CameraEngine.markOk() }
+    private var errObs: NSObjectProtocol?
     private func stopNow() {
         vq.sync { if let r = self.rec { self.rec = nil; r.writer.cancelWriting(); r.done?(nil, "kamera se zastavila") } }
+        if let o = errObs { NotificationCenter.default.removeObserver(o); errObs = nil }
         session?.stopRunning(); session = nil; device = nil; videoOut = nil; paused = false; audioOut = nil; audioIn = nil
     }
 

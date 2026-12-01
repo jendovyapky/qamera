@@ -1689,15 +1689,16 @@ function natStream() {
     open(); setTimeout(() => { if (first) { ac.abort(); rej(new Error('kamera neposílá obraz')); } }, 6000);
   });
 }
-async function natLiveOn(revive) {
+async function natLiveOn(revive, noOg) {
   CAM.switching = true; const cc = $('#camCanvas'); spring(0, 1, v => cc.style.filter = `blur(${v * 14}px) brightness(${1 - v * .35})`, { k: 260, c: 30 });
   liveStop();
   const lens = CAM.facing === 'user' ? 'front' : (CAM.deviceId && CAM.deviceId !== 'front' ? CAM.deviceId : 'wide');
+  const og = lens !== 'front' && !!S.og && !noOg && !(NCAM.ogBad || {})[lens];
   try {
     const info = await new Promise((res, rej) => { const id = ++NCAM.seq; NCAM.wait = { id, res, rej };
       setTimeout(() => { if (NCAM.wait && NCAM.wait.id === id) { NCAM.wait = null; rej(new Error('kamera neodpověděla')); } }, 8000);
-      natCtl(true); natPost({ kind: 'ncam', op: 'start', id, lens, zoom: 1, full: lens === 'front' && !!S.ffull, og: lens !== 'front' && !!S.og }); });
-    NCAM.info = info; CAM.nat = true; CAM.nlog = !!info.log; if (S.og && lens !== 'front' && !info.og && NCAM.ogWarn !== lens) { NCAM.ogWarn = lens; toast('Tenhle objektiv open gate neumí, jede 16:9'); } natAudioOn = null; natAudio();
+      natCtl(true); natPost({ kind: 'ncam', op: 'start', id, lens, zoom: 1, full: lens === 'front' && !!S.ffull, og }); });
+    NCAM.info = info; CAM.nat = true; CAM.nlog = !!info.log; if (og && !info.og && NCAM.ogWarn !== lens) { NCAM.ogWarn = lens; toast('Tenhle objektiv open gate neumí, jede 16:9'); } natAudioOn = null; natAudio();
     const nv = CAM.nv || (CAM.nv = document.createElement('canvas')); CAM.video = nv;
     CAM.track = natTrack(info); CAM.caps = CAM.track.getCapabilities(); CAM.stream = null;
     CAM.devices = [{ deviceId: 'wide', label: 'Back Camera' }, { deviceId: 'ultra', label: 'Back Ultra Wide Camera' }]
@@ -1709,6 +1710,8 @@ async function natLiveOn(revive) {
     spring(1, 0, x => cc.style.filter = x > .01 ? `blur(${x * 14}px) brightness(${1 - x * .35})` : '', { k: 140, c: 22 });
     CAM.err = ''; NCAM.fails = 0; store.set('cam', true); shQuiet(1500); updLive(); syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
   } catch (e) {
+    if (og) { (NCAM.ogBad || (NCAM.ogBad = {}))[lens] = true; if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' });
+      qlog('open gate se nespustil', lens, e.message); toast('Open gate se nespustil, jede 16:9'); return natLiveOn(revive, true); }
     /* oživení po přerušení (jiná appka, Ovládací centrum, uspání): kamera ještě nemusí být volná → foťák zůstane zapnutý s rozmazaným
        posledním snímkem a hlídač to za 5 s zkusí znovu; hlášku ukáže až po několika marných pokusech */
     if (revive && (NCAM.fails = (NCAM.fails || 0) + 1) < 12) { if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' }); CAM.nat = true; CAM.live = true; CAM.switching = false; NCAM.last = 1;
@@ -5556,7 +5559,7 @@ function boot2(h) {
   $$('#fmtSeg button').forEach(b => b.onclick = () => b.dataset.f === 'half' ? setMode('HALF') : setFmt(b.dataset.f));
   if (window.QNATIVE && QNATIVE.og) { $('#ogRow').hidden = false; S.og = !!store.get('og', false); updOg();
     $$('#ogSeg button').forEach(b => b.onclick = async () => { const v = b.dataset.o === '1'; if (v === !!S.og) return; S.og = v; store.set('og', v); updOg(); buzz(4);
-      toast(v ? 'Open gate: celý senzor 4:3' : 'Video 16:9'); if (CAM.live && CAM.nat && CAM.facing !== 'user') await liveOn(); }); }
+      NCAM.ogBad = {}; NCAM.ogWarn = null; toast(v ? 'Open gate: celý senzor 4:3' : 'Video 16:9'); if (NATCAM && CAM.facing !== 'user' && (CAM.live || store.get('cam', false))) await liveOn(); }); }
   const cycleFmt = () => setFmt(FMT_ORDER[(FMT_ORDER.indexOf(S.fmt) + 1) % FMT_ORDER.length]);
   $('#fmtBadge').onclick = cycleFmt; $('#lFmtC').onclick = cycleFmt;
   $('#favBtn').onclick = toggleFav; $('#tuneBtn').onclick = () => toggleTune();
