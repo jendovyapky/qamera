@@ -105,8 +105,17 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var afLock = false
     private var lockPos: Float?
     /// pro RAW (vlastní session): stejná korekce expozice a stejná poloha čočky jako hledáček
-    var rawHints: (Float, Float?) { q.sync { ((manIso == nil && manDur == nil) ? evBias : 0, manFocus ?? (afLock ? lockPos : nil)) } }
+    var rawHints: (Float, Float?) { q.sync { ((manIso == nil && manDur == nil) ? evBias + protBias : 0, manFocus ?? (afLock ? lockPos : nil)) } }
     private var peakUntil = 0.0
+    /* chytré měření světel (fronta vq): přepálené místo senzoru = ostrá špička v histogramu kódů Apple Logu (oříznuté hodnoty nemají šum).
+       Kamera pak sama ubere expozici (po ⅓ EV, nejvýš podle ISO), web ji vrátí v obraze před filmem (P.exp = EV − bias) → střed zůstane,
+       světla dostanou rezervu a stočí je rameno filmu. Strop z histogramu zároveň nastavuje práh zebry SENZOR. */
+    static var zebCode: Float = 0.855
+    private var protBias: Float = 0 // jen na q
+    private var autoExpo = true
+    private var mtProt: Float = 0, mtStepT = 0.0, mtDownT = 0.0, mtCeil: Float = 0, mtCeilT = 0.0, mtCand: Float = 0, mtCandN = 0, mtLogT = 0.0, mtClip: Float = 0
+    // bílá: kamera vyvažuje automaticky, web dostane teplotu (__qCtl('awb')) a převede obraz na vyvážení filmu (jako lab)
+    private var awbLast: Float = 0
     private var ctlActive = false
     var peakNow: Float { (manFocus != nil && (ctlActive || CACurrentMediaTime() < peakUntil)) ? 1 : 0 }
     private var isoTitles: [Float] = []
@@ -329,6 +338,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 if self.manIso != nil || self.manDur != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyExposure() } }
                 if self.manFocus != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyFocus() } }
                 self.afLock = false; self.lockPos = nil
+                self.protBias = 0; self.vq.async { self.mtProt = 0; self.mtCandN = 0; self.awbLast = 0 }
                 self.q.asyncAfter(deadline: .now() + 0.3) { self.applyBias() }
                 if self.wantAudio { self.applyAudio() }
                 Ladeni.log("kamera barvy \(dev.localizedName): " + fmt.supportedColorSpaces.map { String($0.rawValue) }.joined(separator: ",") + " (3 = Apple Log, 4 = nejspíš Apple Log 2)")
@@ -436,6 +446,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // jen na frontě q: AUTO, nebo ruční ISO / čas (chybějící hodnota = stejná expozice jako teď)
     private func applyExposure() {
+        autoExpo = manIso == nil && manDur == nil
         guard let d = device, (try? d.lockForConfiguration()) != nil else { return }
         defer { d.unlockForConfiguration() }
         if manIso == nil && manDur == nil {
@@ -461,10 +472,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard let d = device else { return }
         guard manIso == nil, manDur == nil else { onCtl?("bias", 0); return }
         guard (try? d.lockForConfiguration()) != nil else { return }
-        let b = min(max(evBias, d.minExposureTargetBias), d.maxExposureTargetBias)
+        let b = min(max(evBias + protBias, d.minExposureTargetBias), d.maxExposureTargetBias)
         d.setExposureTargetBias(b) { [weak self] _ in self?.onCtl?("bias", Double(b)) } // až snímky jedou s novou expozicí
         d.unlockForConfiguration()
-        Ladeni.log("expozice EV kamery \(String(format: "%+.2f", Double(b)))")
+        Ladeni.log("expozice EV kamery \(String(format: "%+.2f", Double(b)))\(protBias != 0 ? String(format: " (ochrana světel %+.2f)", Double(protBias)) : "")")
     }
     /// ostření tahem po hledáčku (jako kroužek): posun polohy čočky o dv (0 = nejblíž … 1 = dálka)
     func focusBy(_ dv: Double) {
@@ -550,11 +561,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         sent += 1
         if sent % 10 == 0, let d = device { lastISO = d.iso }
+        if log, rec == nil, sent % 8 == 4, let d = device { _ = QCatch.run { self.meter(img, d) } }
+        if sent % 15 == 7, let d = device { awbReport(d) }
         if sent % 300 == 1, let d = device { // jednou za ~10 s: v jakém světle kamera jede
             var mx = [Float](repeating: 0, count: 4)
             if log, let am = CIFilter(name: "CIAreaMaximum", parameters: [kCIInputImageKey: img, kCIInputExtentKey: CIVector(cgRect: img.extent)])?.outputImage {
                 ctx.render(am, toBitmap: &mx, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: nil) }
-            Ladeni.log("snímky \(sent) max kód \(String(format: "%.3f/%.3f/%.3f", mx[0], mx[1], mx[2])) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) zoom=\(String(format: "%.2f", Double(d.videoZoomFactor))) posláno=\(framesOut) převod=\(String(format: "%.1f", pktMs)) ms")
+            Ladeni.log("snímky \(sent) max kód \(String(format: "%.3f/%.3f/%.3f", mx[0], mx[1], mx[2])) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) zoom=\(String(format: "%.2f", Double(d.videoZoomFactor))) posláno=\(framesOut) převod=\(String(format: "%.1f", pktMs)) ms awb=\(Int(awbLast))K ochrana=\(String(format: "%.2f", mtProt)) strop=\(String(format: "%.3f", mtCeil))")
         }
         if sent == 90 { CameraEngine.markOk() } // ~3 s snímků bez pádu = kamera appky v pořádku
         // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
@@ -569,6 +582,66 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         pktMs = pktMs * 0.9 + (CACurrentMediaTime() - now) * 100
         framesOut += 1
         onFrame?(pkt)
+    }
+
+    // jen na vq: histogram kódů po kanálech (1024 přihrádek ≈ 1 kód 10bit), špička u horního konce = oříznutý senzor
+    private func meter(_ img: CIImage, _ d: AVCaptureDevice) {
+        let n = 1024
+        guard let h = CIFilter(name: "CIAreaHistogram", parameters: [kCIInputImageKey: img, kCIInputExtentKey: CIVector(cgRect: img.extent), "inputScale": 1.0, "inputCount": n])?.outputImage else { return }
+        var hb = [Float](repeating: 0, count: n * 4)
+        ctx.render(h, toBitmap: &hb, rowBytes: n * 16, bounds: CGRect(x: 0, y: 0, width: n, height: 1), format: .RGBAf, colorSpace: nil)
+        var spikeC: Float = 1, clip: Float = 0, p999: Float = 0
+        for c in 0..<3 {
+            var tot: Float = 0
+            for i in 0..<n { tot += hb[i * 4 + c] }
+            guard tot > 0 else { continue }
+            func f(_ i: Int) -> Float { hb[max(0, min(n - 1, i)) * 4 + c] / tot }
+            var top = 0
+            for i in stride(from: n - 1, through: 1, by: -1) where f(i) >= 2e-5 { top = i; break }
+            var acc: Float = 0, p = 0
+            for i in stride(from: n - 1, through: 1, by: -1) { acc += f(i); if acc >= 0.001 { p = i; break } }
+            p999 = max(p999, (Float(p) + 0.5) / Float(n))
+            guard top > 600 else { continue }
+            var s = top
+            for i in (top - 3)...top where f(i) > f(s) { s = i }
+            var base: Float = 0
+            for i in (s - 14)...(s - 5) { base = max(base, f(i)) }
+            var above: Float = 0
+            if s + 2 < n { for i in (s + 2)..<n { above += f(i) } }
+            if f(s) >= 3e-4, f(s) >= 6 * base + 2e-5, above < 0.15 * f(s) { spikeC = min(spikeC, (Float(s) + 0.5) / Float(n)); clip = max(clip, f(s - 1) + f(s) + f(s + 1) + above) }
+        }
+        let now = CACurrentMediaTime()
+        var spike = false
+        if spikeC < 1 { // strop musí sedět 2× po sobě (oříznutí je pevné, světlá plocha se s expozicí posouvá)
+            if abs(spikeC - mtCand) <= 0.003 { mtCandN += 1 } else { mtCand = spikeC; mtCandN = 1 }
+            if mtCandN >= 2 { spike = true; mtCeil = spikeC; mtCeilT = now; mtClip = clip }
+        } else { mtCandN = 0 }
+        Self.zebCode = (mtCeil > 0 && now - mtCeilT < 3) ? mtCeil - 0.02 : 0.855
+        guard autoExpo else { if mtProt != 0 { mtProt = 0; q.async { self.protBias = 0 } }; return }
+        let isoU = d.iso * exp2(-mtProt) // ISO bez ochrany: v šeru nechránit (šum by vytáhl víc, než světla získají)
+        let lim: Float = isoU <= 320 ? -2 : isoU <= 1000 ? -1 : 0
+        var np = mtProt
+        if mtProt < lim - 0.01 { np = min(0, mtProt + 1.0 / 3) }
+        else if spike, clip > 0.0015, mtProt > lim + 0.01, now - mtStepT > 0.5 { np = max(lim, mtProt - 1.0 / 3); mtDownT = now }
+        else if !spike, mtProt < 0, now - mtStepT > 1.2, now - mtDownT > 3, p999 < (mtCeil > 0 ? mtCeil : 0.86) - 0.06 { np = min(0, mtProt + 1.0 / 3) }
+        if abs(np - mtProt) > 0.01 {
+            mtProt = abs(np) < 0.01 ? 0 : np; mtStepT = now; let v = mtProt
+            Ladeni.log("světla: ochrana \(String(format: "%+.2f", Double(v))) EV · strop \(String(format: "%.3f", Double(mtCeil))) přepal \(String(format: "%.2f", Double(clip * 100))) % p99,9 \(String(format: "%.3f", Double(p999))) iso=\(Int(d.iso))")
+            q.async { self.protBias = v; self.applyBias() }
+        } else if spike, now - mtLogT > 10 {
+            mtLogT = now
+            Ladeni.log("světla: strop kódu \(String(format: "%.3f", Double(spikeC))) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) přepal \(String(format: "%.2f", Double(clip * 100))) %")
+        }
+    }
+    // jen na vq: teplota, na kterou kamera vyvážila bílou (AWB) → web (vyvážení filmu se počítá tam, i pro pozdější změnu filmu v editoru)
+    private func awbReport(_ d: AVCaptureDevice) {
+        var tt = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: 0, tint: 0)
+        if QCatch.run({ tt = d.temperatureAndTintValues(for: d.deviceWhiteBalanceGains) }) != nil { return }
+        guard tt.temperature.isFinite, tt.temperature > 0 else { return }
+        let t = max(1800, min(12000, tt.temperature))
+        if awbLast > 0 && abs(1e6 / t - 1e6 / awbLast) < 4 { return }
+        awbLast = t
+        onCtl?("awb", "[\(Int(t.rounded())), \(String(format: "%.1f", tt.tint.isFinite ? tt.tint : 0))]")
     }
 
     // pojistka proti pádu: když appka spadne během startu kamery, příští spuštění jede postaru (kamera z WebKitu) – do dalšího buildu

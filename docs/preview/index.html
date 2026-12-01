@@ -1750,6 +1750,7 @@ window.__qCtl = (k, v) => {
     if (Math.abs(s - (B.str ?? 1)) < .005) delete o.str; else o.str = s; store.set('camSet', CAMSET); updTune(); if ($('#filmSheet').classList.contains('tune')) renderCamTune(); ctlHud('SÍLA FILMU ' + Math.round(s * 100) + ' %', 'sliders'); }
   else if (k === 'focus') { NCAM.mf = +v; hud('raw', [v ? 'OSTŘENÍ ' + (v < 34 ? 'BLÍZKO' : v < 75 ? 'STŘED' : 'DÁLKA') : 'OSTŘENÍ AF', v ? (v - 1) / 99 : 1, 'camera']); clearTimeout(window.__qEvT); window.__qEvT = setTimeout(() => hud(null), 1100); }
   else if (k === 'bias') { NCAM.bias = +v || 0; }
+  else if (k === 'awb') { if (Array.isArray(v) && v[0] > 0) NCAM.awb = [+v[0], +v[1] || 0]; }
   else if (k === 'aflock') { const f = $('#focus'); if (f) f.classList.toggle('lock', !!+v); if (+v) buzz(10); }
   else if (k === 'iso') { NCAM.iso = +v; ctlHud(v ? 'ISO ' + v : 'ISO AUTO', 'sun'); }
   else if (k === 'dur') { NCAM.dur = +v; ctlHud(v ? 'ČAS ' + durTxt(+v) : 'ČAS AUTO', 'clock'); }
@@ -2312,8 +2313,8 @@ class Engine {
     gl.uniform1f(u.uNV, nv ? 1 : 0); gl.uniform1f(u.uUmF, o.pxum ? o.pxum * gH : 36000 * fk * gH / Math.max(gW, gH)); gl.uniform4f(u.uNH, nh[0], nh[1], nh[2], nh[3]);
     gl.uniform1f(u.uHE, this.hasE ? 4 : 2); gl.uniform1f(u.uDirA, nv ? k : 0); if (nv) gl.uniform1f(u.uHal, P.hal * k);
     gl.uniform1f(u.uGrain, g3 ? 0 : P.grain * vm.grain * G.a * (g2 ? (.74 + .16 * isoK) * (gNeg ? .7 : .85) : .6 + .4 * isoK) * k * latG / Math.sqrt(fk)); gl.uniform1f(u.uGFreq, 560 / (P.gsize * vm.gsize) * G.f / (g2 ? .86 + .24 * isoK : .72 + .38 * isoK) * fk);
-    const lt = LFS[P.lf], lw = f.bw || [.2126, .7152, .0722], ln = lt ? lt[0] * lw[0] + lt[1] * lw[1] + lt[2] * lw[2] : 1;
-    gl.uniform3fv(u.uLF, lt ? lt.map(x => x / ln) : [1, 1, 1]); gl.uniform1f(u.uPol, P.lf === 'POL' ? 1 : 0); gl.uniform1f(u.uLat, nx); gl.uniform1f(u.uHR, 1 / fk); gl.uniform1f(u.uGV, P.gv || 2); gl.uniform1f(u.uEst, !this.hasE && (P.hv || 1) >= 2 ? 1 : 0); gl.uniform1f(u.uApl, clamp(+P.apl || 0, -1, 1)); gl.uniform1f(u.uHV, P.hv || 1); gl.uniform1f(u.uFBlur, P.ffmt === 'half' ? .55 : 0); // hv 2: odhad světel z 8bit obrazu (hledáček, JPEG) je slabší – bílý monitor / papír není lampa
+    const lt = LFS[P.lf], lw = f.bw || [.2126, .7152, .0722], wg = wbGain(P), lv = (lt || [1, 1, 1]).map((x, i) => x * (wg ? wg[i] : 1)), ln = lv[0] * lw[0] + lv[1] * lw[1] + lv[2] * lw[2]; // filtr × bílá podle filmu, srovnané na stejný jas
+    gl.uniform3fv(u.uLF, lt || wg ? lv.map(x => x / ln) : [1, 1, 1]); gl.uniform1f(u.uPol, P.lf === 'POL' ? 1 : 0); gl.uniform1f(u.uLat, nx); gl.uniform1f(u.uHR, 1 / fk); gl.uniform1f(u.uGV, P.gv || 2); gl.uniform1f(u.uEst, !this.hasE && (P.hv || 1) >= 2 ? 1 : 0); gl.uniform1f(u.uApl, clamp(+P.apl || 0, -1, 1)); gl.uniform1f(u.uHV, P.hv || 1); gl.uniform1f(u.uFBlur, P.ffmt === 'half' ? .55 : 0); // hv 2: odhad světel z 8bit obrazu (hledáček, JPEG) je slabší – bílý monitor / papír není lampa
     gl.uniform1f(u.uSeed, o.seed != null ? o.seed : 7); gl.uniform1f(u.uGSharp, G.sh); gl.uniform1f(u.uGChroma, G.ch); gl.uniform1f(u.uGClump, G.cl); gl.uniform1f(u.uGMot, G.mot);
     gl.uniform1f(u.uVig, P.vig * k); gl.uniform1f(u.uFade, P.fade); gl.uniform1f(u.uSharp, P.sharp); gl.uniform1f(u.uShad, P.shad || 0); gl.uniform1f(u.uHil, P.hil || 0);
     gl.uniform1f(u.uChar, P.chr ?? f.chr ?? .6); gl.uniform3fv(u.uBW, f.bw || [0, 0, 0]); gl.uniform3fv(u.uBTone, f.tone || [1, 1, 1]); gl.uniform1f(u.uBToe, f.toe || 0);
@@ -2760,12 +2761,25 @@ function camParams() {
   const P = S.camRecipe ? Object.assign(DEF(), JSON.parse(JSON.stringify(S.camRecipe))) : DEF(); P.film = S.film; P.exp = S.ev - (CAM.nat ? NCAM.bias || 0 : 0); const k = pushK(); // kamera appky: EV je skutečná expozice kamery, v obraze jen zbytek (ruční ISO / čas → celé EV v obraze)
   if (!S.camRecipe) applyMyDef(P); const cs = camSetOf(S.film); if (cs) Object.assign(P, cs);
   P.ffmt = S.fmt === 'half' ? 'half' : S.fmt === '66' ? '66' : S.fmt === '67' ? '67' : '35'; // formát foťáku = velikost políčka filmu (zrno, halation)
+  if (CAM.live && CAM.nat && CAM.nlog && NCAM.awb) P.awb = NCAM.awb.slice(0, 2); // bílá kamery appky → shader převede na vyvážení filmu (wbGain)
   if (CAM.live && CAM.nat && CAM.nlog) delete P.apl; // kamera appky v logu = světlo scény → rovnou film (poctivá simulace, žádné přibarvení navrch)
   else if (CAM.live && APLCAM) P.apl = APLK; // obraz z kamery iPhonu = zpracovaný Applem → napůl zpět ke scéně (shader aplInv)
   if (k) { P.con += .16 * k; P.grain *= 1 + .5 * Math.max(k, 0) - .22 * Math.max(-k, 0); P.gsize *= 1 + .15 * Math.max(k, 0); P.sat += .05 * k; P.fade += .07 * Math.max(-k, 0); P.hal *= 1 + .18 * Math.max(k, 0); }
   return P;
 }
 /* filtry na objektiv (propustnost R,G,B; POL = polarizační), formát negativu (k = úhlopříčka vůči 35 mm → zrno, halation), expozice negativu */
+/* bílá podle filmu: kamera appky vyvažuje bílou automaticky (P.awb = teplota z AWB), film má pevné vyvážení (denní 5500 K, filmy T 3200 K)
+   → obraz se převede na vyvážení filmu a barevný negativ pak lab srovná jen zčásti (LABK v mired), diapozitiv a ČB vůbec. Odstín (tint) zůstává z AWB.
+   Bez P.awb (staré fotky, kamera z WebKitu, import) beze změny; při změně filmu v editoru se přepočítá. */
+const LABK = .75, SLIDES = ['KC64', 'EC100', 'PV100', 'VEL'];
+function planckRgb(T) { T = clamp(T, 1700, 20000); const t = 1e3 / T, x = T <= 4000 ? -.2661239 * t ** 3 - .2343589 * t * t + .8776956 * t + .17991 : -3.0258469 * t ** 3 + 2.1070379 * t * t + .2226347 * t + .24039;
+  const y = T <= 2222 ? -1.1063814 * x ** 3 - 1.3481102 * x * x + 2.18555832 * x - .20219683 : T <= 4000 ? -.9549476 * x ** 3 - 1.37418593 * x * x + 2.09137015 * x - .16748867 : 3.081758 * x ** 3 - 5.8733867 * x * x + 3.75112997 * x - .37001483;
+  const X = x / y, Z = (1 - x - y) / y; return [3.2406 * X - 1.5372 - .4986 * Z, -.9689 * X + 1.8758 + .0415 * Z, .0557 * X - .204 + 1.057 * Z]; }
+function filmWB(f) { for (let i = 0; i < 3 && f && f.base && FILM[f.base] && FILM[f.base] !== f; i++) f = FILM[f.base];
+  if (!f || f.ir) return null; return [/\dT$/.test(f.code) ? 3200 : 5500, f.bw || SLIDES.includes(f.code) ? 0 : LABK]; }
+function wbGain(P) { const a = P.awb, f = FILM[P.film]; if (!a || !(a[0] > 0) || !f || P.film === 'NONE') return null; const w = filmWB(f); if (!w) return null;
+  const ma = 1e6 / a[0], mf = 1e6 / w[0], p = planckRgb(a[0]), q = planckRgb(1e6 / (mf + w[1] * (ma - mf)));
+  return [0, 1, 2].map(i => clamp(p[i] / q[i], .3, 3)); }
 const LFS = { Y: [1, .93, .38], O: [1, .62, .14], R: [1, .16, .03], G: [.42, 1, .38], '81A': [1, .95, .86], '82A': [.9, .96, 1], '85': [1, .83, .55], '80': [.62, .8, 1], POL: null };
 const FFMT = { half: { l: 'HALF', k: .71 }, '35': { l: '35', k: 1 }, '645': { l: '645', k: 1.63 }, '66': { l: '6×6', k: 1.84 }, '67': { l: '6×7', k: 2.08 }, '45': { l: '4×5', k: 3.8 } };
 const LFD = { '': 'Bez filtru', Y: 'Žlutý: tmavší nebe, výraznější mraky', O: 'Oranžový: silnější nebe, hladší pleť', R: 'Červený: skoro černé nebe, bílé mraky', G: 'Zelený: světlé listí, tmavší pleť',

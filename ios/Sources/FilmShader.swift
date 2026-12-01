@@ -162,9 +162,10 @@ final class FilmShader {
         // zebra „senzor“: maska kódů Apple Logu nad stropem senzoru ((kód − 0,855)·60 po kanálech), stejná geometrie jako zdroj
         var zbT: MTLTexture?
         if log, let zi = Self.idx["uZeb"], base[zi] > 0.5, base[zi] < 1.5 {
+            let zb0 = CGFloat(-60 * CameraEngine.zebCode) // práh = strop senzoru z histogramu (CameraEngine.meter), jinak 0,855
             var z = img.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 60, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 60, z: 0, w: 0),
                                                                      "inputBVector": CIVector(x: 0, y: 0, z: 60, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-                                                                     "inputBiasVector": CIVector(x: -51.3, y: -51.3, z: -51.3, w: 0)])
+                                                                     "inputBiasVector": CIVector(x: zb0, y: zb0, z: zb0, w: 0)])
             z = z.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
             if k < 0.999 { z = z.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
             z = z.clampedToExtent().cropped(to: r)
