@@ -1447,7 +1447,8 @@ const RFILMS = [
   { code: 'RING', base: 'G200P', sub: 'recept · jantarové světlo', desc: 'Recept nad G200P: jantarové střední tóny, hlubší a kontrastnější obraz, tlumená modrá. Pro žárovky, cihlu, tmavé pozadí.', c: ['#e8a24a', '#5a2a1c', '#b8322c'],
     look: { exp: -.2, con: .2, temp: .2, grade: { sh: [3.4, .2], mid: [.6, .4], hi: [.5, .15] }, hsl: { 0: [0, .2, 0], 1: [0, .1, -.05], 5: [0, -.4, 0] } } },
   { code: 'PRACH', base: 'P400', sub: 'recept · tlumený den', desc: 'Recept nad P400: méně sytý, lehce vybledlý, krémová světla, tlumená zeleň a modrá.', c: ['#efe2c4', '#8a8a6a', '#6b6a74'],
-    look: { con: -.1, sat: -.25, fade: .15, temp: .08, grade: { sh: [0, 0], mid: [0, 0], hi: [.9, .25] }, hsl: { 3: [0, -.3, 0], 5: [0, -.3, 0] } } },
+    look: { con: -.1, sat: -.25, fade: .15, temp: .08, grade: { sh: [0, 0], mid: [0, 0], hi: [.9, .25] }, hsl: { 3: [0, -.3, 0], 5: [0, -.3, 0] } } },  { code: 'REMBR', base: 'P400', sub: 'recept · šero', desc: 'Recept nad P400: tmavší obraz s hlubokými stíny a měkkými světly, tlumené teplé barvy, pleť do zlata, modré k fialové. Na portréty a interiéry.', c: ['#d9b27a', '#2a2420', '#3b4a8c'],
+    look: { exp: -.5, con: -.05, sat: -.15, hsl: { 0: [.04, .1, -.05], 1: [.18, -.05, -.05], 2: [.06, -.125, 0], 4: [.3, 0, -.1], 5: [.2, .225, -.125], 6: [0, .075, 0] } } },
 ];
 RFILMS.forEach(r => { const f = Object.assign(JSON.parse(JSON.stringify(FILM[r.base])), r, { rc: 1, fav: undefined }); delete f.v2; FILMS.push(f); FILM[r.code] = f; });
 function applyLook(P, f, k) { const L = f && f.look; if (!L || !k) return P;
@@ -1460,7 +1461,7 @@ let FAV = store.get('fav', []);
 let HIDDEN = store.get('hiddenFilms', []);
 /* DEV (dev.qamera.pages.dev a appka): ve výběru jen sada, kterou Honza vybral 15. 11. – z každé skupiny skoro stejných filmů jeden
    (změřená ΔE mezi všemi filmy, nic v sadě není blíž než 2,4) + 4 nové černobílé. Ostatní filmy mají definice dál (uložené fotky se vykreslí) */
-const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
+const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH', 'REMBR'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
 const devOut = f => DEVHIDE && !f.own && !f.scan && f.code !== 'NONE' && !DEVSET.includes(f.code);
 const filmsOrdered = () => { let vis = FILMS.filter(f => (!HIDDEN.includes(f.code) && !devOut(f)) || f.code === S.film || (S.P && f.code === S.P.film));
   if (DEVHIDE) { const ix = f => { const i = DEVSET.indexOf(f.code); return i < 0 ? (f.code === 'NONE' ? 999 : -1) : i; }; vis = vis.slice().sort((a, b) => ix(a) - ix(b)); return [...vis.filter(f => FAV.includes(f.code)), ...vis.filter(f => !FAV.includes(f.code))]; }
@@ -1642,7 +1643,7 @@ function natVf() {
   /* hodnoty filmového shaderu (stejné jako pro web) – ~10× za s, poslat jen při změně; nastavení, které Metal neumí → web kreslí sám */
   const now = performance.now();
   if (ok && CAM.nat && now - (NCAM.uniT || 0) > 100) { NCAM.uniT = now; const U = clipUni(camParams(), camE && camE.st, pw, ph, S.zoom);
-    NCAM.uniOk = !!U; if (U) { U.u.uZeb = +S.zebra || 0; const k2 = JSON.stringify(U); if (k2 !== NCAM.uniKey) { NCAM.uniKey = k2; natPost(Object.assign({ kind: 'ncam', op: 'uni' }, U)); } } }
+    NCAM.uniOk = !!U; if (U) { U.u.uZeb = +S.zebra || 0; U.bw = NCAM.bias || 0; const k2 = JSON.stringify(U); if (k2 !== NCAM.uniKey) { NCAM.uniKey = k2; natPost(Object.assign({ kind: 'ncam', op: 'uni' }, U)); } } }
   const want = ok && NCAM.uniOk !== false && ((CAM.nat && CAM.live && CAM.nlog) || (NCAM.mvf && CAM.switching)); // při přepínání objektivu / RAW drží appka poslední snímek rozmazaný
   const st = { on: want, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), pw, ph, r: 22, mir: CAM.facing === 'user', zoom: +(S.zoom || 1).toFixed(3), blur: !!CAM.switching };
   const k = JSON.stringify(st); if (k !== NCAM.vfKey) { NCAM.vfKey = k; NCAM.vfOn = want; natPost(Object.assign({ kind: 'ncam', op: 'vf' }, st)); }
@@ -1678,20 +1679,20 @@ function natTrack(info) { const st = { zoom: 1 };
     stop() {} }; }
 function natStream() {
   return new Promise((res, rej) => {
-    const ac = new AbortController(); NCAM.ctrl = ac; let first = true, got = false, decoding = false, pend = null, tries = 0;
+    const ac = new AbortController(); NCAM.ctrl = ac; let first = true, got = false, decoding = false, pend = null, pendEb = null, tries = 0;
     const nv = CAM.nv, td = new TextDecoder();
-    const show = async jpg => { if (decoding) { pend = jpg; return; } decoding = true;
-      try { let j = jpg; while (j && !ac.signal.aborted) { pend = null; const bm = await createImageBitmap(new Blob([j], { type: 'image/jpeg' }));
+    const show = async (jpg, eb) => { if (decoding) { pend = jpg; pendEb = eb; return; } decoding = true;
+      try { let j = jpg, je = eb; while (j && !ac.signal.aborted) { pend = null; const bm = await createImageBitmap(new Blob([j], { type: 'image/jpeg' }));
           if (ac.signal.aborted) { bm.close(); break; }
           if (nv.width !== bm.width || nv.height !== bm.height) { nv.width = bm.width; nv.height = bm.height; }
-          nv.getContext('2d').drawImage(bm, 0, 0); bm.close(); nv.videoWidth = nv.width; nv.videoHeight = nv.height; nv.readyState = 4; NCAM.last = performance.now();
-          if (first) { first = false; res(); } j = pend; } } catch {} decoding = false; };
+          nv.getContext('2d').drawImage(bm, 0, 0); bm.close(); nv.videoWidth = nv.width; nv.videoHeight = nv.height; nv.readyState = 4; NCAM.last = performance.now(); NCAM.eb = typeof je === 'number' ? je : null;
+          if (first) { first = false; res(); } j = pend; je = pendEb; } } catch {} decoding = false; };
     const open = () => fetch('/__live', { signal: ac.signal, cache: 'no-store' }).then(async r => { const rd = r.body.getReader(); let buf = new Uint8Array(0);
       for (;;) { const { value, done } = await rd.read(); if (done) break;
         if (buf.length) { const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb; } else buf = value;
         while (buf.length >= 6) { const n = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0; if (buf.length < 4 + n) break;
           const ml = (buf[4] << 8) | buf[5]; let meta = null; try { meta = JSON.parse(td.decode(buf.subarray(6, 6 + ml))); } catch {}
-          const jpg = buf.slice(6 + ml, 4 + n); buf = buf.subarray(4 + n); if (meta) CAM.nlog = !!meta.log; got = true; show(jpg); } }
+          const jpg = buf.slice(6 + ml, 4 + n); buf = buf.subarray(4 + n); if (meta) CAM.nlog = !!meta.log; got = true; show(jpg, meta && meta.eb); } }
       throw new Error('stream skončil'); })
       .catch(e => { if (ac.signal.aborted) return; if (first && !got && ++tries > 14) { rej(e); return; } setTimeout(() => { if (!ac.signal.aborted && CAM.nat) open(); }, 300); }); // spojení spadlo (uspání, nový server) → znovu
     open(); setTimeout(() => { if (first) { ac.abort(); rej(new Error('kamera neposílá obraz')); } }, 6000);
@@ -2757,6 +2758,8 @@ let camE, camRaf = 0, camT0 = performance.now(), capturing = null, miniEyes, cam
 /* push/pull: ISO nad citlivostí filmu = tlačený film (víc kontrastu a grainu), pod ní = pull (měkčí) */
 function pushK() { const iso = ISO_STOPS[S.isoIdx]; return iso === 'A' ? 0 : clamp(Math.log2(+iso / FILM[S.film].iso), -3, 3); }
 const APLCAM = !!window.QNATIVE || /iPhone|iPad/.test(navigator.userAgent), APLK = .5; // hledáček +0,5 zpět ke scéně, RAW a klip −0,5 k iPhonu → potkají se uprostřed
+// hledáček kreslený webem z kamery appky: kamera ještě dojíždí na novou expozici (EV, ochrana světel, ruční ISO) → dorovnat jas snímku po snímcích
+function liveP() { const P = camParams(); if (CAM.nat && typeof NCAM.eb === 'number') P.exp += Math.max(-6, Math.min(6, (NCAM.bias || 0) - NCAM.eb)); return P; }
 function camParams() {
   const P = S.camRecipe ? Object.assign(DEF(), JSON.parse(JSON.stringify(S.camRecipe))) : DEF(); P.film = S.film; P.exp = S.ev - (CAM.nat ? NCAM.bias || 0 : 0); const k = pushK(); // kamera appky: EV je skutečná expozice kamery, v obraze jen zbytek (ruční ISO / čas → celé EV v obraze)
   if (!S.camRecipe) applyMyDef(P); const cs = camSetOf(S.film); if (cs) Object.assign(P, cs);
@@ -3115,7 +3118,7 @@ function startCam() {
     camE.size(Math.round(vf.clientWidth * dpr), Math.round(vf.clientHeight * dpr));
     if (fresh) { const st = camE.st; camE.setSource(LIVE.canvas); if (++camN % 30) camE.st = st; } // statistiky pro vlastní filmy jen občas
     const mv = window.QNATIVE && QNATIVE.mvf ? natVf() : false; // hledáček kreslí appka v Metalu → web nekreslí
-    if (!mv) camE.render(camParams(), { time: LOWMO ? null : t, zoom: S.zoom, iso: camIso(), zebra: S.zebra });
+    if (!mv) camE.render(liveP(), { time: LOWMO ? null : t, zoom: S.zoom, iso: camIso(), zebra: S.zebra });
     tickMascots(now);
   };
   camRaf = requestAnimationFrame(loop);
@@ -3553,7 +3556,7 @@ function finishCapture(src0, x) {
     if (!S.dblFirst) { S.dblFirst = src; showGhost(src); updFmt(); blink(); toast('První expozice hotová, vyfoť druhou přes ni'); return; }
     const a = S.dblFirst, c = mk(a.width, a.height), g = c.getContext('2d'); g.drawImage(a, 0, 0); g.globalCompositeOperation = 'screen'; g.drawImage(src, 0, 0, a.width, a.height); src = c; S.dblFirst = null; showGhost(null); updFmt();
   }
-  const P = camParams(); if (S.flash === 2) P.vflash = .85; if (x) { if (x.nat) delete P.apl; else P.apl = -APLK; } // RAW vedle kamery z WebKitu: napůl k vzhledu iPhonu; s kamerou appky je hledáček i RAW světlo scény → bez převodu
+  const P = liveP(); if (S.flash === 2) P.vflash = .85; if (x) { if (x.nat) delete P.apl; else P.apl = -APLK; } // RAW vedle kamery z WebKitu: napůl k vzhledu iPhonu; s kamerou appky je hledáček i RAW světlo scény → bez převodu
   if (S.dispo) { const sh = { id: uid(), src, P, date: new Date(), roll: 'active' }; S.dispo.shots.push(sh); dbPutShot(sh); blink(); updDispo(); return; }
   const fl = $('#flash');
   if (S.flash || +fl.style.opacity > 0) spring(+fl.style.opacity || 1, 0, v => fl.style.opacity = v * .9, { k: 60, c: 14 });

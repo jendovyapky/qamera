@@ -81,19 +81,20 @@ final class MetalViewfinder: UIView {
         guard let fs else { return }
         rq.async {
             fs.configure(m)
-            self.lock.lock(); self.hasUni = fs.ready; self.lock.unlock()
+            self.lock.lock(); self.hasUni = fs.ready; self.bw = Float((m["bw"] as? Double) ?? 0); self.lock.unlock()
         }
     }
 
     // MARK: snímky (fronta kamery)
 
     /// src = snímek z kamery appky (kódy Apple Logu, na výšku); vrací hned, kreslí se na vlastní frontě (když nestíhá, snímek vypadne)
-    func frame(_ src: CIImage, log: Bool, peak: Float = 0) {
+    private var bw: Float = 0 // EV kamery, se kterým web spočítal uExp
+    func frame(_ src: CIImage, log: Bool, peak: Float = 0, eb: Float = 0) {
         guard log, let fs else { return }
         lock.lock()
         guard on, hasUni, !busy, px.width > 2 else { lock.unlock(); return }
         busy = true
-        let mir = mirror, z = zoom
+        let mir = mirror, z = zoom, adj = max(-6, min(6, bw - eb))
         lock.unlock()
         rq.async {
             let tS = CACurrentMediaTime()
@@ -101,7 +102,7 @@ final class MetalViewfinder: UIView {
             var fail: String?
             let exc = QCatch.run {
                 guard let drawable = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: peak > 0 ? 2160 : 1280, out: drawable.texture, cb: cb) }
+                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: peak > 0 ? 2160 : 1280, out: drawable.texture, cb: cb, expAdj: adj) }
                 catch { fail = error.localizedDescription; return }
                 cb.present(drawable)
                 cb.commit()

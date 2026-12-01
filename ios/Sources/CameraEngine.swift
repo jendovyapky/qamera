@@ -113,6 +113,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     static var zebCode: Float = 0.855
     private var protBias: Float = 0 // jen na q
     private var autoExpo = true
+    // skutečný jas snímku proti „neutrální“ expozici v EV (jen vq čte, q zapisuje cíl): web / Metal ho vrací v obraze → bez skoku při změně EV, ochrany nebo ručního ISO
+    private var ebFrom: Float = 0, ebTo: Float = 0, ebT = 0.0, ebSm: Float = 0, aeNeutral = 0.0, semiT = 0.0, mtLim: Float = -2
+    private(set) var ebNow: Float = 0
     private var mtProt: Float = 0, mtStepT = 0.0, mtDownT = 0.0, mtCeil: Float = 0, mtCeilT = 0.0, mtCand: Float = 0, mtCandN = 0, mtLogT = 0.0, mtClip: Float = 0
     // bílá: kamera vyvažuje automaticky, web dostane teplotu (__qCtl('awb')) a převede obraz na vyvážení filmu (jako lab)
     private var awbLast: Float = 0
@@ -456,15 +459,45 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard d.isExposureModeSupported(.custom) else { return }
         let f = d.activeFormat
         let maxDur = min(f.maxExposureDuration.seconds, 1.0 / 30) // hledáček jede 30 snímků/s → nejdelší čas 1/30
-        let curIso = Double(d.iso), curDur = max(d.exposureDuration.seconds, 1e-6), ev = curIso * curDur
+        let curIso = Double(d.iso), curDur = max(d.exposureDuration.seconds, 1e-6), ev = aeNeutral > 0 ? aeNeutral : curIso * curDur
+        if d.exposureTargetBias != 0 { d.setExposureTargetBias(0, completionHandler: nil) } // v ručním EV jen v obraze; offset pak měří proti neutrální
         var dur = manDur ?? (manIso.map { ev / Double($0) } ?? curDur)
         dur = min(max(dur, f.minExposureDuration.seconds), maxDur)
         var iso = Double(manIso ?? Float(ev / dur))
         iso = min(max(iso, Double(f.minISO)), Double(f.maxISO))
         d.setExposureModeCustom(duration: CMTime(seconds: dur, preferredTimescale: 1_000_000), iso: Float(iso), completionHandler: nil)
-        Ladeni.log("expozice ručně iso=\(Int(iso)) čas=1/\(Int((1 / dur).rounded()))")
+        Ladeni.log("expozice ručně iso=\(Int(iso)) čas=1/\(Int((1 / dur).rounded())) (neutrální \(String(format: "%.4f", ev)), \(manIso != nil && manDur != nil ? "obojí ručně" : manIso != nil ? "čas dorovnává" : "ISO dorovnává"))")
         onCtl?("expo", "[\(Int(iso.rounded())), \(dur)]")
         onCtl?("bias", 0) // ruční ISO / čas: EV zůstává jen v obraze
+    }
+    // jen na vq, každý snímek: o kolik EV je snímek světlejší než neutrální expozice
+    private func effBias(_ d: AVCaptureDevice) -> Float {
+        let off = d.exposureTargetOffset // kolik je měřená expozice nad cílem (cíl = neutrální + bias)
+        guard off.isFinite else { return ebNow }
+        let now = CACurrentMediaTime()
+        if !autoExpo {
+            if manIso != nil && manDur != nil { ebSm = 0 } // obojí ručně = skutečný jas, EV jen v obraze
+            else { ebSm += (max(-6, min(6, off)) - ebSm) * 0.35 } // jedno ručně: zbytek, který automatika nedorovná (čas max 1/30 s, rozsah ISO), vrátí obraz
+            ebNow = ebSm
+            if (manIso == nil) != (manDur == nil), abs(off) > 0.2, now - semiT > 0.3 { semiT = now; q.async { self.semiStep(off) } }
+            return ebNow
+        }
+        let lo = min(ebFrom, ebTo), hi = max(ebFrom, ebTo)
+        ebNow = (now - ebT < 2.5 && hi - lo > 0.01) ? min(hi, max(lo, ebTo + off)) : ebTo
+        if sent % 10 == 3, abs(off) < 0.25 { aeNeutral = Double(d.iso) * d.exposureDuration.seconds / Double(exp2(ebTo + off)) }
+        ebSm = ebNow
+        return ebNow
+    }
+    // jen q: ruční ISO → čas průběžně dorovná automatika (a naopak), plynule po krocích
+    private func semiStep(_ off: Float) {
+        guard let d = device, (manIso == nil) != (manDur == nil), d.exposureMode == .custom, (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        let f = d.activeFormat, maxDur = min(f.maxExposureDuration.seconds, 1.0 / 30), k = Double(exp2(-off * 0.7))
+        var dur = d.exposureDuration.seconds, iso = Double(d.iso)
+        if manIso != nil { dur = min(max(dur * k, f.minExposureDuration.seconds), maxDur) } else { iso = min(max(iso * k, Double(f.minISO)), Double(f.maxISO)) }
+        guard abs(dur / d.exposureDuration.seconds - 1) > 0.02 || abs(iso / Double(d.iso) - 1) > 0.02 else { return }
+        d.setExposureModeCustom(duration: CMTime(seconds: dur, preferredTimescale: 1_000_000), iso: Float(iso), completionHandler: nil)
+        onCtl?("expo", "[\(Int(iso.rounded())), \(dur)]")
     }
     func setBias(_ ev: Double) { q.async { let v = Float(ev); guard v != self.evBias else { return }; self.evBias = v; self.applyBias() } }
     // jen na frontě q
@@ -473,6 +506,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard manIso == nil, manDur == nil else { onCtl?("bias", 0); return }
         guard (try? d.lockForConfiguration()) != nil else { return }
         let b = min(max(evBias + protBias, d.minExposureTargetBias), d.maxExposureTargetBias)
+        if abs(b - ebTo) > 0.001 { ebFrom = ebNow; ebTo = b; ebT = CACurrentMediaTime() } // přechod: kamera dojíždí postupně, obraz se dorovná po snímcích
         d.setExposureTargetBias(b) { [weak self] _ in self?.onCtl?("bias", Double(b)) } // až snímky jedou s novou expozicí
         d.unlockForConfiguration()
         Ladeni.log("expozice EV kamery \(String(format: "%+.2f", Double(b)))\(protBias != 0 ? String(format: " (ochrana světel %+.2f)", Double(protBias)) : "")")
@@ -571,8 +605,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         if sent == 90 { CameraEngine.markOk() } // ~3 s snímků bez pádu = kamera appky v pořádku
         // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
+        if let d = device { _ = effBias(d) }
         let mv = MetalViewfinder.current
-        mv?.frame(img, log: log, peak: peakNow)
+        mv?.frame(img, log: log, peak: peakNow, eb: ebNow)
         let now = CACurrentMediaTime(), minDt = (mv?.live ?? false) ? 1.0 / 8 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
@@ -619,10 +654,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         Self.zebCode = (mtCeil > 0 && now - mtCeilT < 3) ? mtCeil - 0.02 : 0.855
         guard autoExpo else { if mtProt != 0 { mtProt = 0; q.async { self.protBias = 0 } }; return }
         let isoU = d.iso * exp2(-mtProt) // ISO bez ochrany: v šeru nechránit (šum by vytáhl víc, než světla získají)
-        let lim: Float = isoU <= 320 ? -2 : isoU <= 1000 ? -1 : 0
+        if mtLim <= -2 { if isoU > 480 { mtLim = isoU > 1500 ? 0 : -1 } }
+        else if mtLim <= -1 { if isoU < 213 { mtLim = -2 } else if isoU > 1500 { mtLim = 0 } }
+        else if isoU < 667 { mtLim = isoU < 213 ? -2 : -1 }
+        let lim = mtLim
         var np = mtProt
-        if mtProt < lim - 0.01 { np = min(0, mtProt + 1.0 / 3) }
-        else if spike, clip > 0.0015, mtProt > lim + 0.01, now - mtStepT > 0.5 { np = max(lim, mtProt - 1.0 / 3); mtDownT = now }
+        if mtProt < lim - 0.01, now - mtStepT > 1.5 { np = min(0, mtProt + 1.0 / 3) }
+        else if spike, clip > 0.0015, mtProt > lim + 0.01, now - mtStepT > 0.8 { np = max(lim, mtProt - 1.0 / 3); mtDownT = now }
         else if !spike, mtProt < 0, now - mtStepT > 1.2, now - mtDownT > 3, p999 < (mtCeil > 0 ? mtCeil : 0.86) - 0.06 { np = min(0, mtProt + 1.0 / 3) }
         if abs(np - mtProt) > 0.01 {
             mtProt = abs(np) < 0.01 ? 0 : np; mtStepT = now; let v = mtProt
@@ -677,7 +715,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         var px = [UInt8](repeating: 255, count: W * H * 4)
         px.withUnsafeMutableBytes { p in ctx.render(v, toBitmap: p.baseAddress!, rowBytes: W * 4, bounds: CGRect(x: 0, y: 0, width: W, height: H), format: .RGBA8, colorSpace: nil) }
         guard let jpg = Self.jpeg(&px, w: W, h: H, q: 0.7) else { return nil }
-        let meta: [String: Any] = ["w": W, "h": H, "log": log, "lens": lens]
+        let meta: [String: Any] = ["w": W, "h": H, "log": log, "lens": lens, "eb": Double(ebNow)]
         let mj = (try? JSONSerialization.data(withJSONObject: meta)) ?? Data("{}".utf8)
         var pkt = Data()
         var n = UInt32(2 + mj.count + jpg.count).bigEndian, m = UInt16(mj.count).bigEndian

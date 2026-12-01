@@ -144,7 +144,7 @@ final class FilmShader {
 
     /// img = snímek kamery (kódy Apple Logu, když log), maxSide = zdroj zmenšit na nejvýš tolik px (hledáček 1280 jako ve webu)
     /// still = fotka (export z DNG): statické zrno a zdroj ve float → mapa světel z inverze ramene až do 0,9995
-    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer, still: Bool = false) throws {
+    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer, still: Bool = false, expAdj: Float = 0) throws {
         let e = img.extent, k = min(1, maxSide / max(e.width, e.height))
         let W = max(1, Int((e.width * k).rounded())), H = max(1, Int((e.height * k).rounded()))
         var s = img
@@ -184,6 +184,7 @@ final class FilmShader {
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: ht); b.endEncoding() }
         // hlavní shader
         var u = base
+        if expAdj != 0, let o = Self.idx["uExp"] { u[o] += expAdj } // kamera ještě dojíždí na novou expozici → dorovnat po snímcích
         let ow = Float(out.width), oh = Float(out.height), sAR = Float(W) / Float(H), dAR = ow / oh
         func set(_ n: String, _ v: [Float]) { if let o = Self.idx[n] { for (i, x) in v.enumerated() { u[o + i] = x } } }
         set("uZoom", [max(1, zoom)]); set("uTime", [time]); set("uStatic", [still ? 1 : 0]); set("uRes", [ow, oh])
