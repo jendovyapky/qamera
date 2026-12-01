@@ -147,6 +147,7 @@ float3 filmLog(float3 lin, float2 vUv, constant float* U, texture3d<float> lut, 
     gLgT = dot(lg, float3(0.3, 0.5, 0.2)); float3 t = clamp((lg - FLO) / (FHI - FLO), float3(0.0), float3(1.0));
     float3 o = lut3(lut, t); return uNeg > 0.5 ? skinWarm(o) : o; }
 // nv 1 – prostorové jevy v negativu (viz web)
+inline float3 shoulderF(float3 x) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x; float n = 0.55 + 0.45 * (1.0 - exp(-(m - 0.55) / 0.45)); return x * (n / m); }
 inline float3 nLin(texture2d<float> tex, float2 uv, float L) { return unShoulder(pow(max(tex.sample(SM, uv, level(L)).rgb, float3(0.0)), float3(2.2))); }
 float3 nGb(texture2d<float> tex, float2 uv, float s, float2 tsz) { if (s < 0.3) return nLin(tex, uv, 0.0); float L = max(0.0, log2(s) + 0.4); float2 d = float2(s * 1.2) / tsz; float3 a = nLin(tex, uv, L) * 0.2;
     for (int i = 0; i < 8; i++) { float an = float(i) * 0.7854 + 0.39; a += nLin(tex, uv + float2(cos(an), sin(an)) * d, L) * 0.1; } return a; }
@@ -191,22 +192,24 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     if (uNV > 0.5) {
         float ppu = tsz0.y / (uUmF * uZoom / uCover.y);
         float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF;
+        float3 Ee = float3(exp2(uExp)), K1 = K / Ee, lu = unShoulder(lin / Ee); // jen rozdíl proti ostrému zdroji (jako web)
         float s1 = 0.94 * 9.4 * ppu, s2 = 3.3 * 9.4 * ppu;
-        if (s2 > 0.35) { float3 t = (nGb(tex, uv, s1, tsz0) * 0.6235 + nGb(tex, uv, s2, tsz0) * 0.3765) * K; lin = mix(lin, t, float3(0.78, 0.65, 0.67) * min(uStr, 1.0)); }
+        if (s2 > 0.35) lu += (nGb(tex, uv, s1, tsz0) * 0.6235 + nGb(tex, uv, s2, tsz0) * 0.3765 - nLin(tex, uv, 0.0)) * K1 * float3(0.78, 0.65, 0.67) * min(uStr, 1.0);
         if (uHal > 0.001 && uNH.r + uNH.g > 0.0) { float3 hb = float3(0.0); float2 hs = float2(hlT.get_width(), hlT.get_height());
             for (int k = 1; k <= 3; k++) { float sk = uNH.w * sqrt(float(k)), wk = k == 1 ? 0.5714 : (k == 2 ? 0.2857 : 0.1429), sh = sk * ppu * hs.y / tsz0.y, hv = 0.0;
                 float Lh = max(0.0, log2(max(sh, 1.0)) - 0.6); float2 dh = float2(sh * 1.2) / hs;
                 for (int i = 0; i < 6; i++) { float an = float(i) * 1.0472 + float(k); hv += hlT.sample(SM, uv + float2(cos(an), sin(an)) * dh, level(Lh)).a; }
                 hv /= 6.0; if (uEst > 0.5) hv *= 1.0 - ss(0.04, 0.22, hlT.sample(SM, uv, level(Lh + 2.0)).a);
-                hb += (nGb(tex, uv, sk * ppu, tsz0) + float3(hv * uHE)) * K * wk; }
-            float3 a = uNH.rgb * uHal; lin = (lin + a * hb) / (1.0 + a); }
+                hb += (nGb(tex, uv, sk * ppu, tsz0) + float3(hv * uHE)) * K1 * wk; }
+            float3 a = uNH.rgb * uHal; lu = (lu + a * hb) / (1.0 + a); }
         float sd = 23.0 * ppu;
-        if (sd > 0.25 && uDirA > 0.0) { float3 lc = log2(max(lin, float3(1e-5)) / 0.18); float L = max(0.0, log2(sd) - 0.6); float2 d = float2(sd * 1.2) / tsz0; float3 lb = nLg(tex, uv, L, K) * 0.2;
+        if (sd > 0.25 && uDirA > 0.0) { float3 lc = log2(max(lu * Ee, float3(1e-5)) / 0.18); float L = max(0.0, log2(sd) - 0.6); float2 d = float2(sd * 1.2) / tsz0; float3 lb = nLg(tex, uv, L, K) * 0.2;
             for (int i = 0; i < 8; i++) { float an = float(i) * 0.7854 + 0.39; lb += nLg(tex, uv + float2(cos(an), sin(an)) * d, L, K) * 0.1; }
             float st = 300.0 * ppu, Lt = max(0.0, log2(st) - 0.6); float2 dt = float2(st) / tsz0; float3 lt = float3(0.0);
             for (int i = 0; i < 4; i++) { float an = float(i) * 1.5708 + 0.78; lt += nLg(tex, uv + float2(cos(an), sin(an)) * dt, Lt, K) * 0.25; }
             float3 dl = (lc - mix(lb, lt, 0.06)) * float3(nSl(lc.r), nSl(lc.g), nSl(lc.b));
-            gDir = 0.65 * uDirA * float3(dot(dl, float3(0.341, 0.154, 0.171)), dot(dl, float3(0.355, 0.324, 0.225)), dot(dl, float3(0.305, 0.358, 0.273))); } }
+            gDir = 0.65 * uDirA * float3(dot(dl, float3(0.341, 0.154, 0.171)), dot(dl, float3(0.355, 0.324, 0.225)), dot(dl, float3(0.305, 0.358, 0.273))); }
+        lin = shoulderF(lu) * Ee; }
     /* halation (gv 2): práh z mapy světel, rozmazání třemi prstenci vzorků, záře kolem minus světlo samo */
     if (uGV > 1.5 && uHal > 0.001 && uNV < 0.5) {
         float2 tsz = float2(hlT.get_width(), hlT.get_height()), ak = float2(tsz.y / tsz.x, 1.0); float hr = 0.0;

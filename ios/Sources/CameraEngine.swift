@@ -207,7 +207,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
 
     // 4K s Apple Logem a 30 fps (fotka z logu 8 Mpx); jinak 1080p; když log není (přední, starší iPhone), běžné video (web pak dá převod jako dřív)
-    private func format(_ d: AVCaptureDevice, full: Bool = false) -> (AVCaptureDevice.Format, Bool)? {
+    private static var fmtLogged = Set<String>()
+    private func format(_ d: AVCaptureDevice, full: Bool = false, og: Bool = false) -> (AVCaptureDevice.Format, Bool)? {
         let fps30 = { (f: AVCaptureDevice.Format) in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 29.9 && $0.minFrameRate <= 30.1 } }
         let w = { (f: AVCaptureDevice.Format) in Int(CMVideoFormatDescriptionGetDimensions(f.formatDescription).width) }
         if d.position == .front {
@@ -220,6 +221,23 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         let ok = d.formats.filter { fps30($0) && w($0) >= 1920 && w($0) <= 4096 }
         let logF = ok.filter { $0.supportedColorSpaces.contains(.appleLog) }
+        let dmB = { (f: AVCaptureDevice.Format) in CMVideoFormatDescriptionGetDimensions(f.formatDescription) }
+        let asp = { (f: AVCaptureDevice.Format) in Double(max(dmB(f).width, dmB(f).height)) / Double(max(1, min(dmB(f).width, dmB(f).height))) }
+        if !Self.fmtLogged.contains(d.localizedName) {
+            Self.fmtLogged.insert(d.localizedName)
+            let all = d.formats.filter { w($0) >= 1280 && w($0) <= 8192 }
+            Ladeni.log("formáty \(d.localizedName): " + all.map { f in
+                let mx = f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+                return "\(dmB(f).width)x\(dmB(f).height)@\(Int(mx))\(f.supportedColorSpaces.contains(.appleLog) ? " log" : "")"
+            }.joined(separator: ", "))
+        }
+        // open gate: 4:3 přes celý senzor (24–30 fps), s logem; když objektiv nemá, běžné 16:9 (web dostane og: false)
+        if og {
+            let fps24 = { (f: AVCaptureDevice.Format) in f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 23.9 } }
+            let g = d.formats.filter { fps24($0) && asp($0) < 1.4 && w($0) >= 1920 && w($0) <= 4096 && $0.supportedColorSpaces.contains(.appleLog) }
+            if let f = g.max(by: { w($0) < w($1) }) { return (f, true) }
+            Ladeni.log("open gate: \(d.localizedName) nemá 4:3 s logem")
+        }
         if let f = logF.max(by: { w($0) < w($1) }) { return (f, true) }
         if let f = ok.filter({ w($0) == 1920 && !$0.isVideoHDRSupported }).first ?? ok.min(by: { w($0) < w($1) }) { return (f, false) }
         return nil
@@ -227,14 +245,14 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // MARK: ovládání (z mostu WebApp)
 
-    func start(lens: String, zoom: Double, full: Bool = false, done: @escaping (Swift.Result<[String: Any], Error>) -> Void) {
+    func start(lens: String, zoom: Double, full: Bool = false, og: Bool = false, done: @escaping (Swift.Result<[String: Any], Error>) -> Void) {
         CameraEngine.markStarting()
         q.async {
             self.stopNow()
             self.sent = 0
             do {
                 guard let (dev, lz) = self.pick(lens) else { throw QError(message: "kamera nenalezena") }
-                guard let (fmt, log) = self.format(dev, full: full) else { throw QError(message: "kamera neumí video") }
+                guard let (fmt, log) = self.format(dev, full: full, og: og && dev.position != .front) else { throw QError(message: "kamera neumí video") }
                 let s = AVCaptureSession()
                 var cfgErr: Error?
                 // celé nastavení v QCatch: špatná kombinace (formát, pixely, fps) = výjimka ObjC → chyba v hledáčku místo pádu appky
@@ -293,8 +311,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 if self.manFocus != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyFocus() } }
                 if self.wantAudio { self.applyAudio() }
                 Ladeni.log("kamera barvy \(dev.localizedName): " + fmt.supportedColorSpaces.map { String($0.rawValue) }.joined(separator: ",") + " (3 = Apple Log, 4 = nejspíš Apple Log 2)")
-                Ladeni.log("kamera start \(lens)\(full ? " full" : "") fov\(Int(fmt.videoFieldOfView)) \(dev.localizedName) \(dm.width)x\(dm.height) log=\(log) lensZoom=\(String(format: "%.2f", lz)) pix=\(self.videoOut?.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] ?? "?")")
-                done(.success(["log": log, "lens": lens, "lensZoom": lz, "w": Int(self.size.width), "h": Int(self.size.height),
+                Ladeni.log("kamera start \(lens)\(full ? " full" : "")\(og ? " og" : "") fov\(Int(fmt.videoFieldOfView)) \(dev.localizedName) \(dm.width)x\(dm.height) log=\(log) lensZoom=\(String(format: "%.2f", lz)) pix=\(self.videoOut?.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] ?? "?")")
+                let ogOk = og && Double(max(dm.width, dm.height)) / Double(max(1, min(dm.width, dm.height))) < 1.4
+                done(.success(["log": log, "og": ogOk, "lens": lens, "lensZoom": lz, "w": Int(self.size.width), "h": Int(self.size.height),
                                "maxZoom": Double(min(dev.activeFormat.videoMaxZoomFactor, 10)), "torch": dev.hasTorch,
                                "label": dev.localizedName]))
             } catch { Ladeni.log("kamera start CHYBA \(lens): \(error.localizedDescription)"); self.stopNow(); done(.failure(error)) }

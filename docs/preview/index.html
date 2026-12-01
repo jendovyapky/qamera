@@ -372,6 +372,7 @@ html.mvf #camCanvas{visibility:hidden}
 .flegend{text-align:center;font-size:10.5px;color:var(--dim);padding:0 30px;line-height:1.4}
 .fmtrow{display:flex;justify-content:center}
 .fmtrow .seg button{padding:6px 9px;font-family:var(--f-px);font-size:10px}
+.ogrow[hidden]{display:none}.fmtgrid{display:grid;justify-content:center;row-gap:8px}.fmtgrid .seg{flex:1;display:flex}.fmtgrid .seg button{flex:1}
 .fhead{position:relative}
 .favbtn{position:absolute;right:18px;top:4px;width:40px;height:40px;border-radius:13px;display:grid;place-items:center;color:#6d655c}
 .favbtn.on{color:#ff5b6e}
@@ -383,7 +384,7 @@ html.mvf #camCanvas{visibility:hidden}
 .sheet .srow.segrow,.srow.segrow{display:grid;justify-content:stretch}
 .srow.segrow .seg{grid-column:2/4;display:flex;min-width:0}
 .ftune .seg button,.srow.segrow .seg button{flex:1;padding:0 2px;height:28px;font-size:10px;letter-spacing:.02em;white-space:nowrap;text-align:center;min-width:0}
-#filmSheet.tune .fdesc,#filmSheet.tune .flegend,#filmSheet.tune .fmtrow{display:none}
+#filmSheet.tune .fdesc,#filmSheet.tune .flegend,#filmSheet.tune .fmtgrid{display:none!important}
 .newfilm{position:absolute;left:18px;top:4px;width:40px;height:40px;border-radius:13px;display:grid;place-items:center;color:var(--fg);font-size:22px;box-shadow:inset 0 0 0 1.5px #3d3731}
 .favbtn.on .px{color:#ff5b6e;filter:drop-shadow(0 0 6px rgba(255,80,100,.6))}
 .citem.fav span::before,.fthumb.fav span::before{content:"♥ ";color:#ff5b6e}
@@ -956,7 +957,8 @@ body.pcapp .pcwrap{position:fixed;inset:0;width:auto;height:auto;transform:none!
             <div class="ftune" id="fTune" hidden></div>
             <div class="fdesc" id="fDesc"></div>
             <div class="flegend">Číslo v kódu je citlivost ISO: vyšší = víc grainu a lepší do tmy.</div>
-            <div class="fmtrow"><div class="seg" id="fmtSeg"><button data-f="full" class="on">3:4</button><button data-f="tall">9:16</button><button data-f="35">35</button><button data-f="half">HALF</button><button data-f="66">6×6</button><button data-f="67">6×7</button></div></div>
+            <div class="fmtgrid"><div class="fmtrow"><div class="seg" id="fmtSeg"><button data-f="full" class="on">3:4</button><button data-f="tall">9:16</button><button data-f="35">35</button><button data-f="half">HALF</button><button data-f="66">6×6</button><button data-f="67">6×7</button></div></div>
+            <div class="fmtrow ogrow" id="ogRow" hidden><div class="seg" id="ogSeg"><button data-o="0">VIDEO 16:9</button><button data-o="1">OPEN GATE 4:3</button></div></div></div>
             <button class="closebtn" id="fClose" aria-label="Zavřít"><svg class="px" viewBox="0 0 24 24" data-raw="down"></svg></button>
           </div>
           <div class="sheet" id="menuSheet">
@@ -1517,7 +1519,7 @@ function natVf() {
 }
 /* hodnoty filmového shaderu pro appku: render „naprázdno“ (bez kreslení) v cílové velikosti; per-snímkové hodnoty (čas, výřez,
    velikost) si appka dopočítá sama. Vrací null, když nastavení potřebuje něco, co shader v Metalu neumí (web pak kreslí sám). */
-const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uIRHue'];
+const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uIRHue'];
 function shaderUni(e, P, w, h, o) { e.size(w, h); e.rec = {}; try { e.render(P, Object.assign({ time: 0 }, o, { dry: true })); } finally { var u = e.rec; e.rec = null; }
   if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || (u.uGV || 2) < 1.5) return null;
   for (const k of UNI_SKIP) delete u[k]; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;
@@ -1569,8 +1571,8 @@ async function natLiveOn(revive) {
   try {
     const info = await new Promise((res, rej) => { const id = ++NCAM.seq; NCAM.wait = { id, res, rej };
       setTimeout(() => { if (NCAM.wait && NCAM.wait.id === id) { NCAM.wait = null; rej(new Error('kamera neodpověděla')); } }, 8000);
-      natCtl(true); natPost({ kind: 'ncam', op: 'start', id, lens, zoom: 1, full: lens === 'front' && !!S.ffull }); });
-    NCAM.info = info; CAM.nat = true; CAM.nlog = !!info.log; natAudioOn = null; natAudio();
+      natCtl(true); natPost({ kind: 'ncam', op: 'start', id, lens, zoom: 1, full: lens === 'front' && !!S.ffull, og: lens !== 'front' && !!S.og }); });
+    NCAM.info = info; CAM.nat = true; CAM.nlog = !!info.log; if (S.og && lens !== 'front' && !info.og && NCAM.ogWarn !== lens) { NCAM.ogWarn = lens; toast('Tenhle objektiv open gate neumí, jede 16:9'); } natAudioOn = null; natAudio();
     const nv = CAM.nv || (CAM.nv = document.createElement('canvas')); CAM.video = nv;
     CAM.track = natTrack(info); CAM.caps = CAM.track.getCapabilities(); CAM.stream = null;
     CAM.devices = [{ deviceId: 'wide', label: 'Back Camera' }, { deviceId: 'ultra', label: 'Back Ultra Wide Camera' }]
@@ -1668,7 +1670,7 @@ uniform vec3 uLF; uniform float uPol, uLat, uHR, uFBlur, uGV, uFV, uNeg, uApl, u
 uniform float uNV, uUmF, uHE, uDirA; uniform vec4 uNH;
 uniform vec3 uPal[6];
 uniform highp sampler3D uLut3; uniform float uLut;
-uniform sampler2D uDepth; uniform float uDOn, uDMode, uDAmt, uFocus, uVFlash; uniform vec2 uPar; uniform int uSampN;
+uniform sampler2D uDepth; uniform float uDOn, uDMode, uDAmt, uFocus, uVFlash, uLens, uFlare, uBV; uniform vec2 uPar; uniform int uSampN;
 float bayer2(vec2 a){ a = floor(a); return fract(dot(a, vec2(.5, a.y*.75))); }
 float bayer4(vec2 a){ return bayer2(.5*a)*.25 + bayer2(a); }
 float bayer8(vec2 a){ return bayer4(.5*a)*.25 + bayer2(a); }
@@ -1716,6 +1718,8 @@ vec3 shd(vec3 v){ return vec3(shd1(v.r), shd1(v.g), shd1(v.b)); }
 const float FLO = -8.0, FHI = 6.0;
 vec3 unShoulder(vec3 x){ float m = max(x.r, max(x.g, x.b)); if (m <= .55) return x; float fm = min(m, .985);
   float n = .55 - .45 * log(max(1. - (fm - .55) / .45, 1e-4)); return x * (n / m); }
+vec3 shoulderF(vec3 x){ float m = max(x.r, max(x.g, x.b)); if (m <= .55) return x; float n = .55 + .45 * (1. - exp(-(m - .55) / .45)); return x * (n / m); } // rameno zpět (inverze unShoulder)
+float gBk = 0.; // jak moc je pixel rozmazaný bokehem z hloubky (prostorové jevy negativu se tam už nepočítají ze zdroje)
 /* Světla / Stíny: zesvětlení nebo ztmavení podle jasu v EV kolem střední šedé (odstín zůstává);
    světla −100 % stáhnou nejsvětlejší místa až o 1,8 EV (u RAW se vrátí kresba v obloze), stíny +100 % zvednou hluboké stíny o 1,6 EV */
 float gShL = 0.; // jas okolí v EV kolem šedé (nastaví main z mipmapy)
@@ -1769,9 +1773,24 @@ void main(){
     float coc = clamp((abs(dep - uFocus) - .035) * 2.6, 0., 1.) * uDAmt;
     if (coc > .004) { vec2 ts = vec2(textureSize(uTex,0)); vec2 rad = vec2(ts.y/ts.x, 1.) * coc * .05; float lod = max(0., log2(coc * .05 * ts.y / 7.));
       vec3 acc = vec3(0.); float ws = 0.;
-      for (int i = 0; i < 28; i++) { if (i >= uSampN) break; float fi = float(i), rr = sqrt((fi + .5) / float(uSampN)), a = fi * 2.39996; vec2 sp = uv + vec2(cos(a), sin(a)) * rr * rad;
-        vec3 sc = textureLod(uTex, sp, lod).rgb; float sd = textureLod(uDepth, sp, 0.).r; float w = (1. + pow(luma(sc), 5.) * 10.) * (sd > dep + .12 ? .25 : 1.); acc += sc * w; ws += w; }
-      col = mix(col, acc / ws, smoothstep(0., .18, coc)); } }
+      /* sklo: Helios = kolečka u krajů zúžená do „kočičího oka“ (průnik s vinětací objímky) a protažená po kružnici kolem středu → víření;
+         anamorf = svislé ovály (válcová čočka stlačí šířku 1,6×). rh / th = směr od středu snímku a kolmo na něj */
+      vec2 fq = q * vec2(ar0, 1.); float rdn = length(fq) / length(vec2(ar0, 1.) * .5); vec2 rh = rdn > .001 ? normalize(fq) : vec2(1., 0.), th = vec2(-rh.y, rh.x);
+      float hk = uLens > .5 && uLens < 1.5 ? smoothstep(.12, .95, rdn) : 0.; float hlo = log2(ts.y / float(textureSize(uHL, 0).y)), bj = uBV > 1.5 ? hash(gl_FragCoord.xy + 3.) * 6.2832 : 0.; // bv 2: vzor vzorků natočený po pixelu (žádné tečky)
+      for (int i = 0; i < 28; i++) { if (i >= uSampN) break; float fi = float(i), rr = sqrt((fi + .5) / float(uSampN)), a = fi * 2.39996 + bj; vec2 dk = vec2(cos(a), sin(a)) * rr, of = dk;
+        float wl = 1.;
+        if (hk > 0.) { vec2 lp = vec2(dot(dk, rh), dot(dk, th)); wl = smoothstep(1.06, .94, length(lp + vec2(1.1 * hk, 0.))); of = rh * (lp.x + .55 * hk) * (1. - .25 * hk) + th * lp.y * (1. + .7 * hk); wl *= .6 + .8 * rr * rr; }
+        if (uLens > 1.5) of = vec2(dk.x / 1.6, dk.y * 1.12);
+        vec2 sp = uv + of * rad;
+        vec3 sc = textureLod(uTex, sp, uBV > 1.5 ? lod + 1.3 : lod).rgb; float sd = textureLod(uDepth, sp, 0.).r;
+        if (uBV > 1.5) { /* bv 2: kolečka ze skutečné energie světla (lineárně) – bodové světlo nad bílou se rozlije do jasného kotoučku,
+             jinak by se ořezané 8bit světlo rozmazáním ztratilo; velké bílé plochy (odhad z 8bit obrazu) energii nedostanou */
+          vec4 hh = textureLod(uHL, sp, max(0., lod + 1.3 - hlo)); vec3 hc = hh.a > .001 ? hh.rgb / hh.a : vec3(0.);
+          float ee = hh.a * (uEst > .5 ? 1. - smoothstep(.04, .22, textureLod(uHL, sp, max(0., lod + 1.3 - hlo) + 2.).a) : 1.);
+          float w = (sd > dep + .12 ? .25 : 1.) * wl; acc += (pow(max(sc, 0.), vec3(2.2)) + pow(hc, vec3(2.2)) * ee * 24.) * w; ws += w; }
+        else { float w = (1. + pow(luma(sc), 5.) * 10.) * (sd > dep + .12 ? .25 : 1.) * wl; acc += sc * w; ws += w; } }
+      vec3 bc = acc / max(ws, 1e-4); if (uBV > 1.5) bc = pow(bc, vec3(1. / 2.2));
+      gBk = smoothstep(0., .18, coc); col = mix(col, bc, gBk); } }
   if (uSharp > 0.) { vec2 px = 1./vec2(textureSize(uTex,0)); vec3 bl = (texture(uTex,uv+vec2(px.x,0)).rgb+texture(uTex,uv-vec2(px.x,0)).rgb+texture(uTex,uv+vec2(0,px.y)).rgb+texture(uTex,uv-vec2(0,px.y)).rgb)*.25; col += (col-bl)*uSharp*1.5; }
   if (uFBlur > 0.) col = mix(col, textureLod(uTex, uv, max(0., log2(float(textureSize(uTex,0).y) * .0007))).rgb, uFBlur); // half-frame: menší políčko = měkčí kresba
   col = mix(col, (col-uTrMs)/max(uTrSs,vec3(.03))*uTrSr+uTrMr, uTr);
@@ -1794,12 +1813,24 @@ void main(){
   if (uVFlash > 0.) { float far0 = uRes.x/uRes.y; vec2 fq = q*vec2(far0>1.?far0:1., far0>1.?1.:1./far0); float fall = exp(-dot(fq,fq)*3.4); // vintage blesk: tvrdé světlo zepředu, teplý střed, tmavé kraje
     lin *= mix(1., .5 + 1.35*fall, uVFlash); lin *= mix(vec3(1.), vec3(1.12,1.,.8), uVFlash*(.4+.6*fall)); }
   if (uDOn > .5 && uDMode > 1.5 && uDMode < 2.5) { float fg = pow(clamp((uFocus - dep) / max(uFocus, .05), 0., 1.), 1.15) * uDAmt; lin = mix(lin, vec3(.74,.76,.8) * exp2(uExp) * .85, fg); } // mlha do hloubky
+  if (uFlare > 0.) { vec2 hz = vec2(textureSize(uHL,0)); float sx = hz.y / hz.x, fl = 0., fw = 0.; /* anamorf: válcová čočka roztáhne odlesk světla do vodorovné čáry */
+    float jt = hash(gl_FragCoord.xy * 1.37 + 11.); // posun vzorků po pixelu → souvislá čára místo teček
+    for (int i = 0; i < 32; i++) { float f = (float(i) + jt) / 32., dx = (f * f * .9 + .002) * sx, w = exp(-f * 4.);
+      vec2 a1 = uv + vec2(dx, 0.), a2 = uv - vec2(dx, 0.);
+      float e1 = textureLod(uHL, a1, .6).a, e2 = textureLod(uHL, a2, .6).a;
+      if (uEst > .5) { e1 *= 1. - smoothstep(.04, .22, textureLod(uHL, a1, 4.).a); e2 *= 1. - smoothstep(.04, .22, textureLod(uHL, a2, 4.).a); }
+      fl += (e1 + e2) * w; fw += 2. * w; }
+    float core = textureLod(uHL, uv, 1.5).a * (uEst > .5 ? 1. - smoothstep(.04, .22, textureLod(uHL, uv, 4.).a) : 1.);
+    lin += (vec3(.18, .42, 1.) * fl / fw * 3. + vec3(.3, .55, 1.) * core * .15) * uFlare * exp2(uExp); }
   if (uNV > .5) { /* nv 1: jako spektrafilm (model/diffusion.py, couplers.py) v µm políčka filmu: uUmF = výška výstupu v µm */
     vec2 tsz = vec2(textureSize(uTex,0)); float ppu = tsz.y / (uUmF * uZoom / uCover.y); // texelů zdroje na µm filmu
     vec3 K = exp2(uExp) * vec3(1.+uTemp*.22, 1.+uTint*.1, 1.-uTemp*.22) * uLF;
+    /* jevy se počítají na lineárním světle (rameno vrácené) a ze zdroje se bere jen ROZDÍL proti ostrému zdroji → zůstane všechno,
+       co se s obrazem stalo předtím (Světla / Stíny, polarizační, exp. negativu, mlha, bokeh…) */
+    vec3 Ee = vec3(exp2(uExp)), K1 = K / Ee, lu = unShoulder(lin / Ee); float nk = 1. - gBk;
     /* 1) rozptyl světla v emulzi (zachová energii): jádro ~2 µm + exponenciální ohon λ 9,4 µm s vahou .78 / .65 / .67 (dvě gaussovky) */
     float s1 = .94 * 9.4 * ppu, s2 = 3.3 * 9.4 * ppu; // ohon o 30 % širší než fit spektrafilmu (kružnice vzorků gaussovku podhodnotí)
-    if (s2 > .35) { vec3 t = (nGb(uv, s1, tsz) * .6235 + nGb(uv, s2, tsz) * .3765) * K; lin = mix(lin, t, vec3(.78, .65, .67) * min(uStr, 1.)); }
+    if (s2 > .35) lu += (nGb(uv, s1, tsz) * .6235 + nGb(uv, s2, tsz) * .3765 - nLin(uv, 0.)) * K1 * vec3(.78, .65, .67) * min(uStr, 1.) * nk;
     /* 2) halation = odraz od podložky: 3 odrazy σ·√k (váhy 1 : ½ : ¼), síla po vrstvách podle protihalační vrstvy filmu, energie srovnaná;
        světla nad bílou z mapy světel (RAW: skutečný jas) */
     if (uHal > .001 && uNH.r + uNH.g > 0.) { vec3 hb = vec3(0.); vec2 hs = vec2(textureSize(uHL,0));
@@ -1807,17 +1838,18 @@ void main(){
         float Lh = max(0., log2(max(sh, 1.)) - .6); vec2 dh = vec2(sh * 1.2) / hs;
         for (int i = 0; i < 6; i++) { float an = float(i) * 1.0472 + float(k); hv += textureLod(uHL, uv + vec2(cos(an), sin(an)) * dh, Lh).a; }
         hv /= 6.; if (uEst > .5) hv *= 1. - smoothstep(.04, .22, textureLod(uHL, uv, Lh + 2.).a);
-        hb += (nGb(uv, sk * ppu, tsz) + vec3(hv * uHE)) * K * wk; }
-      vec3 a = uNH.rgb * uHal; lin = (lin + a * hb) / (1. + a); }
+        hb += (nGb(uv, sk * ppu, tsz) + vec3(hv * uHE)) * K1 * wk; }
+      vec3 a = uNH.rgb * uHal * nk; lu = (lu + a * hb) / (1. + a); }
     /* 3) DIR couplery: inhibitor z hustoty se rozptýlí (σ 20 µm + ohon 200 µm 6 %) → kde je okolí řidší, vyvolá se víc (zvýraznění hran,
        mikrokontrast) a vrstvy se ovlivňují navzájem (matice spektrafilmu). Tabulka filmu má místní část už v sobě, tady jen rozdíl proti okolí */
     float sd = 23. * ppu; // 20 µm na obrazu už rozptýleném v emulzi (≈ 23 µm od zdroje)
-    if (sd > .25 && uDirA > 0.) { vec3 lc = log2(max(lin, vec3(1e-5)) / .18); float L = max(0., log2(sd) - .6); vec2 d = vec2(sd * 1.2) / tsz; vec3 lb = nLg(uv, L, K) * .2;
+    if (sd > .25 && uDirA > 0.) { vec3 lc = log2(max(lu * Ee, vec3(1e-5)) / .18); float L = max(0., log2(sd) - .6); vec2 d = vec2(sd * 1.2) / tsz; vec3 lb = nLg(uv, L, K) * .2;
       for (int i = 0; i < 8; i++) { float an = float(i) * .7854 + .39; lb += nLg(uv + vec2(cos(an), sin(an)) * d, L, K) * .1; }
       float st = 300. * ppu, Lt = max(0., log2(st) - .6); vec2 dt = vec2(st) / tsz; vec3 lt = vec3(0.);
       for (int i = 0; i < 4; i++) { float an = float(i) * 1.5708 + .78; lt += nLg(uv + vec2(cos(an), sin(an)) * dt, Lt, K) * .25; }
       vec3 dl = (lc - mix(lb, lt, .06)) * vec3(nSl(lc.r), nSl(lc.g), nSl(lc.b));
-      gDir = .65 * uDirA * vec3(dot(dl, vec3(.341, .154, .171)), dot(dl, vec3(.355, .324, .225)), dot(dl, vec3(.305, .358, .273))); } }
+      gDir = .65 * uDirA * nk * vec3(dot(dl, vec3(.341, .154, .171)), dot(dl, vec3(.355, .324, .225)), dot(dl, vec3(.305, .358, .273))); }
+    lin = shoulderF(lu) * Ee; }
   /* halation = červenooranžová záře kolem světel (odraz od podložky filmu), bloom = měkká bílá záře světel */
   bool dHal = uDOn > .5 && uDMode > 2.5 && uDMode < 3.5;
   if (uGV > 1.5 && ((uHal > .001 && uNV < .5) || dHal)) { /* halation: nejdřív práh (jen opravdová světla), pak rozmazání – 3 prstence vzorků kolem pixelu;
@@ -2007,6 +2039,7 @@ class Engine {
     if (D) { gl.activeTexture(gl.TEXTURE2); if (!this.dtex) { this.dtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.dtex); [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); }
       gl.bindTexture(gl.TEXTURE_2D, this.dtex); if (this.dSrc !== D) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, D); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); this.dSrc = D; } }
     gl.uniform1f(u.uDOn, D && P.depth ? 1 : 0); gl.uniform1f(u.uDMode, D && P.depth ? { bokeh: 1, fog: 2, hal: 3, map: 4 }[P.depth.mode] || 1 : 0); gl.uniform1f(u.uDAmt, D && P.depth ? P.depth.amt : 0); gl.uniform1f(u.uFocus, D && P.depth ? P.depth.focus : .8);
+    const lz = D && P.depth && P.depth.mode === 'bokeh' ? ({ helios: 1, ana: 2 }[P.depth.lens] || 0) : 0; gl.uniform1f(u.uLens, lz); gl.uniform1f(u.uBV, D && P.depth ? P.depth.bv || 1 : 1); gl.uniform1f(u.uFlare, lz === 2 ? (P.depth.fl ?? .6) * P.depth.amt : 0);
     const par = D && P.depth && P.depth.mode === 'par' && o.par ? o.par : [0, 0]; gl.uniform2f(u.uPar, par[0], par[1]); gl.uniform1i(u.uSampN, S.lowGpu ? 12 : IOS ? 18 : 28); gl.uniform1f(u.uVFlash, P.vflash || 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
     const dstAR = this.c.width / this.c.height, sAR = this.srcAR;
@@ -2577,6 +2610,7 @@ function layoutVf(animate) {
 const FORMATS = { full: { l: '3:4', n: 'Plný snímek 3:4 (celý senzor)', ar: 3 / 4 }, tall: { l: '9:16', n: 'Na výšku 9:16', ar: 9 / 16 }, '35': { l: '35', n: '35 mm, políčko 2:3', ar: 2 / 3 },
   half: { l: 'HALF', n: 'Half-frame: dva snímky vedle sebe na jedno políčko', ar: 3 / 4 }, '66': { l: '6×6', n: '6×6, čtverec středního formátu', ar: 1 }, '67': { l: '6×7', n: '6×7, střední formát', ar: 6 / 7 } };
 const FMT_ORDER = ['full', 'tall', '35', 'half', '66', '67'];
+function updOg() { $$('#ogSeg button').forEach(x => x.classList.toggle('on', (x.dataset.o === '1') === !!S.og)); }
 function setFmt(f, quiet) { S.fmt = f; S.halfPending = null; updFmt(); layoutVf(true); if (!quiet) { buzz(4); toast(FORMATS[f].n); } }
 function updFmt() {
   $('#fmtBadge').textContent = S.fmt === 'half' ? (S.halfPending ? 'HALF 2/2' : 'HALF 1/2') : FORMATS[S.fmt].l;
@@ -3490,6 +3524,7 @@ function viewImage(src, ph, alt) {
    ===================================================================== */
 let edE, edRaf = 0, before = false;
 const PANEL_H = 186;
+const LENSD = { k: 'Kruh: běžné kulaté bokeh', helios: 'Helios: víření pozadí, kočičí oči u krajů', ana: 'Anamorf: svislé ovály a modré pruhy ze světel' };
 function cleanP(P) { delete P.fish; delete P.layers; if (P.frame && !FRAMES[P.frame]) P.frame = 'glow'; P.date = null; P.tr = 0; if (P.depth && !['bokeh', 'fog', 'hal', 'map'].includes(P.depth.mode)) P.depth.mode = 'bokeh'; return P; } // zrušené efekty
 function openEditor(ph, fromImg) {
   stopPar(); S.cur = ph; S.fxOpen = null; S.filmOpen = false; cleanP(ph.P); S.P = JSON.parse(JSON.stringify(ph.P)); S.cur._last = JSON.parse(JSON.stringify(ph.P)); S.hist = []; S.fut = [];
@@ -3907,7 +3942,7 @@ function openFx(k) {
   if ((k === 'dither' || k === 'pixel') && (!S.P.style || S.P.style.type !== k)) S.P.style = k === 'dither' ? { type: 'dither', pal: ['#0B0C0E', '#F5C542'], pn: 'amber', cells: 240, levels: 2 } : { type: 'pixel', pal: photoPal(6), pn: 'photo', cells: 110 };
   if (k === 'frame' && !S.P.frame) { S.P.frame = 'glow'; S.P.fo = S.P.fo || { pad: .72, ar: 0 }; }
   if (k === 'date' && !S.P.date) S.P.date = { f: 0, c: 0 };
-  if (k === 'depth') { S.P.depth = S.P.depth || { mode: 'bokeh', amt: .7, focus: .8 }; if (!S.cur.depth) runDepth(); }
+  if (k === 'depth') { S.P.depth = S.P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 2 }; if (!S.cur.depth) runDepth(); }
   if (k === 'lidar') { S.P.lidar = S.P.lidar || { yaw: 18, pitch: 6, st: 'foto', dens: 1 }; if (!S.cur.depth) runDepth(); }
   S.fxOpen = k; layoutEditor(); dxChanged(); commit(); setTab('fx', true); buzz(5);
   if (k === 'double' && !S.P.dx.other) setTimeout(dxPickGallery, 200);
@@ -3937,9 +3972,10 @@ function renderFxPanel(p) {
   else if (k === 'depth') { const d = S.P.depth, ready = !!S.cur.depth;
     body = !ready ? `<div class="fxrow"><div class="dprog ${DEPTH.phase === 'dl' ? '' : DEPTH.err ? '' : 'ind'}"><i id="dpBar" style="width:${DEPTH.phase === 'dl' ? Math.round(DEPTH.prog * 100) : 0}%"></i></div></div>
       <p class="note" id="dpNote">${depthText()}</p>${DEPTH.err ? '<button class="go" id="dpRetry">Zkusit znovu</button>' : ''}`
-    : `<div class="fxrow"><div class="seg" id="fxDm">${[['bokeh', 'BOKEH'], ['fog', 'MLHA'], ['hal', 'HALATION'], ['map', 'MAPA']].map(([m, l]) => `<button data-m="${m}" class="${d.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    : `<div class="fxrow"><div class="seg" id="fxDm">${[['bokeh', 'BOKEH'], ['fog', 'MLHA'], ['hal', 'HALATION'], ['map', 'MAPA']].map(([m, l]) => `<button data-m="${m}" class="${d.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>${d.mode === 'bokeh' ? `<div class="fxrow"><div class="seg" id="fxDl">${[['', 'KRUH'], ['helios', 'HELIOS'], ['ana', 'ANAMORF']].map(([m, l]) => `<button data-l="${m}" class="${(d.lens || '') === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
       ${d.mode === 'map' ? '' : `<label class="srow"><span>Síla</span><input type="range" id="fxDa" min="0" max="100" value="${Math.round(d.amt * 100)}" data-def="70"><output>${Math.round(d.amt * 100)}</output></label>
-      <label class="srow"><span>${d.mode === 'fog' ? 'Začátek' : d.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="fxDf" min="0" max="100" value="${Math.round(d.focus * 100)}" data-def="80"><output>${Math.round(d.focus * 100)}</output></label>`}`; }
+      <label class="srow"><span>${d.mode === 'fog' ? 'Začátek' : d.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="fxDf" min="0" max="100" value="${Math.round(d.focus * 100)}" data-def="80"><output>${Math.round(d.focus * 100)}</output></label>${d.mode === 'bokeh' && d.lens === 'ana' ? `
+      <label class="srow"><span>Flare</span><input type="range" id="fxDfl" min="0" max="100" value="${Math.round((d.fl ?? .6) * 100)}" data-def="60"><output>${Math.round((d.fl ?? .6) * 100)}</output></label>` : ''}`}`; }
   else if (k === 'date') { const d = S.P.date;
     body = `<div class="fxrow"><div class="seg" id="fxDf2">${DATEF.map(([l], i) => `<button data-f="${i}" class="${(d.f || 0) === i ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="srow"><span>Barva</span><div class="hs">${DATEC.map((c, i) => `<button class="sw2 ${(d.c || 0) === i ? 'on' : ''}" data-c="${i}" style="background:${c}"></button>`).join('')}</div></div>`; }
@@ -3966,7 +4002,8 @@ function renderFxPanel(p) {
     $$('#fxDm button').forEach(b => b.onclick = () => { d.mode = b.dataset.m; heavyRender(); commit(); setTab('fx', true); buzz(4); });
     const live = () => S.depthMs != null && S.depthMs < 45; // stihne telefon přepočet během tažení?
     const dr = (id, f) => { const i = $(id); if (!i) return; paintRange(i); i.oninput = () => { i.nextElementSibling.textContent = i.value; paintRange(i); f(+i.value); if (live()) renderEd(); }; i.onchange = () => { if (!live()) heavyRender(); commit(); }; };
-    dr('#fxDa', v => d.amt = v / 100); dr('#fxDf', v => { d.focus = v / 100; d.fset = 1; }); }
+    dr('#fxDa', v => d.amt = v / 100); dr('#fxDf', v => { d.focus = v / 100; d.fset = 1; }); dr('#fxDfl', v => d.fl = v / 100);
+    $$('#fxDl button').forEach(b => b.onclick = () => { if (b.dataset.l) d.lens = b.dataset.l; else delete d.lens; heavyRender(); commit(); setTab('fx', true); buzz(4); toast(LENSD[b.dataset.l || 'k']); }); }
   if (k === 'lidar' && S.P.lidar && S.cur.depth) { const L = S.P.lidar;
     $$('#fxLst button').forEach(b => b.onclick = () => { L.st = b.dataset.m; renderEd(true); commit(); setTab('fx', true); });
     const lr = (id, f, u = '') => { const i = $(id); paintRange(i); i.oninput = () => { f(+i.value); i.nextElementSibling.textContent = i.value + u; paintRange(i); dateOverlay(); }; i.onchange = commit; };
@@ -4810,8 +4847,10 @@ function buildPcRight() {
       <label class="srow"><span>Prostor</span><input type="range" id="pcFPad" min="0" max="60" value="${Math.round((1 - (P.fo ? P.fo.pad : .72)) * 100)}" data-def="28"><output>${Math.round((1 - (P.fo ? P.fo.pad : .72)) * 100)}</output></label>` : ''}</div>
     <div class="pcsec"><h4>Hloubka <span>Depth Anything V2</span></h4>${!S.cur.depth ? (S.cur._dRun || DEPTH.loading ? `<div class="dprog ind"><i id="dpBar"></i></div><p class="note" id="dpNote">${depthText()}</p>` : `<div class="row2"><button class="pcghost" id="pcDepthGo">Spočítat hloubku</button></div><p class="note">Poprvé se stáhne model (asi 25 MB), pak funguje offline. Fotka zůstává v počítači.</p>`)
       : `<div class="seg" id="pcDm"><button data-m="">VYP</button>${[['bokeh', 'BOKEH'], ['fog', 'MLHA'], ['hal', 'HALATION'], ['map', 'MAPA']].map(([m, l]) => `<button data-m="${m}" class="${P.depth && P.depth.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>${P.depth && P.depth.mode !== 'map' ? `
+      ${P.depth.mode === 'bokeh' ? `<div class="seg" id="pcDl">${[['', 'KRUH'], ['helios', 'HELIOS'], ['ana', 'ANAMORF']].map(([m, l]) => `<button data-l="${m}" class="${(P.depth.lens || '') === m ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <label class="srow"><span>Síla</span><input type="range" id="pcDa" min="0" max="100" value="${Math.round(P.depth.amt * 100)}" data-def="70"><output>${Math.round(P.depth.amt * 100)}</output></label>
-      <label class="srow"><span>${P.depth.mode === 'fog' ? 'Začátek' : P.depth.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="pcDf" min="0" max="100" value="${Math.round(P.depth.focus * 100)}" data-def="80"><output>${Math.round(P.depth.focus * 100)}</output></label>` : ''}`}</div>
+      <label class="srow"><span>${P.depth.mode === 'fog' ? 'Začátek' : P.depth.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="pcDf" min="0" max="100" value="${Math.round(P.depth.focus * 100)}" data-def="80"><output>${Math.round(P.depth.focus * 100)}</output></label>${P.depth.mode === 'bokeh' && P.depth.lens === 'ana' ? `
+      <label class="srow"><span>Flare</span><input type="range" id="pcDfl" min="0" max="100" value="${Math.round((P.depth.fl ?? .6) * 100)}" data-def="60"><output>${Math.round((P.depth.fl ?? .6) * 100)}</output></label>` : ''}` : ''}`}</div>
     <div class="pcsec"><h4>Styl</h4><div class="seg" id="pcSty">${[['', 'ŽÁDNÝ'], ['dither', 'DITHER'], ['pixel', 'PIXEL ART']].map(([t, l]) => `<button data-t="${t}" class="${(P.style ? P.style.type : '') === t ? 'on' : ''}">${l}</button>`).join('')}</div>${P.style ? `
       <div class="seg" id="pcPal">${(P.style.type === 'dither' ? [['amber', 'AMBER'], ['lime', 'LIME'], ['paper', 'PAPÍR'], ['ir', 'NEON'], ['photo', 'Z FOTKY']] : [['photo4', 'STYL 1'], ['photo', 'STYL 2'], ['photo8', 'STYL 3']]).map(([q, l]) => `<button data-p="${q}" class="${P.style.pn === q ? 'on' : ''}">${l}</button>`).join('')}</div>
       <label class="srow"><span>${P.style.type === 'dither' ? 'Hustota' : 'Pixely'}</span><input type="range" id="pcCells" min="${P.style.type === 'dither' ? 80 : 40}" max="${P.style.type === 'dither' ? 420 : 220}" value="${P.style.cells}" data-def="${P.style.type === 'dither' ? 240 : 110}"><output>${P.style.cells}</output></label>${P.style.type === 'dither' ? `
@@ -4839,8 +4878,9 @@ function bindPcExtra() {
   $('#pcLevel').onclick = () => autoLevel(() => { renderPc(); }, () => buildPcRight());
   $('#pcFrame').onclick = () => { P.frame = P.frame ? null : 'glow'; P.fo = P.fo || { pad: .72, ar: 0, glow: 1 }; commit(); layoutPc(); buildPcRight(); };
   pcRange('#pcFGlow', v => P.fo.glow = v / 100); pcRange('#pcFPad', v => { P.fo.pad = 1 - v / 100; layoutPc(); });
-  const dg = $('#pcDepthGo'); if (dg) dg.onclick = () => { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: .8 }; runDepth(); buildPcRight(); };
-  $$('#pcDm button').forEach(b => b.onclick = () => { if (!b.dataset.m) P.depth = null; else { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: S.cur.dFocus || .8 }; P.depth.mode = b.dataset.m; } commit(); renderPc(); buildPcRight(); });
+  const dg = $('#pcDepthGo'); if (dg) dg.onclick = () => { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 2 }; runDepth(); buildPcRight(); };
+  $$('#pcDm button').forEach(b => b.onclick = () => { if (!b.dataset.m) P.depth = null; else { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: S.cur.dFocus || .8, bv: 2 }; P.depth.mode = b.dataset.m; } commit(); renderPc(); buildPcRight(); });
+  pcRange('#pcDfl', v => P.depth.fl = v / 100); $$('#pcDl button').forEach(b => b.onclick = () => { if (b.dataset.l) P.depth.lens = b.dataset.l; else delete P.depth.lens; commit(); renderPc(); buildPcRight(); });
   pcRange('#pcDa', v => P.depth.amt = v / 100); pcRange('#pcDf', v => { P.depth.focus = v / 100; P.depth.fset = 1; });
   $$('#pcSty button').forEach(b => b.onclick = () => { const t = b.dataset.t; P.style = !t ? null : t === 'dither' ? { type: 'dither', pal: ['#0B0C0E', '#F5C542'], pn: 'amber', cells: 240, levels: 2 } : { type: 'pixel', pal: photoPal(6), pn: 'photo', cells: 110 }; commit(); renderPc(); buildPcRight(); });
   pcRange('#pcCells', v => P.style.cells = v); pcRange('#pcLev', v => P.style.levels = v);
@@ -5053,6 +5093,9 @@ function boot2(h) {
   (() => { const h = $('#camHandle'); let sy = 0, on = false; h.addEventListener('pointerdown', e => { on = true; sy = e.clientY; });
     h.addEventListener('pointerup', e => { if (!on) return; on = false; const dy = e.clientY - sy; if (Math.abs(dy) > 20) { setCollapsed(dy > 0); buzz(5); } }); })();
   $$('#fmtSeg button').forEach(b => b.onclick = () => setFmt(b.dataset.f));
+  if (window.QNATIVE && QNATIVE.og) { $('#ogRow').hidden = false; S.og = !!store.get('og', false); updOg();
+    $$('#ogSeg button').forEach(b => b.onclick = async () => { const v = b.dataset.o === '1'; if (v === !!S.og) return; S.og = v; store.set('og', v); updOg(); buzz(4);
+      toast(v ? 'Open gate: celý senzor 4:3' : 'Video 16:9'); if (CAM.live && CAM.nat && CAM.facing !== 'user') await liveOn(); }); }
   const cycleFmt = () => setFmt(FMT_ORDER[(FMT_ORDER.indexOf(S.fmt) + 1) % FMT_ORDER.length]);
   $('#fmtBadge').onclick = cycleFmt; $('#lFmtC').onclick = cycleFmt;
   $('#favBtn').onclick = toggleFav; $('#tuneBtn').onclick = () => toggleTune();
