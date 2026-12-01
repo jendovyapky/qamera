@@ -1519,7 +1519,8 @@ function natVf() {
 }
 /* hodnoty filmového shaderu pro appku: render „naprázdno“ (bez kreslení) v cílové velikosti; per-snímkové hodnoty (čas, výřez,
    velikost) si appka dopočítá sama. Vrací null, když nastavení potřebuje něco, co shader v Metalu neumí (web pak kreslí sám). */
-const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uIRHue'];
+const FSTOPS = [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11], fsI = f => FSTOPS.reduce((b, x, i) => Math.abs(x - f) < Math.abs(FSTOPS[b] - f) ? i : b, 0); // clona Bokehu bv 3
+const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uIRHue'];
 function shaderUni(e, P, w, h, o) { e.size(w, h); e.rec = {}; try { e.render(P, Object.assign({ time: 0 }, o, { dry: true })); } finally { var u = e.rec; e.rec = null; }
   if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || (u.uGV || 2) < 1.5) return null;
   for (const k of UNI_SKIP) delete u[k]; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;
@@ -1652,13 +1653,63 @@ void main(){ vec3 acc = vec3(0.); float ea = 0.;
       e = n > 2. ? clamp((.25 + log2(n / 2.) / 3.) * 1.5, 0., 1.) : 0.; }
     acc += c * e; ea += e; }
   o = vec4(acc / 16., ea / 16.); }`;
+/* Bokeh bv 3: každé malé jasné místo (jasnější než okolí) = samostatný kotouček ve tvaru skla, velikost podle vzdálenosti od roviny ostření,
+   energie zachovaná (kotouček je tím tmavší, čím je větší); kreslí se instancemi do float textury v souřadnicích fotky, hlavní shader ji přičte */
+const BKV = `#version 300 es
+precision highp float;
+uniform sampler2D uTex, uDepth, uHL; uniform vec2 uG, uB; uniform float uLodG, uFocus, uK, uLens, uAr, uGain, uHasE, uMode, uFlr;
+out vec2 vP; out vec3 vE; out float vD, vC, vR, vS, vHk, vRd; out vec2 vRh;
+uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+void main(){
+  uint hs = pcg(uint(gl_InstanceID)); vec2 jt = vec2(float(hs & 1023u), float((hs >> 10u) & 1023u)) / 1023. - .5; // náhodný posun v buňce mřížky – jinak se kotoučky skládají do pravidelného vzoru
+  vec2 g = vec2(float(gl_InstanceID % int(uG.x)), float(gl_InstanceID / int(uG.x))), uv = (g + .5 + jt * .9) / uG;
+  vec3 c = pow(textureLod(uTex, uv, uLodG).rgb, vec3(2.2)), m = pow(textureLod(uTex, uv, uLodG + 4.).rgb, vec3(2.2));
+  float mx = 0.; for (int k = 0; k < 4; k++) { vec3 t = textureLod(uTex, uv + (vec2(float(k & 1), float(k >> 1)) - .5) * .5 / uG, 0.).rgb; mx = max(mx, max(t.r, max(t.g, t.b))); } // ořez se pozná v plném rozlišení (v průměru buňky by se malá lampa ztratila)
+  vec3 e = max(c - m * 1.1 - .01, 0.);
+  float cl = pow(smoothstep(.8, .985, mx), 2.); e *= 1. + uGain * cl * (1.5 + 116. * pow(smoothstep(.993, 1., mx), 2.) * (1. - smoothstep(.02, .15, dot(m, vec3(.2126, .7152, .0722))))); // 8bit ořezané světlo je ve skutečnosti mnohem jasnější: ořezaný bod v tmavém okolí (lampa, LED, slunce v listí) i 100×, okraj oblohy jen trochu
+  if (uHasE > .5) { vec4 hh = textureLod(uHL, uv, 0.); e += (hh.a > .001 ? pow(hh.rgb / hh.a, vec3(2.2)) : vec3(0.)) * hh.a * 20.; } // RAW: skutečná energie nad bílou
+  float d = textureLod(uDepth, uv, 0.).r, coc = min(abs(d - uFocus) * uK, 1.3), w = smoothstep(.02, .06, coc);
+  if (w <= 0. || dot(e, vec3(.2126, .7152, .0722)) < .004) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float r = max(coc * .05 * uB.y, 1.);
+  vec2 q = (uv - .5) * vec2(uAr, 1.); float rdn = length(q) / length(vec2(uAr, 1.) * .5); vec2 rh = rdn > .001 ? normalize(q) : vec2(1., 0.);
+  float hk = uLens > .5 && uLens < 1.5 ? smoothstep(.12, .95, rdn) : smoothstep(.35, 1., rdn) * .35; // i obyčejné sklo má u krajů lehce kočičí oko
+  float sy = uLens > 1.5 ? 1.15 + .35 * rdn * rdn : 1., sx = uLens > 1.5 ? 1. / 1.6 : 1., s = 1.1 * hk; // anamorf: svislý ovál, ke krajům protaženější
+  float ca = (2. * acos(min(s * .5, 1.)) - s * .5 * sqrt(max(4. - s * s, 0.))) / 3.14159; // plocha průniku dvou kruhů (kočičí oko) / plocha kruhu
+  float ext = r * max(sy, 1. + .35 * hk) + 2.;
+  vec2 cn = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  if (uMode > .5) { /* anamorf: válcová čočka roztáhne silné světlo do vodorovné modré čáry */
+    float le = dot(e, vec3(.2126, .7152, .0722)); if (le < 6.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+    vec2 ex = vec2(uB.x * .22, 2.5); gl_Position = vec4((uv * uB + cn * ex) / uB * 2. - 1., 0., 1.); vP = cn * ex; vR = ex.x;
+    vE = e * w * uFlr * (uB.x / uG.x) * (uB.y / uG.y) / (ex.x * 1.2); vD = d; vC = coc; return; }
+  gl_Position = vec4((uv * uB + cn * ext) / uB * 2. - 1., 0., 1.);
+  vP = cn * ext; vR = r; vS = s; vHk = hk; vRd = rdn; vRh = rh; vD = d; vC = coc;
+  vE = e * w * (uB.x / uG.x) * (uB.y / uG.y) / (3.14159 * r * r * sx * sy * max(ca, .05) * (uLens > .5 && uLens < 1.5 ? 1. + .35 * hk : 1.));
+}`;
+const BKF = `#version 300 es
+precision highp float;
+uniform sampler2D uDepth; uniform vec2 uB; uniform float uFocus, uK, uLens, uMode;
+in vec2 vP; in vec3 vE; in float vD, vC, vR, vS, vHk, vRd; in vec2 vRh; out vec4 o;
+void main(){
+  if (uMode > .5) { float x = abs(vP.x) / vR, y = abs(vP.y); o = vec4(vE * vec3(.18, .42, 1.) * exp(-x * 5.) * exp(-y * y * .5) * 1.2, 1.); return; }
+  vec2 p = vP / vR, th = vec2(-vRh.y, vRh.x);
+  if (uLens > 1.5) p *= vec2(1.6, 1. / (1.15 + .35 * vRd * vRd)); // anamorf: svislý ovál
+  vec2 lp = vec2(dot(p, vRh), dot(p, th));
+  if (uLens > .5 && uLens < 1.5) lp.y /= 1. + .35 * vHk; // Helios: kotoučky u krajů protažené po kružnici kolem středu → víření
+  float aa = 1.2 / vR, l1 = length(lp), l2 = length(lp + vec2(vS, 0.));
+  float msk = smoothstep(1. + aa, 1. - aa, l1) * smoothstep(1. + aa, 1. - aa, l2);
+  if (msk <= 0.) discard;
+  float rim = uLens > .5 && uLens < 1.5 ? .78 + .5 * pow(smoothstep(.45, 1., l1), 2.) : .9 + .18 * pow(smoothstep(.5, 1., l1), 2.); // světlejší okraj (sférická vada)
+  vec2 fuv = gl_FragCoord.xy / uB; float fd = texture(uDepth, fuv).r, fc = min(abs(fd - uFocus) * uK, 1.3);
+  float occ = 1. - smoothstep(.03, .09, fd - vD) * (1. - smoothstep(.3, .8, fc / max(vC, 1e-3))); // ostrý předmět před světlem ho zakryje
+  o = vec4(vE * msk * rim * occ, 1.);
+}`;
 const FS = `#version 300 es
 precision highp float;
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG .8
 in vec2 vUv; out vec4 o;
-uniform sampler2D uTex, uCurve, uHL;
+uniform sampler2D uTex, uCurve, uHL, uBk; uniform float uLodG;
 uniform vec2 uCover, uOff, uRes; uniform float uZoom, uRot, uTime, uBypass, uStatic;
 uniform float uExp,uTemp,uTint,uCon,uSat,uStr,uHal,uBloom,uVig,uFade,uSharp,uShad,uHil;
 uniform float uGrain,uGFreq,uGSharp,uGChroma,uGClump,uGMot,uGN,uGP; uniform vec3 uGE;
@@ -1770,7 +1821,7 @@ void main(){
   if (uBypass > .5) { o = vec4(col,1.); return; }
   if (uDOn > .5 && uDMode > 3.5) { o = vec4(vec3(dep),1.); return; }
   if (uDOn > .5 && uDMode < 1.5 && uDAmt > 0.) { // bokeh: kruhové rozmazání podle vzdálenosti od roviny ostření, světla se rozsvítí do koleček
-    float coc = clamp((abs(dep - uFocus) - .035) * 2.6, 0., 1.) * uDAmt;
+    float coc = uBV > 2.5 ? min(abs(dep - uFocus) * uDAmt, 1.3) : clamp((abs(dep - uFocus) - .035) * 2.6, 0., 1.) * uDAmt; // bv 3: kotouček úměrný rozdílu disparity (optika), bez pevného pásma ostrosti; uDAmt = clona
     if (coc > .004) { vec2 ts = vec2(textureSize(uTex,0)); vec2 rad = vec2(ts.y/ts.x, 1.) * coc * .05; float lod = max(0., log2(coc * .05 * ts.y / 7.));
       vec3 acc = vec3(0.); float ws = 0.;
       /* sklo: Helios = kolečka u krajů zúžená do „kočičího oka“ (průnik s vinětací objímky) a protažená po kružnici kolem středu → víření;
@@ -1783,7 +1834,11 @@ void main(){
         if (uLens > 1.5) of = vec2(dk.x / 1.6, dk.y * 1.12);
         vec2 sp = uv + of * rad;
         vec3 sc = textureLod(uTex, sp, uBV > 1.5 ? lod + 1.3 : lod).rgb; float sd = textureLod(uDepth, sp, 0.).r;
-        if (uBV > 1.5) { /* bv 2: kolečka ze skutečné energie světla (lineárně) – bodové světlo nad bílou se rozlije do jasného kotoučku,
+        if (uBV > 2.5) { /* bv 3: tady jen hladké rozmazání bez světel – malá jasná místa (víc než okolí) kreslí zvlášť průchod kotoučků (uBk) */
+          vec3 sl = pow(max(sc, 0.), vec3(2.2)), ml = pow(textureLod(uTex, sp, uLodG + 4.).rgb, vec3(2.2)); float cs = min(abs(sd - uFocus) * uDAmt, 1.3);
+          sl = mix(sl, min(sl, ml * 1.1 + .01), smoothstep(.02, .06, cs));
+          float w = (sd > dep + .12 ? .25 : 1.) * wl; acc += sl * w; ws += w; }
+        else if (uBV > 1.5) { /* bv 2: kolečka ze skutečné energie světla (lineárně) – bodové světlo nad bílou se rozlije do jasného kotoučku,
              jinak by se ořezané 8bit světlo rozmazáním ztratilo; velké bílé plochy (odhad z 8bit obrazu) energii nedostanou */
           vec4 hh = textureLod(uHL, sp, max(0., lod + 1.3 - hlo)); vec3 hc = hh.a > .001 ? hh.rgb / hh.a : vec3(0.);
           float ee = hh.a * (uEst > .5 ? 1. - smoothstep(.04, .22, textureLod(uHL, sp, max(0., lod + 1.3 - hlo) + 2.).a) : 1.);
@@ -1791,18 +1846,19 @@ void main(){
           float w = (sd > dep + .12 ? .25 : 1.) * wl; acc += (pow(max(sc, 0.), vec3(2.2)) + pow(hc, vec3(2.2)) * ee * 24.) * w; ws += w; }
         else { float w = (1. + pow(luma(sc), 5.) * 10.) * (sd > dep + .12 ? .25 : 1.) * wl; acc += sc * w; ws += w; } }
       vec3 bc = acc / max(ws, 1e-4); if (uBV > 1.5) bc = pow(bc, vec3(1. / 2.2));
-      gBk = smoothstep(0., .18, coc); col = mix(col, bc, gBk); }
+      gBk = smoothstep(0., uBV > 2.5 ? .04 : .18, coc); col = mix(col, bc, gBk); }
     if (uBV > 2.5) { /* bv 3: rozostřené popředí přeteče přes ostřejší místa za ním jako u objektivu (kotouček bližšího bodu překryje i sousední pixely),
          dřív končilo rozmazání ostře na obrysu z mapy = „vystřižené“ okraje */
-      vec2 ts3 = vec2(textureSize(uTex, 0)), un = vec2(ts3.y / ts3.x, 1.) * .05; float cF = clamp((1. - uFocus - .035) * 2.6, 0., 1.) * uDAmt, dm = dep;
+      vec2 ts3 = vec2(textureSize(uTex, 0)), un = vec2(ts3.y / ts3.x, 1.) * .05; float cF = min((1. - uFocus) * uDAmt, 1.3), dm = dep;
       for (int i = 0; i < 12; i++) { float a = float(i) * 2.39996, rr = sqrt((float(i) + .5) / 12.); dm = max(dm, textureLod(uDepth, uv + vec2(cos(a), sin(a)) * rr * cF * un, 0.).r); }
-      float R3 = clamp((dm - uFocus - .035) * 2.6, 0., 1.) * uDAmt;
+      float R3 = min(max(dm - uFocus, 0.) * uDAmt, 1.3);
       if (R3 > coc + .03) { vec3 fa = vec3(0.); float fn = 0., lf = max(0., log2(R3 * .05 * ts3.y / 7.)) + 1., bj3 = hash(gl_FragCoord.xy + 7.) * 6.2832;
         for (int i = 0; i < 24; i++) { float fi = float(i), rr = sqrt((fi + .5) / 24.), a = fi * 2.39996 + bj3; vec2 sp = uv + vec2(cos(a), sin(a)) * rr * R3 * un;
-          float sd = textureLod(uDepth, sp, 0.).r, cs = clamp((sd - uFocus - .035) * 2.6, 0., 1.) * uDAmt;
+          float sd = textureLod(uDepth, sp, 0.).r, cs = min(max(sd - uFocus, 0.) * uDAmt, 1.3);
           float cv = smoothstep(-.03, .03, cs - rr * R3) * smoothstep(.03, .12, cs - coc); // jen výrazně rozmazanější (bližší) body – uvnitř jednoho předmětu se hloubka mění plynule a nic nepřetéká
           fa += pow(textureLod(uTex, sp, lf).rgb, vec3(2.2)) * cv; fn += cv; }
-        float al = clamp(fn / 24., 0., 1.) * smoothstep(.03, .12, R3 - coc); if (fn > .01) { col = mix(col, pow(fa / fn, vec3(1. / 2.2)), al); gBk = max(gBk, al); } } } }
+        float al = clamp(fn / 24., 0., 1.) * smoothstep(.03, .12, R3 - coc); if (fn > .01) { col = mix(col, pow(fa / fn, vec3(1. / 2.2)), al); gBk = max(gBk, al); } } }
+    if (uBV > 2.5) col = pow(pow(max(col, 0.), vec3(2.2)) + texture(uBk, uv).rgb, vec3(1. / 2.2)); } // kotoučky světel (lineárně, energie zachovaná)
   if (uSharp > 0.) { vec2 px = 1./vec2(textureSize(uTex,0)); vec3 bl = (texture(uTex,uv+vec2(px.x,0)).rgb+texture(uTex,uv-vec2(px.x,0)).rgb+texture(uTex,uv+vec2(0,px.y)).rgb+texture(uTex,uv-vec2(0,px.y)).rgb)*.25; col += (col-bl)*uSharp*1.5; }
   if (uFBlur > 0.) col = mix(col, textureLod(uTex, uv, max(0., log2(float(textureSize(uTex,0).y) * .0007))).rgb, uFBlur); // half-frame: menší políčko = měkčí kresba
   col = mix(col, (col-uTrMs)/max(uTrSs,vec3(.03))*uTrSr+uTrMr, uTr);
@@ -2014,10 +2070,13 @@ class Engine {
     this.htex = gl.createTexture(); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.htex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.hfb = gl.createFramebuffer(); this.hw = 0; this.hh = 0;
+    gl.useProgram(pr); gl.uniform1i(this.u.uBk, 6); this.bkOk = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); this.srcN = 0;
+    this.bktex = gl.createTexture(); gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.bktex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); gl.activeTexture(gl.TEXTURE0);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     this.curveKey = ''; this.srcAR = 1;
   }
-  setSource(src) { if (this.dead) return; const gl = this.gl; this.srcEl = src; this.st = null; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.generateMipmap(gl.TEXTURE_2D); this.srcAR = (src.videoWidth || src.width) / (src.videoHeight || src.height); this.hiPass(src.videoWidth || src.width, src.videoHeight || src.height, src._hl, src._sh); }
+  setSource(src) { if (this.dead) return; const gl = this.gl; this.srcEl = src; this.st = null; this.srcN++; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.generateMipmap(gl.TEXTURE_2D); this.srcAR = (src.videoWidth || src.width) / (src.videoHeight || src.height); this.hiPass(src.videoWidth || src.width, src.videoHeight || src.height, src._hl, src._sh); }
   hiPass(sw, sh, hl, shs) { const gl = this.gl;
     if (hl && this.eSrc !== hl) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.etex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hl); this.eSrc = hl; }
     const k = Math.min(1, 512 / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k)); // mapa světel ≤ 512 px
@@ -2027,6 +2086,28 @@ class Engine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.hfb); gl.viewport(0, 0, w, h); gl.useProgram(this.hp); gl.uniform2f(this.hu.ts, 1 / w, 1 / h); gl.uniform1f(this.hu.l, Math.max(0, Math.log2(sw / w / 4))); gl.uniform1f(this.hu.he, hl ? 1 : 0); gl.uniform1f(this.hu.sh, shs ? 1 : 0); this.hasE = !!hl || !!shs;
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(this.p);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.htex); gl.generateMipmap(gl.TEXTURE_2D); gl.activeTexture(gl.TEXTURE0); }
+  /* bv 3: kotoučky světel do float textury (souřadnice fotky); přepočet jen při změně fotky, hloubky, ostření, clony nebo skla */
+  bokehGrid() { const sw = this.srcEl.videoWidth || this.srcEl.width, sh = this.srcEl.videoHeight || this.srcEl.height, ar = sw / sh, g = S.lowGpu ? 240 : 360;
+    return { sw, sh, ar, gw: Math.round(ar >= 1 ? g : g * ar), gh: Math.round(ar >= 1 ? g / ar : g) }; }
+  bokehPass(P, K) { const gl = this.gl;
+    if (!this.bkp) { const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); return x; };
+      const bp = this.bkp = gl.createProgram(); gl.attachShader(bp, sh(gl.VERTEX_SHADER, BKV)); gl.attachShader(bp, sh(gl.FRAGMENT_SHADER, BKF)); gl.linkProgram(bp); if (!gl.getProgramParameter(bp, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(bp));
+      gl.useProgram(bp); this.bku = {}; ['uTex', 'uDepth', 'uHL', 'uG', 'uB', 'uLodG', 'uFocus', 'uK', 'uLens', 'uAr', 'uGain', 'uHasE', 'uMode', 'uFlr'].forEach(n => this.bku[n] = gl.getUniformLocation(bp, n));
+      gl.uniform1i(this.bku.uTex, 0); gl.uniform1i(this.bku.uDepth, 2); gl.uniform1i(this.bku.uHL, 4); this.bkfb = gl.createFramebuffer(); }
+    const { sh, ar, gw, gh } = this.bokehGrid(), sw = Math.round(sh * ar);
+    const bl = Math.min(1024, Math.max(sw, sh)), bw = Math.round(ar >= 1 ? bl : bl * ar), bh = Math.round(ar >= 1 ? bl / ar : bl), lz = { helios: 1, ana: 2 }[P.depth.lens] || 0;
+    if (this.dSrc && !this.dSrc._id) this.dSrc._id = Math.random();
+    const flr = lz === 2 ? P.depth.fl ?? .6 : 0, key = [this.srcN, this.dSrc && this.dSrc._id, P.depth.focus, K, lz, flr, bw, bh].join();
+    if (key === this.bkKey) return; this.bkKey = key;
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.bktex);
+    if (bw !== this.bkw || bh !== this.bkh) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, bw, bh, 0, gl.RGBA, gl.HALF_FLOAT, null); this.bkw = bw; this.bkh = bh; }
+    gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, this.bkfb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.bktex, 0);
+    gl.viewport(0, 0, bw, bh); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(this.bkp); const u = this.bku;
+    gl.uniform2f(u.uG, gw, gh); gl.uniform2f(u.uB, bw, bh); gl.uniform1f(u.uLodG, Math.max(0, Math.log2(sh / gh))); gl.uniform1f(u.uFocus, P.depth.focus); gl.uniform1f(u.uK, K); gl.uniform1f(u.uLens, lz); gl.uniform1f(u.uAr, ar); gl.uniform1f(u.uGain, this.hasE ? 0 : 1); gl.uniform1f(u.uHasE, this.eSrc && this.hasE ? 1 : 0);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.uniform1f(u.uMode, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gw * gh);
+    if (flr > 0) { gl.uniform1f(u.uMode, 1); gl.uniform1f(u.uFlr, flr); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, gw * gh); } gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(this.p); gl.viewport(0, 0, this.c.width, this.c.height);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.bktex); gl.activeTexture(gl.TEXTURE0); }
   size(w, h) { if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; return true; } return false; }
   render(P, o = {}) {
     if (this.dead) return; const gl = this.gl, u = this.u, f = FILM[P.film] || FILM.P400, G = GRAINS[gtypeOf(P)];
@@ -2050,9 +2131,10 @@ class Engine {
     const D = P.depth && o.depth ? o.depth : null; // hloubková mapa fotky
     if (D) { gl.activeTexture(gl.TEXTURE2); if (!this.dtex) { this.dtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.dtex); [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach(k => gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)); }
       gl.bindTexture(gl.TEXTURE_2D, this.dtex); if (this.dSrc !== D) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, D); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); this.dSrc = D; } }
-    gl.uniform1f(u.uDOn, D && P.depth ? 1 : 0); gl.uniform1f(u.uDMode, D && P.depth ? { bokeh: 1, fog: 2, hal: 3, map: 4 }[P.depth.mode] || 1 : 0); gl.uniform1f(u.uDAmt, D && P.depth ? P.depth.amt : 0); gl.uniform1f(u.uFocus, D && P.depth ? P.depth.focus : .8);
-    const lz = D && P.depth && P.depth.mode === 'bokeh' ? ({ helios: 1, ana: 2 }[P.depth.lens] || 0) : 0; gl.uniform1f(u.uLens, lz); gl.uniform1f(u.uBV, D && P.depth ? P.depth.bv || 1 : 1); gl.uniform1f(u.uFlare, lz === 2 ? (P.depth.fl ?? .6) * P.depth.amt : 0);
+    gl.uniform1f(u.uDOn, D && P.depth ? 1 : 0); gl.uniform1f(u.uDMode, D && P.depth ? { bokeh: 1, fog: 2, hal: 3, map: 4 }[P.depth.mode] || 1 : 0); const bv3 = !!(D && P.depth && P.depth.mode === 'bokeh' && (P.depth.bv || 1) >= 3 && this.bkOk), bK = bv3 ? 1.25 * 1.4 / (P.depth.f || 2.8) : 0; gl.uniform1f(u.uDAmt, D && P.depth ? (bv3 ? bK : P.depth.amt) : 0); gl.uniform1f(u.uFocus, D && P.depth ? P.depth.focus : .8);
+    const lz = D && P.depth && P.depth.mode === 'bokeh' ? ({ helios: 1, ana: 2 }[P.depth.lens] || 0) : 0; gl.uniform1f(u.uLens, lz); gl.uniform1f(u.uBV, D && P.depth ? (bv3 ? 3 : Math.min(P.depth.bv || 1, 2)) : 1); gl.uniform1f(u.uFlare, lz === 2 && !bv3 ? (P.depth.fl ?? .6) * P.depth.amt : 0);
     const par = D && P.depth && P.depth.mode === 'par' && o.par ? o.par : [0, 0]; gl.uniform2f(u.uPar, par[0], par[1]); gl.uniform1i(u.uSampN, S.lowGpu ? 12 : IOS ? 18 : 28); gl.uniform1f(u.uVFlash, P.vflash || 0);
+    if (bv3 && !o.dry) { const bg = this.bokehGrid(); gl.uniform1f(u.uLodG, Math.max(0, Math.log2(bg.sh / bg.gh))); this.bokehPass(P, bK); }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
     const dstAR = this.c.width / this.c.height, sAR = this.srcAR;
     const cov = dstAR > sAR ? [1, sAR / dstAR] : [dstAR / sAR, 1];
@@ -3954,7 +4036,7 @@ function openFx(k) {
   if ((k === 'dither' || k === 'pixel') && (!S.P.style || S.P.style.type !== k)) S.P.style = k === 'dither' ? { type: 'dither', pal: ['#0B0C0E', '#F5C542'], pn: 'amber', cells: 240, levels: 2 } : { type: 'pixel', pal: photoPal(6), pn: 'photo', cells: 110 };
   if (k === 'frame' && !S.P.frame) { S.P.frame = 'glow'; S.P.fo = S.P.fo || { pad: .72, ar: 0 }; }
   if (k === 'date' && !S.P.date) S.P.date = { f: 0, c: 0 };
-  if (k === 'depth') { S.P.depth = S.P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 2 }; if (!S.cur.depth) runDepth(); }
+  if (k === 'depth') { S.P.depth = S.P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 3, f: 2.8 }; if (!S.cur.depth) runDepth(); }
   if (k === 'lidar') { S.P.lidar = S.P.lidar || { yaw: 18, pitch: 6, st: 'foto', dens: 1 }; if (!S.cur.depth) runDepth(); }
   S.fxOpen = k; layoutEditor(); dxChanged(); commit(); setTab('fx', true); buzz(5);
   if (k === 'double' && !S.P.dx.other) setTimeout(dxPickGallery, 200);
@@ -3985,7 +4067,7 @@ function renderFxPanel(p) {
     body = !ready ? `<div class="fxrow"><div class="dprog ${DEPTH.phase === 'dl' ? '' : DEPTH.err ? '' : 'ind'}"><i id="dpBar" style="width:${DEPTH.phase === 'dl' ? Math.round(DEPTH.prog * 100) : 0}%"></i></div></div>
       <p class="note" id="dpNote">${depthText()}</p>${DEPTH.err ? '<button class="go" id="dpRetry">Zkusit znovu</button>' : ''}`
     : `<div class="fxrow"><div class="seg" id="fxDm">${[['bokeh', 'BOKEH'], ['fog', 'MLHA'], ['hal', 'HALATION'], ['map', 'MAPA']].map(([m, l]) => `<button data-m="${m}" class="${d.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>${d.mode === 'bokeh' ? `<div class="fxrow"><div class="seg" id="fxDl">${[['', 'KRUH'], ['helios', 'HELIOS'], ['ana', 'ANAMORF']].map(([m, l]) => `<button data-l="${m}" class="${(d.lens || '') === m ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
-      ${d.mode === 'map' ? '' : `<label class="srow"><span>Síla</span><input type="range" id="fxDa" min="0" max="100" value="${Math.round(d.amt * 100)}" data-def="70"><output>${Math.round(d.amt * 100)}</output></label>
+      ${d.mode === 'map' ? '' : d.mode === 'bokeh' && (d.bv || 1) >= 3 ? `<label class="srow"><span>Clona</span><input type="range" id="fxDc" min="0" max="7" value="${fsI(d.f || 2.8)}" data-def="3"><output>f/${d.f || 2.8}</output></label>` : `<label class="srow"><span>Síla</span><input type="range" id="fxDa" min="0" max="100" value="${Math.round(d.amt * 100)}" data-def="70"><output>${Math.round(d.amt * 100)}</output></label>
       <label class="srow"><span>${d.mode === 'fog' ? 'Začátek' : d.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="fxDf" min="0" max="100" value="${Math.round(d.focus * 100)}" data-def="80"><output>${Math.round(d.focus * 100)}</output></label>${d.mode === 'bokeh' && d.lens === 'ana' ? `
       <label class="srow"><span>Flare</span><input type="range" id="fxDfl" min="0" max="100" value="${Math.round((d.fl ?? .6) * 100)}" data-def="60"><output>${Math.round((d.fl ?? .6) * 100)}</output></label>` : ''}`}`; }
   else if (k === 'date') { const d = S.P.date;
@@ -4013,8 +4095,8 @@ function renderFxPanel(p) {
   if (k === 'depth') { const d = S.P.depth; const rt = $('#dpRetry'); if (rt) rt.onclick = () => { DEPTH.err = null; runDepth(); setTab('fx', true); };
     $$('#fxDm button').forEach(b => b.onclick = () => { d.mode = b.dataset.m; heavyRender(); commit(); setTab('fx', true); buzz(4); });
     const live = () => S.depthMs != null && S.depthMs < 45; // stihne telefon přepočet během tažení?
-    const dr = (id, f) => { const i = $(id); if (!i) return; paintRange(i); i.oninput = () => { i.nextElementSibling.textContent = i.value; paintRange(i); f(+i.value); if (live()) renderEd(); }; i.onchange = () => { if (!live()) heavyRender(); commit(); }; };
-    dr('#fxDa', v => d.amt = v / 100); dr('#fxDf', v => { d.focus = v / 100; d.fset = 1; }); dr('#fxDfl', v => d.fl = v / 100);
+    const dr = (id, f, fmt) => { const i = $(id); if (!i) return; paintRange(i); i.oninput = () => { i.nextElementSibling.textContent = fmt ? fmt(+i.value) : i.value; paintRange(i); f(+i.value); if (live()) renderEd(); }; i.onchange = () => { if (!live()) heavyRender(); commit(); }; };
+    dr('#fxDa', v => d.amt = v / 100); dr('#fxDc', v => d.f = FSTOPS[v], v => 'f/' + FSTOPS[v]); dr('#fxDf', v => { d.focus = v / 100; d.fset = 1; }); dr('#fxDfl', v => d.fl = v / 100);
     $$('#fxDl button').forEach(b => b.onclick = () => { if (b.dataset.l) d.lens = b.dataset.l; else delete d.lens; heavyRender(); commit(); setTab('fx', true); buzz(4); toast(LENSD[b.dataset.l || 'k']); }); }
   if (k === 'lidar' && S.P.lidar && S.cur.depth) { const L = S.P.lidar;
     $$('#fxLst button').forEach(b => b.onclick = () => { L.st = b.dataset.m; renderEd(true); commit(); setTab('fx', true); });
@@ -4860,7 +4942,7 @@ function buildPcRight() {
     <div class="pcsec"><h4>Hloubka <span>Depth Anything V2</span></h4>${!S.cur.depth ? (S.cur._dRun || DEPTH.loading ? `<div class="dprog ind"><i id="dpBar"></i></div><p class="note" id="dpNote">${depthText()}</p>` : `<div class="row2"><button class="pcghost" id="pcDepthGo">Spočítat hloubku</button></div><p class="note">Poprvé se stáhne model (asi 25 MB), pak funguje offline. Fotka zůstává v počítači.</p>`)
       : `<div class="seg" id="pcDm"><button data-m="">VYP</button>${[['bokeh', 'BOKEH'], ['fog', 'MLHA'], ['hal', 'HALATION'], ['map', 'MAPA']].map(([m, l]) => `<button data-m="${m}" class="${P.depth && P.depth.mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>${P.depth && P.depth.mode !== 'map' ? `
       ${P.depth.mode === 'bokeh' ? `<div class="seg" id="pcDl">${[['', 'KRUH'], ['helios', 'HELIOS'], ['ana', 'ANAMORF']].map(([m, l]) => `<button data-l="${m}" class="${(P.depth.lens || '') === m ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
-      <label class="srow"><span>Síla</span><input type="range" id="pcDa" min="0" max="100" value="${Math.round(P.depth.amt * 100)}" data-def="70"><output>${Math.round(P.depth.amt * 100)}</output></label>
+      ${P.depth.mode === 'bokeh' && (P.depth.bv || 1) >= 3 ? `<label class="srow"><span>Clona</span><input type="range" id="pcDc" min="0" max="7" value="${fsI(P.depth.f || 2.8)}" data-def="3"><output>f/${P.depth.f || 2.8}</output></label>` : `<label class="srow"><span>Síla</span><input type="range" id="pcDa" min="0" max="100" value="${Math.round(P.depth.amt * 100)}" data-def="70"><output>${Math.round(P.depth.amt * 100)}</output></label>`}
       <label class="srow"><span>${P.depth.mode === 'fog' ? 'Začátek' : P.depth.mode === 'hal' ? 'Odkud' : 'Ostření'}</span><input type="range" id="pcDf" min="0" max="100" value="${Math.round(P.depth.focus * 100)}" data-def="80"><output>${Math.round(P.depth.focus * 100)}</output></label>${P.depth.mode === 'bokeh' && P.depth.lens === 'ana' ? `
       <label class="srow"><span>Flare</span><input type="range" id="pcDfl" min="0" max="100" value="${Math.round((P.depth.fl ?? .6) * 100)}" data-def="60"><output>${Math.round((P.depth.fl ?? .6) * 100)}</output></label>` : ''}` : ''}`}</div>
     <div class="pcsec"><h4>Styl</h4><div class="seg" id="pcSty">${[['', 'ŽÁDNÝ'], ['dither', 'DITHER'], ['pixel', 'PIXEL ART']].map(([t, l]) => `<button data-t="${t}" class="${(P.style ? P.style.type : '') === t ? 'on' : ''}">${l}</button>`).join('')}</div>${P.style ? `
@@ -4890,10 +4972,10 @@ function bindPcExtra() {
   $('#pcLevel').onclick = () => autoLevel(() => { renderPc(); }, () => buildPcRight());
   $('#pcFrame').onclick = () => { P.frame = P.frame ? null : 'glow'; P.fo = P.fo || { pad: .72, ar: 0, glow: 1 }; commit(); layoutPc(); buildPcRight(); };
   pcRange('#pcFGlow', v => P.fo.glow = v / 100); pcRange('#pcFPad', v => { P.fo.pad = 1 - v / 100; layoutPc(); });
-  const dg = $('#pcDepthGo'); if (dg) dg.onclick = () => { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 2 }; runDepth(); buildPcRight(); };
-  $$('#pcDm button').forEach(b => b.onclick = () => { if (!b.dataset.m) P.depth = null; else { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: S.cur.dFocus || .8, bv: 2 }; P.depth.mode = b.dataset.m; } commit(); renderPc(); buildPcRight(); });
+  const dg = $('#pcDepthGo'); if (dg) dg.onclick = () => { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: .8, bv: 3, f: 2.8 }; runDepth(); buildPcRight(); };
+  $$('#pcDm button').forEach(b => b.onclick = () => { if (!b.dataset.m) P.depth = null; else { P.depth = P.depth || { mode: 'bokeh', amt: .7, focus: S.cur.dFocus || .8, bv: 3, f: 2.8 }; P.depth.mode = b.dataset.m; } commit(); renderPc(); buildPcRight(); });
   pcRange('#pcDfl', v => P.depth.fl = v / 100); $$('#pcDl button').forEach(b => b.onclick = () => { if (b.dataset.l) P.depth.lens = b.dataset.l; else delete P.depth.lens; commit(); renderPc(); buildPcRight(); });
-  pcRange('#pcDa', v => P.depth.amt = v / 100); pcRange('#pcDf', v => { P.depth.focus = v / 100; P.depth.fset = 1; });
+  pcRange('#pcDa', v => P.depth.amt = v / 100); pcRange('#pcDc', v => P.depth.f = FSTOPS[v], v => 'f/' + FSTOPS[v]); pcRange('#pcDf', v => { P.depth.focus = v / 100; P.depth.fset = 1; });
   $$('#pcSty button').forEach(b => b.onclick = () => { const t = b.dataset.t; P.style = !t ? null : t === 'dither' ? { type: 'dither', pal: ['#0B0C0E', '#F5C542'], pn: 'amber', cells: 240, levels: 2 } : { type: 'pixel', pal: photoPal(6), pn: 'photo', cells: 110 }; commit(); renderPc(); buildPcRight(); });
   pcRange('#pcCells', v => P.style.cells = v); pcRange('#pcLev', v => P.style.levels = v);
   $$('#pcPal button').forEach(b => b.onclick = () => { const q = b.dataset.p, st = P.style; st.pn = q; st.pal = st.type === 'dither' ? (q === 'photo' ? photoPal(2) : DPALS[q]) : photoPal(+q.replace('photo', '') || 6); commit(); renderPc(); buildPcRight(); });
