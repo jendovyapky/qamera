@@ -431,6 +431,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             }
         case "demo": // ukázka nativního editoru (SwiftUI + Metal) nad webem
             guard let name = m["file"] as? String, let url = GalleryStore.file(name) else { js("toast('Originál fotky v appce chybí')"); return }
+            FilmParams.addFilms((m["defs"] as? [[String: Any]]) ?? [])
             let model = DemoModel(file: url, P: (m["P"] as? [String: Any]) ?? [:], films: (m["films"] as? [[String: Any]]) ?? [])
             model.uni = { [weak self] pj, w, h, done in
                 guard let self else { done(nil); return }

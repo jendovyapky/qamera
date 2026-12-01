@@ -342,11 +342,18 @@ final class DemoModel: ObservableObject {
 
     /// hodnoty shaderu z webu → Metal; když se mezitím něco změnilo, hned znovu
     func render() {
-        guard let canvas, let uni else { return }
+        guard let canvas else { return }
         if busy { dirty = true; return }
         busy = true
         let sz = canvas.pixelSize
         var p = P; if let f = peek { p["film"] = f }
+        if let m = Self.swiftUni(p, Int(sz.width), Int(sz.height)) { // hodnoty shaderu ve Swiftu (bez webu)
+            canvas.draw(m, crop: crop); busy = false
+            checkWeb(p, m, Int(sz.width), Int(sz.height))
+            if dirty { dirty = false; render() }
+            return
+        }
+        guard let uni else { busy = false; Ladeni.log("ukázka editoru: tohle nastavení Swift neumí a web není"); return }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
             if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop) }
@@ -359,7 +366,29 @@ final class DemoModel: ObservableObject {
         guard let s, let d = s.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
+    static func swiftUni(_ p: [String: Any], _ w: Int, _ h: Int) -> [String: Any]? {
+        let iso = FilmParams.num(FilmParams.film(p["film"] as? String)?["iso"]) ?? 0
+        return FilmParams.uniforms(p, w: w, h: h, iso: iso > 0 ? iso : 400, seed: 7, hasE: false)
+    }
+    /// DEV: jednou za film porovná hodnoty ze Swiftu s webem a zapíše největší rozdíl do deníku
+    private var checked: Set<String> = []
+    private func checkWeb(_ p: [String: Any], _ m: [String: Any], _ w: Int, _ h: Int) {
+        let key = (p["film"] as? String) ?? "?"
+        guard let uni, !checked.contains(key) else { return }
+        checked.insert(key)
+        uni(Self.json(p), w, h) { s in
+            guard let web = Self.parse(s) else { Ladeni.log("hodnoty shaderu \(key): web null, Swift počítá"); return }
+            let a = web["u"] as? [String: Any] ?? [:], b = m["u"] as? [String: Any] ?? [:]
+            func fl(_ v: Any?) -> [Double] { (v as? [Any])?.compactMap { FilmParams.num($0) } ?? FilmParams.num(v).map { [$0] } ?? [] }
+            var worst = 0.0, wk = ""
+            for (k, v) in a { let x = fl(v), y = fl(b[k]); if x.count != y.count { worst = .infinity; wk = k; break }
+                for i in 0..<x.count { let d = abs(x[i] - y[i]) / max(1, abs(x[i])); if d > worst { worst = d; wk = k } } }
+            let lut = (web["lut"] as? String) == (m["lut"] as? String), cv = (web["curve"] as? String) == (m["curve"] as? String)
+            Ladeni.log("hodnoty shaderu \(key): Swift × web max \(String(format: "%.2g", worst)) \(wk) lut \(lut ? "ok" : "JINÁ") křivka \(cv ? "ok" : "JINÁ")")
+        }
+    }
     private func uniAsync(_ p: [String: Any], _ w: Int, _ h: Int) async -> [String: Any]? {
+        if let m = Self.swiftUni(p, w, h) { return m }
         guard let uni else { return nil }
         return await withCheckedContinuation { c in uni(Self.json(p), w, h) { c.resume(returning: Self.parse($0)) } }
     }

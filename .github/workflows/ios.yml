@@ -21,6 +21,12 @@ jobs:
           # Metal toolchain se v Xcode 26 stahuje zvlášť (FilmShader.metal)
           xcodebuild -downloadComponent MetalToolchain || true
 
+      - name: Hodnoty shaderu Swift × web
+        continue-on-error: true
+        run: |
+          swiftc -O ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Tests/main.swift -o /tmp/unitest
+          /tmp/unitest ios/Tests/unicases.json .
+
       - name: Webová Qamera do balíčku appky
         run: |
           mkdir -p ios/Web/docs
