@@ -42,17 +42,19 @@ final class RawCapture: NSObject {
     var targetMean: Double?
     var manual: (Float, Double)?   // ruční ISO a čas z bočního tlačítka (nil = AUTO)
     private var front = false
+    private var bias: Float = 0   // EV kamery z hledáčku
+    private var lens: Float?   // zamčené / ruční ostření z hledáčku
     private var mp48 = false   // ProRAW 48 Mpx (jinak 12 Mpx – do galerie jde stejně max 4096 px)
     private var keepDng = false // DNG ponechat v galerii (Uložit DNG)
     private var tReq = Date()
     private var onShot: (() -> Void)?
-    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
+    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, bias: Float = 0, lens: Float? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
         queue.async {
             self.onShot = shot
             self.targetMean = mean
             self.front = front
             self.manual = manual
-            self.mp48 = mp48; self.keepDng = keep; self.tReq = Date()
+            self.mp48 = mp48; self.keepDng = keep; self.tReq = Date(); self.bias = bias; self.lens = lens
             // Web právě pustil kameru; WebKit ji uvolní během pár ms
             Thread.sleep(forTimeInterval: 0.15)
             do {
@@ -131,13 +133,15 @@ final class RawCapture: NSObject {
         let (s, out, fmt, device, lensZoom) = p
 
         if (try? device.lockForConfiguration()) != nil {
-            if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            if let lp = lens, device.isLockingFocusWithCustomLensPositionSupported { device.setFocusModeLocked(lensPosition: max(0, min(1, lp)), completionHandler: nil) }
+            else if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
             if let (iso, dur) = manual, device.isExposureModeSupported(.custom) {
                 // RAW se stejným ISO a časem jako hledáček (fotoformát má širší rozsah – oříznout do něj)
                 let f = device.activeFormat
                 let d = min(max(dur, f.minExposureDuration.seconds), f.maxExposureDuration.seconds)
                 device.setExposureModeCustom(duration: CMTime(seconds: d, preferredTimescale: 1_000_000), iso: min(max(iso, f.minISO), f.maxISO), completionHandler: nil)
-            } else if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+            } else if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure
+                if bias != 0 { device.setExposureTargetBias(min(max(bias, device.minExposureTargetBias), device.maxExposureTargetBias), completionHandler: nil) } }
             device.unlockForConfiguration()
         }
         session = s

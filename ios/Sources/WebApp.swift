@@ -196,7 +196,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let kind = m["kind"] as? String else { return }
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
-        if kind != "vibrate", !(kind == "ncam" && ["ctl", "zoom", "focus"].contains((m["op"] as? String) ?? "")) {
+        if kind != "vibrate", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy"].contains((m["op"] as? String) ?? "")) {
             let skip: Set<String> = ["kind", "op", "films", "files", "data", "datas", "items", "lut", "ids"]
             let args: [String] = m.filter { !skip.contains($0.key) }.map { $0.key + "=" + String(describing: $0.value) }.sorted()
             Ladeni.log("most " + kind + " " + ((m["op"] as? String) ?? "") + " " + String(args.joined(separator: " ").prefix(300)))
@@ -259,7 +259,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             case "uni": mvf?.setUni(m)
             case "zoom": cam.setZoom((m["z"] as? Double) ?? 1)
             case "torch": cam.torch((m["on"] as? Bool) ?? false)
-            case "focus": cam.focus(x: (m["x"] as? Double) ?? 0.5, y: (m["y"] as? Double) ?? 0.5)
+            case "focus": cam.focus(x: (m["x"] as? Double) ?? 0.5, y: (m["y"] as? Double) ?? 0.5, lock: (m["lock"] as? Bool) ?? false)
+            case "focusBy": cam.focusBy((m["d"] as? Double) ?? 0)
             default: break
             }
         case "still": // fotka bez RAW z běžící kamery appky (log → jako vyvolaný RAW), hledáček se nezastaví
@@ -282,12 +283,13 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             // RAW bez úprav = jeden snímek bez skládání: v tmě (vysoké ISO hledáčku) by byl jen šum → automaticky ProRAW (skládaný z víc snímků)
             let isoNow = CameraEngine.shared.currentISO
             let manual = CameraEngine.shared.manualNow // ruční ISO / čas z bočního tlačítka → RAW stejně
+            let hints = CameraEngine.shared.rawHints // EV kamery a zamčené / ruční ostření → RAW stejně
             CameraEngine.shared.stop() // RAW si zatím otevírá vlastní session (krok 2: ze stejné)
             let id = m["id"] as? Int ?? 0
             let bayer = false // Honza 30. 11.: vždycky ProRAW (RAW bez úprav se střídal podle světla); dřív ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
             _ = isoNow
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
-                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
+                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
