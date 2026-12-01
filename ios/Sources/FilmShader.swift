@@ -190,7 +190,7 @@ final class FilmShader {
         set("uZoom", [max(1, zoom)]); set("uTime", [time]); set("uStatic", [still ? 1 : 0]); set("uRes", [ow, oh])
         set("uCover", dAR > sAR ? [1, sAR / dAR] : [dAR / sAR, 1])
         if let est { set("uEst", [est]) }
-        set("uPeak", [peak])
+        set("uPeak", [peak > 0 ? max(1, peak * Float(k)) : 0]) // krok v texelech zdroje = zoom kamery × zmenšení zdroje
         pass(cb, gpu.filmPS, out, u, [st, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve])
     }
 }

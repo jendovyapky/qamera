@@ -270,11 +270,11 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     }
     if (uBW.r + uBW.g + uBW.b > 0.01 && uStr > 0.001) c = mix(c, float3(dot(c, float3(0.299, 0.587, 0.114))) * uBTone, clamp(uStr, 0.0, 1.0));
     /* focus peaking (jen hledáček při ručním ostření): ostré hrany zdroje (Sobel jasu, krok = pixel výstupu) červeně jako ve foťácích */
-    if (uPeak > 0.0) { float2 t = 1.0 / tsz0, tx = float2(t.x, 0.0), ty = float2(0.0, t.y);
+    if (uPeak > 0.0) { float2 t = max(1.0, uPeak) / tsz0, tx = float2(t.x, 0.0), ty = float2(0.0, t.y);
         float gx1 = luma(tex.sample(SM, uv + tx).rgb) - luma(tex.sample(SM, uv - tx).rgb), gy1 = luma(tex.sample(SM, uv + ty).rgb) - luma(tex.sample(SM, uv - ty).rgb);
         float gx3 = luma(tex.sample(SM, uv + 3.0 * tx).rgb) - luma(tex.sample(SM, uv - 3.0 * tx).rgb), gy3 = luma(tex.sample(SM, uv + 3.0 * ty).rgb) - luma(tex.sample(SM, uv - 3.0 * ty).rgb);
         float g1 = length(float2(gx1, gy1)), g3 = length(float2(gx3, gy3));
-        float pk = ss(0.6, 0.85, g1 / (g3 + 0.03)) * ss(0.06, 0.12, g1) * uPeak; c = mix(c, float3(1.0, 0.1, 0.08), pk); }
+        float pk = ss(0.6, 0.85, g1 / (g3 + 0.03)) * ss(0.06, 0.12, g1); c = mix(c, float3(1.0, 0.1, 0.08), pk); }
     /* zebra: 1 = přepal senzoru (kód Apple Logu ≥ ~0,86 v kterémkoli kanálu – strop senzoru změřený na Honzových záběrech ~0,88), utopené stíny ve zdroji;
        2 = přepal / utopení ve výsledném filmu */
     if (uZeb > 0.5) { float st = step(7.0, fmod(in.pos.x + in.pos.y, 14.0)), zh, zl;

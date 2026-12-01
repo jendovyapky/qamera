@@ -611,7 +611,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
         if let d = device { _ = effBias(d) }
         let mv = MetalViewfinder.current
-        mv?.frame(img, log: log, peak: peakNow, eb: ebNow)
+        mv?.frame(img, log: log, peak: peakNow > 0 ? Float(min(4, max(1, device?.videoZoomFactor ?? 1))) : 0, eb: ebNow) // krok peakingu = zoom kamery
         let now = CACurrentMediaTime(), minDt = (mv?.live ?? false) ? 1.0 / 8 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
