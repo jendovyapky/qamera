@@ -265,12 +265,12 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         if (uGMot > 0.0) { float2 mp = vUv * float2(ar, 1.0) * 2.3; c += float3(vnoise(mp + 3.0, uSeed), vnoise(mp + 17.0, uSeed), vnoise(mp + 29.0, uSeed)) * 0.045 * uGMot * uGrain; }
     }
     if (uBW.r + uBW.g + uBW.b > 0.01 && uStr > 0.001) c = mix(c, float3(dot(c, float3(0.299, 0.587, 0.114))) * uBTone, clamp(uStr, 0.0, 1.0));
-    /* focus peaking (jen hledáček při ručním ostření): ostré hrany zdroje (Sobel jasu, krok = pixel výstupu) žlutě */
+    /* focus peaking (jen hledáček při ručním ostření): ostré hrany zdroje (Sobel jasu, krok = pixel výstupu) červeně jako ve foťácích */
     if (uPeak > 0.0) { float2 dp = uCover / uZoom / uRes; float t00 = luma(tex.sample(SM, uv + float2(-dp.x, -dp.y)).rgb), t10 = luma(tex.sample(SM, uv + float2(0.0, -dp.y)).rgb), t20 = luma(tex.sample(SM, uv + float2(dp.x, -dp.y)).rgb);
         float t01 = luma(tex.sample(SM, uv + float2(-dp.x, 0.0)).rgb), t21 = luma(tex.sample(SM, uv + float2(dp.x, 0.0)).rgb);
         float t02 = luma(tex.sample(SM, uv + float2(-dp.x, dp.y)).rgb), t12 = luma(tex.sample(SM, uv + float2(0.0, dp.y)).rgb), t22 = luma(tex.sample(SM, uv + float2(dp.x, dp.y)).rgb);
         float gx = (t20 + 2.0 * t21 + t22) - (t00 + 2.0 * t01 + t02), gy = (t02 + 2.0 * t12 + t22) - (t00 + 2.0 * t10 + t20);
-        float pk = ss(0.22, 0.42, length(float2(gx, gy))) * uPeak; c = mix(c, float3(1.0, 0.86, 0.12), pk); }
+        float pk = ss(0.22, 0.42, length(float2(gx, gy))) * uPeak; c = mix(c, float3(1.0, 0.1, 0.08), pk); }
     return float4(clamp(c, float3(0.0), float3(1.0)), 1.0);
 }
 
