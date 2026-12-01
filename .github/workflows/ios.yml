@@ -46,7 +46,7 @@ jobs:
       - name: AI model na oblohu (Apple DETR, Apache-2.0)
         run: |
           B="https://huggingface.co/apple/coreml-detr-semantic-segmentation/resolve/main/DETRResnet50SemanticSegmentationF16P8.mlpackage"
-          D=ios/Models/SkySeg.mlpackage
+          D=ios/Models/DetrSky.mlpackage
           mkdir -p "$D/Data/com.apple.CoreML/weights"
           curl -sfL "$B/Manifest.json" -o "$D/Manifest.json"
           curl -sfL "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"

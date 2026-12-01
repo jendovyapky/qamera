@@ -3,7 +3,7 @@ import CoreML
 import Vision
 
 /* Obloha z AI modelu: Apple DETR-ResNet50 sémantická segmentace (apple/coreml-detr-semantic-segmentation, Apache-2.0,
-   varianta F16P8 = 8bit paleta, ~43 MB; workflow ji stáhne do ios/Models/SkySeg.mlpackage, Xcode ji přeloží na SkySeg.mlmodelc).
+   varianta F16P8 = 8bit paleta, ~43 MB; workflow ji stáhne do ios/Models/DetrSky.mlpackage, Xcode ji přeloží na DetrSky.mlmodelc).
    Vstup 448×448 RGB (Vision fotku roztáhne), výstup = číslo třídy COCO panoptic pro každý pixel; obloha = „sky (other)“.
    Výsledek: pole gw×gh (řádek 0 = horní okraj), 1 = obloha. Bez modelu nil → LocalMask použije odhad podle barvy. */
 enum SkySeg {
@@ -16,7 +16,7 @@ enum SkySeg {
         lock.lock(); defer { lock.unlock() }
         if tried { return vm }
         tried = true
-        guard let url = Bundle.main.url(forResource: "SkySeg", withExtension: "mlmodelc") else { Ladeni.log("obloha AI: model v balíčku není"); return nil }
+        guard let url = Bundle.main.url(forResource: "DetrSky", withExtension: "mlmodelc") else { Ladeni.log("obloha AI: model v balíčku není"); return nil }
         do {
             let cfg = MLModelConfiguration(); cfg.computeUnits = .all
             let m = try MLModel(contentsOf: url, configuration: cfg)

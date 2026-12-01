@@ -19,7 +19,7 @@ targets:
         type: folder
         buildPhase: resources
         optional: true
-      # AI model na oblohu (Apple DETR, Apache-2.0) – stáhne workflow, Xcode ho přeloží na SkySeg.mlmodelc
+      # AI model na oblohu (Apple DETR, Apache-2.0) – stáhne workflow, Xcode ho přeloží na DetrSky.mlmodelc
       - path: Models
         optional: true
     info:
