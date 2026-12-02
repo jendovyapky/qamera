@@ -742,7 +742,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         func lin(_ b: UInt8) -> Double {
             var x = Double(b) / 255
             x = x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-            return x > 0.55 ? 0.55 - 0.45 * log(max(1e-4, 1 - (x - 0.55) / 0.45)) : x
+            return x > 0.55 ? 0.55 - 0.45 * Foundation.log(max(1e-4, 1 - (x - 0.55) / 0.45)) : x
         }
         var s = 0.0, n = 0
         for i in stride(from: 0, to: px.count, by: 4) {
