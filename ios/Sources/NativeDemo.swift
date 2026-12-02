@@ -284,7 +284,7 @@ final class DemoModel: ObservableObject {
               let p = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         guard let d = depthMap, d.count == w * h else { memset(p, 0, w * h); return c }
         // hranice = podíl fotky: cut −1 … +1 → maska zabere 3 … 97 % pixelů (nejbližších), přechod podle rozložení hloubky kolem hranice
-        let p = 1 - (0.5 + 0.47 * maskVal("depth", "cut")), t = dq(p), s = max(0.012, min(0.08, (dq(p + 0.04) - dq(p - 0.04)) / 2))
+        let pq = 1 - (0.5 + 0.47 * maskVal("depth", "cut")), t = dq(pq), s = max(0.012, min(0.08, (dq(pq + 0.04) - dq(pq - 0.04)) / 2))
         for y in 0..<h { for x in 0..<w {
             let v = max(0, min(1, (d[y * w + x] - (t - s)) / (2 * s))), e = v * v * (3 - 2 * v)  // blízko = 1
             p[y * w + x] = UInt8((e * 255).rounded())
