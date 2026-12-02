@@ -994,7 +994,7 @@ body.pcapp .pcwrap{position:fixed;inset:0;width:auto;height:auto;transform:none!
 <body>
 <div class="shell" id="shell">
   <aside class="nav">
-    <div class="brand">QAMERA<small>Náhled 0.15</small></div>
+    <div class="brand">QAMERA<small class="qver">&nbsp;</small></div>
     <div>
       <div class="navlabel">Zobrazení</div>
       <div class="seg" id="viewSeg"><button class="on" data-v="m">MOBIL 390×844</button><button data-v="pc">PC 1440×900</button></div>
@@ -1226,7 +1226,7 @@ body.pcapp .pcwrap{position:fixed;inset:0;width:auto;height:auto;transform:none!
         <section class="scr pt" id="s-about" hidden>
           <div class="top"><button class="ib" data-back aria-label="Zpět" data-ic="back"></button><span class="title">O appce</span><span style="width:40px"></span></div>
           <div class="about">
-            <div class="hero"><div class="lens"><svg class="eyes" id="aboutEyes" viewBox="14 24 92 72"></svg></div><h2>QAMERA</h2><div class="ver">NÁHLED 0.15</div></div>
+            <div class="hero"><div class="lens"><svg class="eyes" id="aboutEyes" viewBox="14 24 92 72"></svg></div><h2>QAMERA</h2><div class="ver qver">&nbsp;</div></div>
             <div class="card"><h3>Poděkování</h3>
               <p><a href="https://github.com/thetechgeekko/Spektrafilm-android" target="_blank" rel="noopener">Spektrafilm for Android</a> by <b>Akshay Sharma</b></p>
               <p>Film modeling powered by <a href="https://github.com/andreavolpato/spektrafilm" target="_blank" rel="noopener">spektrafilm</a> (Andrea Volpato)</p>
@@ -6026,7 +6026,7 @@ function boot() {
   const rm = location.hash.match(/^#recept=(.+)$/); // sdílený recept z odkazu / QR
   if (rm) { try { const r = JSON.parse(decodeURIComponent(escape(atob(rm[1])))); oldGv(r.P); const list = store.get('recipes', []); list.unshift(r); store.set('recipes', list); RECIPES = list; setTimeout(() => toast(`Recept ${r.name} přidaný, najdeš ho v Efektech`), 3200); } catch {} history.replaceState(null, '', location.pathname); }
   hydrateIcons();
-  miniEyes = mascot($('#miniEyes')); mascot($('#aboutEyes'));
+  miniEyes = mascot($('#miniEyes')); mascot($('#aboutEyes')); showVer();
   const h = location.hash.slice(1);
   fit();
   const mloop = (now) => { if (!camRaf) tickMascots(now); requestAnimationFrame(mloop); }; requestAnimationFrame(mloop);
@@ -6035,6 +6035,11 @@ function boot() {
   setTimeout(() => boot2(h), 40);
 }
 /* Novinky po aktualizaci: jednou po nové verzi, nový uživatel je nevidí (jen se označí jako přečtené) */
+/* verze v O appce: web z VERSION v sw.js (bez dalšího čísla k ručnímu zvyšování), appka z QNATIVE.iosv */
+function showVer() { const get = u => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.text() : '').catch(() => ''); /* appka: sw.js v balíčku není (service worker by servíroval starou verzi) → ver.txt z workflow */
+  get('../../sw.js').then(t => t || get('../../ver.txt')).then(t => { const m = /qamera-([0-9][^'\s]*)/.exec(t || ''), w = m ? m[1] : '';
+  const n = window.QNATIVE && QNATIVE.iosv, txt = (w ? 'WEB ' + w : '') + (n ? (w ? ' · ' : '') + 'APPKA ' + n : '') + (window.QDEV ? ' · DEV' : '');
+  document.querySelectorAll('.qver').forEach(e => e.textContent = txt || 'QAMERA'); }); }
 const NEWS = [
   { v: '0.18', items: ['<b>Zlatá a modrá hodina.</b> Ikona slunce ve foťáku svítí během zlaté nebo modré hodiny a půl hodiny předem z ní vyjede, kolik minut zbývá. Ťuknutím na ikonu uvidíš celý den.', '<b>Filtry na objektiv.</b> K černobílým filmům žlutý, oranžový, červený a zelený filtr (červený ztmaví nebe), k barevným teplý a studený filtr a polarizační (hlubší nebe, méně odlesků).', '<b>Expozice negativu a formát.</b> Přeexponovaný nebo podexponovaný film se chová jako skutečný negativ a formát (half-frame až 4×5) změní velikost zrna i záře.', '<b>Tvoje výchozí.</b> Když u filmu něco nastavuješ pořád stejně, Qamera ti to nabídne jako výchozí.', '<b>Nastavení filmu ve foťáku.</b> Ťukni na vybraný film (nebo na ikonu posuvníků) a nastav Sílu, Halation, Bloom, Grain a další – hledáček to ukáže hned a Qamera si to pro každý film pamatuje.', '<b>RAW a ProRAW.</b> Do Qamery jde importovat DNG z iPhonu (i ProRAW) a RAW z foťáků. Vyvolá se přímo v telefonu a Halation pozná, jak silné světlo ve skutečnosti bylo.', '<b>Realističtější Halation, Bloom a Glow.</b> Záře teď vzniká jen z opravdu přepálených světel (lampy, slunce, odlesky), ne z každé světlé plochy – fotky už nejsou zamlžené. Tvoje dřívější fotky a recepty si nechají původní záři, přepnout jde v nastavení filmu (Záře: stará / nová).', '<b>Qamera šetří paměť telefonu.</b> Galerie drží jen náhledy, fotka v plné kvalitě se načte až při úpravě – i se stovkami fotek běží appka svižně a nepadá.', '<b>Export se už nezasekne.</b> Když telefonu dojde paměť, Qamera fotku vyvolá v menším rozlišení, a kdyby ani to nešlo, řekne to a nabídne Zkusit znovu.'] },
 ];
