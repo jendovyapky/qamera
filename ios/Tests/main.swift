@@ -136,4 +136,19 @@ if args.count > 6, let cd = FileManager.default.contents(atPath: args[6]), let c
     }
     print("klip případy \(clN), chybné \(clBad)")
 }
-exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 && clBad == 0 ? 0 : 1)
+// Pomůcky (CamPop) × web cPop (popcases.json z tools/pw/tpop.js)
+var poBad = 0, poN = 0
+if args.count > 7, let cd = FileManager.default.contents(atPath: args[7]), let pc = (try? JSONSerialization.jsonObject(with: cd)) as? [[String: Any]] {
+    for (i, c) in pc.enumerated() {
+        let st = CoreSt(c["st"] as? [String: Any] ?? [:]), rt = CoreRt(c["rt"] as? [String: Any] ?? [:]), x = PopX(c["x"] as? [String: Any] ?? [:])
+        let got = CamPop.pop(st, rt, x), exp = c["pop"] as? [Any] ?? []
+        poN += 1
+        if !same(got, exp) {
+            poBad += 1
+            let d = zip(got, exp).enumerated().first { !same($0.element.0, $0.element.1) }
+            print("✗ Pomůcky #\(i): řádků swift \(got.count) web \(exp.count)" + (d.map { "; řádek \($0.offset) swift \($0.element.0) web \($0.element.1)" } ?? ""))
+        }
+    }
+    print("Pomůcky případy \(poN), chybné \(poBad)")
+}
+exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 && clBad == 0 && poBad == 0 ? 0 : 1)

@@ -80,6 +80,7 @@ final class NcModel: ObservableObject {
     private var lit = 0.0
     private var coreHold = Date.distantPast
     private(set) var hasCore = false
+    private var px: PopX?   // údaje pro Pomůcky navíc ke stavu (QNATIVE.npop): řádky pak počítá CamPop
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
     var onVis: ((Bool) -> Void)?
@@ -120,6 +121,7 @@ final class NcModel: ObservableObject {
         set(\.vf, Self.rect(s["vf"])); set(\.top, Self.rect(s["top"])); set(\.strip, Self.rect(s["sr"])); set(\.modesR, Self.rect(s["mr"])); set(\.bot, Self.rect(s["bot"]))
         set(\.zr, Self.rect(s["zr"])); set(\.er, Self.rect(s["er"])); set(\.bw, CGFloat(max(30, Self.num(s["bw"]))))
         let cq = s["cq"] as? [String: Any]
+        px = (s["px"] as? [String: Any]).map { PopX($0) }
         if cq == nil {
             set(\.film, (s["film"] as? String) ?? "")
             set(\.filmC, ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) })
@@ -146,12 +148,7 @@ final class NcModel: ObservableObject {
             }
         }
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
-        set(\.pop, ((s["pop"] as? [[String: Any]]) ?? []).map { p in
-            NcPopItem(t: (p["t"] as? String) ?? "", s: (p["s"] as? String) ?? "", id: (p["id"] as? String) ?? "", ic: (p["ic"] as? String) ?? "",
-                      l: (p["l"] as? String) ?? "", v: (p["v"] as? String) ?? "", on: (p["on"] as? Bool) ?? false, on2: (p["on2"] as? Bool) ?? false,
-                      dis: (p["dis"] as? Bool) ?? false,
-                      seg: ((p["b"] as? [[String: Any]]) ?? []).map { (q: ($0["q"] as? String) ?? "", s: ($0["s"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
-        })
+        if px == nil || !hasCore { set(\.pop, Self.popItems((s["pop"] as? [[String: Any]]) ?? [])) }
         let r = Self.num(s["rot"])
         if r != rot { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { rot = r } }
         if let f = s["fs"] as? [String: Any] { set(\.fs, Self.filmSheet(f)) }
@@ -167,6 +164,14 @@ final class NcModel: ObservableObject {
         // po zavření v appce může ještě dorazit starší stav s otevřeným oknem
         if sh != sheet, sh.isEmpty || Date().timeIntervalSince(shClosed) > 0.5 {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = sh; if !sh.isEmpty { popOpen = false; pk = nil } }
+        }
+    }
+    static func popItems(_ a: [[String: Any]]) -> [NcPopItem] {
+        a.map { p in
+            NcPopItem(t: (p["t"] as? String) ?? "", s: (p["s"] as? String) ?? "", id: (p["id"] as? String) ?? "", ic: (p["ic"] as? String) ?? "",
+                      l: (p["l"] as? String) ?? "", v: (p["v"] as? String) ?? "", on: (p["on"] as? Bool) ?? false, on2: (p["on2"] as? Bool) ?? false,
+                      dis: (p["dis"] as? Bool) ?? false,
+                      seg: ((p["b"] as? [[String: Any]]) ?? []).map { (q: ($0["q"] as? String) ?? "", s: ($0["s"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
         }
     }
     static func chipsOf(_ a: [[String: Any]]) -> [NcChip] {
@@ -189,6 +194,7 @@ final class NcModel: ObservableObject {
         set(\.push, CamCore.push(core))
         set(\.dot, core.grid || core.timer != 0 || core.zebra != 0)
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
+        if let px { set(\.pop, Self.popItems(CamPop.pop(core, rt, px))) }
     }
     /// spoušť: RAW / fotku z logu udělá appka sama (NativeShot), zbytek web
     func shoot() { if !(hasCore && NativeShot.shared.shoot(core, rt)) { call("shoot") } }
