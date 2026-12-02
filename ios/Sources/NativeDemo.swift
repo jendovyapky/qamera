@@ -222,16 +222,16 @@ final class DemoModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 Ladeni.log("masky: \(r?.info ?? "nejdou") \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-                self.masks = r
+                self.masks = r; self.masksDone = true
                 self.syncStrokes()
                 if self.maskOn { self.render(); self.scheduleThumbs() }
             }
             // hloubka (maska Hloubka) až po ostatních – předmět a obloha jsou hned
-            guard let cg, let r else { return }
+            guard let cg, let r else { DispatchQueue.main.async { self?.depthDone = true }; return }
             let d = DepthSeg.depth(cg, r.w, r.h)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.depthMap = d
+                self.depthMap = d; self.depthDone = true
                 self.chans = []; self.maskImage = nil   // kanály postavit znovu i s hloubkou
                 self.syncStrokes()
                 if var dd = self.dep, dd["focus"] == nil, d != nil { dd["focus"] = self.depthDefaultFocus(); self.P["depth"] = dd }
@@ -727,6 +727,21 @@ final class DemoModel: ObservableObject {
     }
 
     /// plné rozlišení (≤ 4096) přes stejný shader → JPEG do nabídky sdílení (Uložit obrázek = do Fotek)
+    /// masky a hloubka doběhly (i neúspěšně) – export bez obrazovky na ně čeká
+    private(set) var masksDone = false, depthDone = false
+    /// export bez obrazovky (nativní galerie): JPEG ≤ 4096 px stejně jako Export v editoru; počká na masky / hloubku, když je úpravy chtějí
+    func exportJPEG() async -> Data? {
+        let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
+        var t = 0
+        while needM, !(masksDone && (!needD || depthDone)), t < 300 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 }
+        guard let big = Self.load(file, 4096), let cg = big.cgImage else { return nil }
+        let (w, h) = outSize(cg.width, cg.height, 4096)
+        guard let u = await uniAsync(P, w, h),
+              let im = off.image(CropMath.apply(CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h))) else { return nil }
+        Ladeni.log("export z galerie: \(w)x\(h), čekání na masky \(t * 80) ms")
+        return im.jpegData(compressionQuality: 0.95)
+    }
+
     func export() {
         guard !exporting else { return }
         exporting = true

@@ -2,6 +2,7 @@ import SwiftUI
 import AVKit
 import ImageIO
 import CoreImage
+import Photos
 
 /* Nativní galerie (krok 3 k appce bez webu): čte záznamy přímo z GalleryStore (Library/Application Support/Galerie),
    náhledy s filmem počítá FilmShader v Metalu (stejné hodnoty jako editor, FilmParams) a ukládá je do Caches/qthumb
@@ -83,6 +84,47 @@ final class GalleryModel: ObservableObject {
         for it in out where old[it.id] != nil && old[it.id] != it.key { want(it) } // po úpravě nový náhled (starý zůstává do té doby)
         items = out.sorted { $0.date > $1.date }
         Ladeni.log("nativní galerie: \(items.count) fotek, \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+    }
+
+    /// co umí export v appce (Metal, jako nativní editor) – zbytek exportuje web (webové ndemoOk)
+    static func nativeOk(_ P: [String: Any]) -> Bool {
+        func t(_ v: Any?) -> Bool { if let b = v as? Bool { return b }; if let n = num(v) { return n != 0 }; if let s = v as? String { return !s.isEmpty }; return v != nil && !(v is NSNull) }
+        let f = FilmParams.film(P["film"] as? String) ?? [:], dep = P["depth"] as? [String: Any]
+        if t((P["dx"] as? [String: Any])?["other"]) || t(P["lidar"]) || t((P["style"] as? [String: Any])?["type"]) || t(P["frame"]) || t(P["tr"]) || t(P["vflash"]) { return false }
+        if (num(P["tf"]) ?? 0) > 0 || (num(P["gv"]) ?? 2) < 1.5 || t(f["ir"]) || t(f["scan"]) { return false }
+        if let d = dep, !["bokeh", "fog", "map"].contains((d["mode"] as? String) ?? "") { return false }
+        return true
+    }
+    @Published var exporting = false
+    private var exportModel: DemoModel?
+    /// Export fotky v appce: vyvolá ji FilmShader jako Export v editoru (masky, hloubka, ořez) a uloží rovnou do Fotek s klíčovými slovy
+    @MainActor func export(_ it: GalItem) {
+        guard it.clip == nil, !it.arch, Self.nativeOk(it.P) else { onClose?("window.__qGalExport && __qGalExport(\(it.id))"); return }
+        guard !exporting else { return }
+        exporting = true; say("Exportuju…", 30)
+        let m = DemoModel(file: it.file, P: it.P, films: []); exportModel = m
+        let film = (it.P["film"] as? String) ?? "", sub = films[film]?.sub ?? ""
+        Task { @MainActor in
+            let d = await m.exportJPEG()
+            self.exportModel = nil
+            guard let d else { self.exporting = false; self.say("Export se nepovedl"); return }
+            var kw = ["Qamera"]; if !film.isEmpty, film != "NONE" { kw.append(film); if !sub.isEmpty { kw.append(sub) } }
+            let data = WebAppController.tagged(d, kw: kw)
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
+                guard st == .authorized || st == .limited else {
+                    DispatchQueue.main.async { self.exporting = false; self.say("Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)", 3.5) }
+                    return
+                }
+                PHPhotoLibrary.shared().performChanges({ PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil) }) { ok, _ in
+                    DispatchQueue.main.async {
+                        self.exporting = false
+                        if ok { UINotificationFeedbackGenerator().notificationOccurred(.success); self.onWeb?("window.__qGalExported && __qGalExported(\(it.id))") }
+                        self.say(ok ? "Uloženo do Fotek" : "Uložení do Fotek se nepovedlo")
+                        Ladeni.log("export z galerie \(it.id): \(ok ? "ok" : "chyba") \(data.count / 1000) kB")
+                    }
+                }
+            }
+        }
     }
 
     static func hash(_ s: String) -> String { var h: UInt64 = 5381; for b in s.utf8 { h = (h &* 33) ^ UInt64(b) }; return String(h, radix: 36) }
@@ -310,7 +352,7 @@ struct GalleryView: View {
             } else if it.clip != nil {
                 Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }
             }
-            Button { model.onClose?("window.__qGalExport && __qGalExport(\(it.id))") } label: { Label("Export", systemImage: "square.and.arrow.up") }
+            Button { model.export(it) } label: { Label("Export", systemImage: "square.and.arrow.up") }
             Button(role: .destructive) { model.delete(it) } label: { Label("Smazat", systemImage: "trash") }
         }
     }

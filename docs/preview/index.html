@@ -4646,6 +4646,7 @@ const ngPh = id => S.photos.find(p => p.id === +id);
 window.__qGalEdit = id => { const ph = ngPh(id); if (!ph) return; if (ndemoOk(ph)) nativeDemo(ph); else { natPost({ kind: 'galClose' }); window.NGALO = false; window.NGALR = true; setTimeout(() => openEditor(ph), 120); } };
 window.__qGalOld = id => { const ph = ngPh(id); window.NGALO = false; if (ph) { window.NGALR = true; setTimeout(() => openEditor(ph), 120); } };
 window.__qGalExport = id => { const ph = ngPh(id); window.NGALO = false; natCam(); if (ph) setTimeout(() => ph.clip ? exportClip(ph) : exportMany([ph]), 200); };
+window.__qGalExported = id => { const ph = ngPh(id); if (ph && ph.dirty) { ph.dirty = false; dbPut(ph); } }; // export v appce: žlutá tečka pryč
 window.__qGalDel = id => { const ph = ngPh(id); if (!ph) return; NGAL.pos.set(ph.id, [ph, slotOf(ph)]); S.photos.splice(S.photos.indexOf(ph), 1); delLater(ph); filterGallery(); galTop(); };
 window.__qGalUndo = id => { const x = NGAL.pos.get(+id); if (!x) return; NGAL.pos.delete(+id); delUndo(x[0], x[1]); filterGallery(); galTop(); };
 window.__qGalClose = () => { window.NGALO = false; if (S.screen === 'gallery') { window.NGALR = false; go('camera', { back: true, t0: 1 }); } else natCam(); };
