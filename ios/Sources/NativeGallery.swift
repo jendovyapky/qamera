@@ -173,6 +173,8 @@ struct GalleryView: View {
     @State private var dragX: CGFloat = 0
     @State private var peeking = false
     @State private var closing = false
+    @State private var fullW: CGFloat = 400   // šířka celé galerie (ne 22bodového pruhu u okraje)
+    @State private var ended = false
     @GestureState private var dragging = false   // false i po zrušeném tahu (systém si dotyk vzal) → galerie se vrátí, nezasekne se
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -198,24 +200,28 @@ struct GalleryView: View {
             if let im = model.full { FullView(image: im, before: nil) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .overlay(alignment: .leading) {
-            GeometryReader { g in
+            Group {
                 Color.clear.frame(width: 22).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                         .updating($dragging) { _, st, _ in st = true }
                         .onChanged { v in
                             guard !closing else { return }
+                            ended = false
                             // foťák pod galerií se rozjede až po kousku tahu (ne při každém dotyku kraje)
                             if !peeking, v.translation.width > 24 { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
                             dragX = max(0, v.translation.width)
                         }.onEnded { v in
                             guard !closing else { return }
-                            let w = g.size.width
+                            ended = true
+                            let w = fullW
                             if v.translation.width > w / 3 || v.predictedEndTranslation.width - v.translation.width > 220 { finish(w) } else { back() }
                         })
-                    .onChange(of: dragging) { _, d in if !d, !closing, dragX > 0 { back() } }
+                    // zrušený tah (bez onEnded): až po onEnded, ať se s ním nepere
+                    .onChange(of: dragging) { _, d in if !d { DispatchQueue.main.async { if !ended, !closing, dragX > 0 { back() } } } }
             }
             .frame(width: 22)
         }
+        .background(GeometryReader { g in Color.clear.onAppear { fullW = g.size.width }.onChange(of: g.size.width) { _, v in fullW = v } })
         .offset(x: dragX)
         .shadow(color: .black.opacity(dragX > 0 ? 0.5 : 0), radius: 18)
         .allowsHitTesting(!closing)
