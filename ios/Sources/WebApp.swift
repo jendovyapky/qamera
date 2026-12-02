@@ -34,6 +34,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     private var camScreen = false
     private var gx = 0.0, gy = -1.0
     private var mvf: MetalViewfinder?   // hledáček v Metalu pod průhledným webem
+    private let nc = NcModel()          // nativní ovládání foťáku nad webem
+    private var ncHost: NcHost?
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -84,6 +86,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         view.insertSubview(mv, belowSubview: web)
         mv.onState = { [weak self] ok, msg in self?.js("window.__qMvf && window.__qMvf(\(ok), \(Self.jsStr(msg ?? "")))") }
         mvf = mv
+        setupNativeCamera()
 
         // Boční tlačítko Ovládání fotoaparátu a tlačítka hlasitosti = spoušť (iOS je pošle, jen když běží kamera)
         if #available(iOS 17.2, *) {
@@ -196,7 +199,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let kind = m["kind"] as? String else { return }
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
-        if kind != "vibrate", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy"].contains((m["op"] as? String) ?? "")) {
+        if kind != "vibrate", kind != "ncui", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy"].contains((m["op"] as? String) ?? "")) {
             let skip: Set<String> = ["kind", "op", "films", "files", "data", "datas", "items", "lut", "ids"]
             let args: [String] = m.filter { !skip.contains($0.key) }.map { $0.key + "=" + String(describing: $0.value) }.sorted()
             Ladeni.log("most " + kind + " " + ((m["op"] as? String) ?? "") + " " + String(args.joined(separator: " ").prefix(300)))
@@ -450,6 +453,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             hc.modalPresentationStyle = .fullScreen
             hc.overrideUserInterfaceStyle = .dark
             topVC().present(hc, animated: true) // nad nativní galerií, když je otevřená
+        case "ncui": // nativní ovládání foťáku: stav z webu, náhled galerie, toast
+            nc.apply(m)
         case "gallery": // nativní galerie (krok 3 k appce bez webu)
             if gal != nil { return }
             FilmParams.addFilms((m["defs"] as? [[String: Any]]) ?? [])
@@ -643,6 +648,36 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     }
 
     weak var gal: GalleryModel?
+
+    /// nativní foťák: SwiftUI nad webem, v hledáčku propouští dotyky na web (NcHost)
+    private func setupNativeCamera() {
+        let host = NcHost(frame: view.bounds)
+        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.model = nc
+        host.isHidden = true
+        host.alpha = 0
+        let hc = UIHostingController(rootView: NcView(m: nc))
+        hc.view.backgroundColor = .clear
+        hc.view.frame = host.bounds
+        hc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if #available(iOS 16.4, *) { hc.safeAreaRegions = [] }
+        addChild(hc)
+        host.addSubview(hc.view)
+        hc.didMove(toParent: self)
+        view.addSubview(host)
+        ncHost = host
+        nc.run = { [weak self] s in self?.js(s) }
+        nc.onVis = { [weak self, weak host] v in
+            guard let host else { return }
+            if v {
+                host.isHidden = false
+                UIView.animate(withDuration: 0.12, animations: { host.alpha = 1 }) { _ in self?.js("window.__qNc && __qNc('shown')") }
+            } else {
+                host.alpha = 0; host.isHidden = true
+            }
+        }
+        Ladeni.log("nativní foťák připravený")
+    }
     private func topVC() -> UIViewController { var t: UIViewController = self; while let p = t.presentedViewController, !p.isBeingDismissed { t = p }; return t }
     private func js(_ s: String) {
         web.evaluateJavaScript(s, completionHandler: nil)
@@ -658,7 +693,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

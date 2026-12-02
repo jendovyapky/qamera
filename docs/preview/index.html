@@ -384,6 +384,7 @@ html.mvf #camCanvas{visibility:hidden}
 .qpop .qinfo{font:600 10px/1.35 'Geist Mono',monospace;color:var(--amber,#ffc23d);background:rgba(255,194,61,.08);border-radius:10px;padding:7px 9px;margin:2px 0 6px;letter-spacing:.01em}
 .qpop #popQ button{font-size:9px;letter-spacing:.02em;padding:0 2px}
 .qpop .qrow.dis{opacity:.45}
+html.ncui #s-camera .top,html.ncui #s-camera .pills,html.ncui #ctxA,html.ncui #modes,html.ncui #s-camera .bottom,html.ncui #qPop,html.ncui #toast{visibility:hidden!important}
 .zoomgrp button,#pEv{padding-bottom:2px;box-sizing:border-box}
 .vtools .qbadges span{padding:0 9px 0 10px}
 /* ikona slunce má v mřížce 24 px střed o 1 px vlevo nahoře → posun; kartička má ikonu stejně velkou a přesně na místě tlačítka */
@@ -1319,6 +1320,7 @@ function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79
 let toastT = 0;
 const qlog = (...a) => { try { if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'log', t: a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ').slice(0, 500) }); } catch {} };
 function toast(msg, act) { qlog('toast', String(msg));
+  if (window.NCUI && NCUI.vis && document.documentElement.classList.contains('ncui')) { NCUI.act = act ? act.fn : null; natPost({ kind: 'ncui', toast: { t: String(msg), a: act ? act.label : null } }); return; }
   const t = $('#toast'); t.classList.toggle('act', !!act); t.textContent = msg;
   if (act) { const b = document.createElement('button'); b.textContent = act.label; b.onclick = () => { t.classList.remove('show'); act.fn(); }; t.appendChild(b); }
   t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), act ? 4500 : 2400);
@@ -2989,7 +2991,7 @@ function drawShutter(k) { const el = $('#shutter');
   if (SHU && el) { const clip = capPath() === 'clip', rec = S.busy === 'clip', long = S.timeIdx > 0 && !clip, sq = 13.5, n = SHU.tk.length;
     const prog = (S.busy === 'exp' || S.busy === 'raw') && k != null ? k : null;
     const lit = rec ? Math.ceil((k || 0) * n) : prog != null ? Math.round(prog * n) : long ? Math.round(S.timeIdx / (TIME_STOPS.length - 1) * n) : 0;
-    SHU.tk.forEach((t, i) => t.style.stroke = i < lit ? (rec ? '#e6493a' : '#ffc43d') : 'rgba(243,238,230,.55)');
+    SHU.lit = lit / n; SHU.tk.forEach((t, i) => t.style.stroke = i < lit ? (rec ? '#e6493a' : '#ffc43d') : 'rgba(243,238,230,.55)');
     SHU.g.setAttribute('class', 'pg dg' + (clip || rec ? ' red' : '') + (rec ? ' rec' : '') + (long ? ' long' : ''));
     SHU.d.forEach(c => { let tf = 'none', f = clip ? '#ff6a58' : '#fbf6ee', o = 1;
       if (rec) { f = '#e6493a'; const ox = Math.max(0, Math.abs(c._x) - sq), oy = Math.max(0, Math.abs(c._y) - sq), cr = Math.hypot(Math.max(0, Math.abs(c._x) - sq + 4), Math.max(0, Math.abs(c._y) - sq + 4)) > 4.6;
@@ -3133,7 +3135,69 @@ let evDoneT = 0, evIdleT = 0, evOpenT = 0;
 function evSync() { $$('#evTicks button').forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.ev - S.ev) < .01)); const l = $('#evDone'); if (l) l.textContent = fmtEv(S.ev) + ' ✓'; }
 function evIdle() { clearTimeout(evIdleT); evIdleT = setTimeout(() => evOpen(false), 4000); }
 function evOpen(on) { $('#vf').classList.toggle('evo', on); $('#evRuler').classList.toggle('on', on); evSync(); if (on) { evOpenT = performance.now(); evIdle(); } else clearTimeout(evIdleT); }
+/* nativní foťák (appka, QNATIVE.ncui): ovládání kreslí SwiftUI nad hledáčkem v Metalu, web dál rozhoduje a fotí.
+   Stav se posílá při každé změně (i obdélníky schovaného webového rozložení → nativní prvky leží přesně na jeho místě),
+   akce přicházejí přes __qNc. Když web potřebuje obrazovku (okno filmu, menu, dialog, intro), nativní vrstva se schová. */
+window.NCUI = { vis: false, key: '', tk: '', act: null };
+const ncOk = () => !!(window.QNATIVE && QNATIVE.ncui && window.webkit);
+function ncWant() { if (S.screen !== 'camera' || window.NGALO || document.hidden) return false; const c = $('#s-camera'); if (!c || c.hidden) return false;
+  if (document.querySelector('canvas.intro')) return false; const sc = $('#scrim'); if (sc && sc.classList.contains('on')) return false;
+  for (const e of document.querySelectorAll('.sheet')) if (e._open) return false; return true; }
+const ncR = el => { if (!el) return [0, 0, 0, 0]; const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(v => Math.round(v * 10) / 10); };
+function ncStrip() { const m = camMode(), raw = !!(window.QNATIVE && QNATIVE.raw), it = [];
+  const pk = pushK(), pt = Math.abs(pk) > .05 ? (pk > 0 ? '+' : '−') + Math.abs(Math.round(pk * 3) / 3).toFixed(1).replace('.', ',').replace(',0', '') : '';
+  const chip = (k, wait) => { const o = CTXO[k], v = o.vals(), cur = o.get(); return { k, kind: 'pk', ic: typeof o.ic === 'function' ? o.ic() : o.ic, t: k === 'slow' ? '' : o.txt(cur), vals: v.map(x => String(o.txt(x))), i: v.indexOf(cur), wait: !!wait }; };
+  it.push({ k: 'film', kind: 'film', ic: 'film', t: S.film, k2: pt });
+  if (m === 'KLIP') { const w = NCLIP.wait; it.push(S.busy === 'clip' ? { k: 'rec', kind: 'rec', t: mmss(w && w.t0 ? (performance.now() - w.t0) / 1000 : 0) } : chip('len')); it.push({ k: 'fps', kind: 'info', ic: 'fps', t: '24' }); return it; }
+  if (m === 'FOTO') { if (raw) it.push(chip('q', capPath() !== 'raw')); it.push(chip('fmt')); }
+  if (m === 'DLOUHÁ') { it.push(chip('time')); it.push(chip('slow')); }
+  if (m === 'HALF') { it.push({ k: 'half', kind: 'info', ic: 'half', t: S.halfPending ? '2/2' : '1/2' }); if (raw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
+  if (m === 'DOUBLE') { it.push({ k: 'dbl', kind: 'info', ic: 'double', t: S.dblFirst ? '2/2' : '1/2' }); if (raw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
+  return it; }
+function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
+  for (const el of pop.children) { if (el.hidden) continue;
+    if (el.tagName === 'H5') out.push({ t: 'h', s: el.textContent });
+    else if (el.classList.contains('qinfo')) out.push({ t: 'i', s: el.textContent });
+    else if (el.classList.contains('qrow')) { const sp = el.querySelectorAll(':scope>span'), em = el.querySelector('em');
+      out.push({ t: 'r', id: '#' + el.id, ic: (sp[0] && sp[0].dataset.ic) || '', l: sp[1] ? sp[1].textContent : '', v: em ? em.textContent : '', on: el.classList.contains('on'), on2: el.classList.contains('on2'), dis: el.classList.contains('dis') }); }
+    else if (el.classList.contains('seg')) out.push({ t: 's', b: [...el.children].map((b, i) => ({ q: '#' + el.id + ' > :nth-child(' + (i + 1) + ')', s: b.textContent, on: b.classList.contains('on') })) }); }
+  return out; }
+function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv'), zg = $('#zoomGrp');
+  const pk = pushK(), pt = Math.abs(pk) > .05 ? (pk > 0 ? '+' : '−') + Math.abs(Math.round(pk * 3) / 3).toFixed(1).replace('.', ',').replace(',0', '') : '';
+  const clip = capPath() === 'clip', rec = S.busy === 'clip';
+  return { v: true, vf: ncR(vf), top: ncR($('#s-camera .top')), sr: ncR($('#ctxA')), mr: ncR($('#modes')), bot: ncR($('#s-camera .bottom')),
+    film: S.film, fc: f.c || [], push: pt, dot: !!(S.grid || S.timer || S.zebra),
+    lens: zg && getComputedStyle(zg).display !== 'none' ? $$('#zoomGrp button').filter(b => getComputedStyle(b).display !== 'none').map(b => ({ z: +b.dataset.z, t: b.textContent.trim(), on: b.classList.contains('on') })) : [],
+    narrow: vf.classList.contains('narrow'), lh: vf.classList.contains('evo'),
+    ev: ep && getComputedStyle(ep).display !== 'none' ? ep.textContent : null, evOn: !!(ep && ep.classList.contains('on')), evCmp: !!(ep && ep.classList.contains('cmp')),
+    modes: camModes(), mode: camMode(), strip: ncStrip(),
+    shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
+    pop: ncPop(), rot: S.orot || 0 }; }
+function ncLoop() { requestAnimationFrame(ncLoop);
+  if (!ncWant()) { if (NCUI.vis) { NCUI.vis = false; NCUI.key = ''; document.documentElement.classList.remove('ncui'); natPost({ kind: 'ncui', s: { v: false } }); } return; }
+  let s; try { s = ncState(); } catch (e) { if (!NCUI.err) { NCUI.err = 1; qlog('nativní foťák: stav', String(e.message || e)); } return; }
+  const k = JSON.stringify(s); if (k !== NCUI.key) { NCUI.key = k; natPost({ kind: 'ncui', s }); } NCUI.vis = true;
+  const g = $('#galThumb'), src = (g && g.getAttribute('src')) || '';
+  if (src !== NCUI.tk && (!src || (g.complete && g.naturalWidth))) { NCUI.tk = src; let d = '';
+    if (src) try { const c = document.createElement('canvas'), q = 112 / Math.max(g.naturalWidth, g.naturalHeight); c.width = Math.max(1, Math.round(g.naturalWidth * q)); c.height = Math.max(1, Math.round(g.naturalHeight * q)); c.getContext('2d').drawImage(g, 0, 0, c.width, c.height); d = c.toDataURL('image/jpeg', .85); } catch {}
+    natPost({ kind: 'ncui', thumb: d }); } }
+window.__qNc = (op, a, b) => { try {
+  if (op === 'shown') { if (NCUI.vis) document.documentElement.classList.add('ncui'); return; }
+  if (op === 'menu') $('#menuBtn').click();
+  else if (op === 'film') openFilmSheet();
+  else if (op === 'zoom') { const bt = $$('#zoomGrp button').find(x => +x.dataset.z === +a); if (bt) bt.click(); }
+  else if (op === 'ev') evOpen(true);
+  else if (op === 'mode') setMode(a);
+  else if (op === 'step') { if (pkStep(a, b)) { buzz(4); updLcd(); camUi(); } }
+  else if (op === 'set') { const o = CTXO[a]; if (o) { const v = o.vals()[b]; if (v !== undefined && v !== o.get()) { o.set(v); buzz(4); updLcd(); } camUi(); } }
+  else if (op === 'shoot') $('#shutter').click();
+  else if (op === 'gal') $('#galBtn').click();
+  else if (op === 'pop') updPop();
+  else if (op === 'click') { const el = document.querySelector(a); if (el) el.click(); updPop(); }
+  else if (op === 'toast') { const fn = NCUI.act; NCUI.act = null; if (fn) fn(); }
+} catch (e) { qlog('nativní foťák', op, String(e.message || e)); } };
 function camUiInit() {
+  if (ncOk()) requestAnimationFrame(ncLoop);
   S.nmic = store.get('nmic', true); NCLIP.max = store.get('clen', 60);
   const md = $('#modes'), tr = $('#modeTrack');
   tr.innerHTML = camModes().map(m => `<button role="radio" data-m="${m}">${m}</button>`).join('');

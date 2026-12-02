@@ -1,0 +1,607 @@
+import SwiftUI
+import UIKit
+
+/* Nativní foťák (krok 4 k appce bez webu): ovládání foťáku A (horní lišta, objektivy + EV v hledáčku, žlutý pásek s výběrem,
+   režimy, spoušť, Pomůcky, toasty) ve SwiftUI nad hledáčkem v Metalu. Rozhodování a focení zatím dělá web: posílá stav
+   {kind:'ncui', s} i s obdélníky svého (schovaného) rozložení → nativní prvky leží přesně tam, kde byly webové, a hledáček
+   se nehne. Kliknutí jdou zpět přes window.__qNc(op, a, b). Dotyky v hledáčku (ostření, podržení, tahy, EV pravítko, HUD)
+   vrstva propustí na web – kromě vlastních prvků (objektivy, EV, toast). Okna webu (film, menu) = nativní vrstva se schová. */
+
+struct NcLens: Equatable { let z: Double; let t: String; let on: Bool }
+struct NcChip: Equatable {
+    let k: String, kind: String, ic: String, t: String, k2: String
+    let vals: [String], i: Int, wait: Bool
+}
+struct NcPopItem: Equatable {
+    let t: String, s: String, id: String, ic: String, l: String, v: String
+    let on: Bool, on2: Bool, dis: Bool
+    let seg: [(q: String, s: String, on: Bool)]
+    static func == (a: NcPopItem, b: NcPopItem) -> Bool {
+        a.t == b.t && a.s == b.s && a.id == b.id && a.l == b.l && a.v == b.v && a.on == b.on && a.on2 == b.on2 && a.dis == b.dis
+            && a.seg.map { $0.s + ($0.on ? "1" : "0") } == b.seg.map { $0.s + ($0.on ? "1" : "0") }
+    }
+}
+struct NcShut: Equatable { var clip = false, rec = false, long = false, busy = false, hold = false, lit = 0.0 }
+struct NcToast: Equatable { let id: Int; let t: String; let a: String? }
+
+final class NcModel: ObservableObject {
+    @Published var vis = false
+    @Published var vf = CGRect.zero, top = CGRect.zero, strip = CGRect.zero, modesR = CGRect.zero, bot = CGRect.zero
+    @Published var film = "", filmC: [Color] = [], push = "", dot = false
+    @Published var lenses: [NcLens] = [], narrow = false, lensHide = false
+    @Published var ev: String? = nil, evOn = false, evCmp = false
+    @Published var modes: [String] = [], mode = ""
+    @Published var chips: [NcChip] = []
+    @Published var shut = NcShut()
+    @Published var pop: [NcPopItem] = []
+    @Published var popOpen = false
+    @Published var pk: String? = nil
+    @Published var thumb: UIImage?
+    @Published var toast: NcToast?
+    @Published var rot: Double = 0
+    var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
+    var run: ((String) -> Void)?
+    var onVis: ((Bool) -> Void)?
+    private var toastN = 0
+    private var pkWork: DispatchWorkItem?
+
+    func call(_ op: String, _ a: Any? = nil, _ b: Any? = nil) {
+        let arr: [Any] = [op, a ?? NSNull(), b ?? NSNull()]
+        guard let d = try? JSONSerialization.data(withJSONObject: arr), let s = String(data: d, encoding: .utf8) else { return }
+        run?("window.__qNc && __qNc.apply(null, \(s))")
+    }
+    static func rect(_ v: Any?) -> CGRect {
+        let a = ((v as? [Any]) ?? []).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+        return a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .zero
+    }
+    static func num(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
+
+    /// zpráva z webu: {s: stav} | {thumb: dataURL} | {toast: {t, a}}
+    func apply(_ m: [String: Any]) {
+        if let th = m["thumb"] as? String {
+            if let i = th.range(of: ","), let d = Data(base64Encoded: String(th[i.upperBound...])) { thumb = UIImage(data: d) } else { thumb = nil }
+        }
+        if let t = m["toast"] as? [String: Any] {
+            toastN += 1
+            let n = toastN, a = t["a"] as? String
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { toast = NcToast(id: n, t: (t["t"] as? String) ?? "", a: a) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (a != nil ? 4.5 : 2.4)) { [weak self] in
+                guard let self, self.toast?.id == n else { return }
+                withAnimation(.easeOut(duration: 0.25)) { self.toast = nil }
+            }
+        }
+        guard let s = m["s"] as? [String: Any] else { return }
+        let v = (s["v"] as? Bool) ?? false
+        if v != vis { vis = v; if !v { popOpen = false; pk = nil; toast = nil }; onVis?(v) }
+        guard v else { return }
+        vf = Self.rect(s["vf"]); top = Self.rect(s["top"]); strip = Self.rect(s["sr"]); modesR = Self.rect(s["mr"]); bot = Self.rect(s["bot"])
+        film = (s["film"] as? String) ?? ""
+        filmC = ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) }
+        push = (s["push"] as? String) ?? ""
+        dot = (s["dot"] as? Bool) ?? false
+        lenses = ((s["lens"] as? [[String: Any]]) ?? []).map { NcLens(z: Self.num($0["z"]), t: ($0["t"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) }
+        narrow = (s["narrow"] as? Bool) ?? false
+        lensHide = (s["lh"] as? Bool) ?? false
+        ev = s["ev"] as? String
+        evOn = (s["evOn"] as? Bool) ?? false
+        evCmp = (s["evCmp"] as? Bool) ?? false
+        modes = (s["modes"] as? [String]) ?? []
+        mode = (s["mode"] as? String) ?? ""
+        chips = ((s["strip"] as? [[String: Any]]) ?? []).map {
+            NcChip(k: ($0["k"] as? String) ?? "", kind: ($0["kind"] as? String) ?? "info", ic: ($0["ic"] as? String) ?? "", t: ($0["t"] as? String) ?? "",
+                   k2: ($0["k2"] as? String) ?? "", vals: ($0["vals"] as? [String]) ?? [], i: Int(Self.num($0["i"])), wait: ($0["wait"] as? Bool) ?? false)
+        }
+        if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
+        if let sh = s["shut"] as? [String: Any] {
+            shut = NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
+                          busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: Self.num(sh["lit"]))
+        }
+        pop = ((s["pop"] as? [[String: Any]]) ?? []).map { p in
+            NcPopItem(t: (p["t"] as? String) ?? "", s: (p["s"] as? String) ?? "", id: (p["id"] as? String) ?? "", ic: (p["ic"] as? String) ?? "",
+                      l: (p["l"] as? String) ?? "", v: (p["v"] as? String) ?? "", on: (p["on"] as? Bool) ?? false, on2: (p["on2"] as? Bool) ?? false,
+                      dis: (p["dis"] as? Bool) ?? false,
+                      seg: ((p["b"] as? [[String: Any]]) ?? []).map { (q: ($0["q"] as? String) ?? "", s: ($0["s"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
+        }
+        let r = Self.num(s["rot"])
+        if r != rot { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { rot = r } }
+    }
+
+    func openPk(_ k: String) { withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { pk = k }; pkIdle() }
+    func closePk() { pkWork?.cancel(); withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { pk = nil } }
+    func pkIdle() {
+        pkWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.closePk() }
+        pkWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: w)
+    }
+    func togglePop() {
+        let on = !popOpen
+        if on { call("pop") }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { popOpen = on }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+}
+
+/// vrstva nad webem: v hledáčku propouští dotyky na web, kromě vlastních prvků
+final class NcHost: UIView {
+    weak var model: NcModel?
+    override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? {
+        guard let m = model, m.vis, !isHidden, alpha > 0.01 else { return nil }
+        let hot = m.hot.filter { !(m.lensHide && ($0.key == "lens" || $0.key == "ev")) }   // otevřené EV pravítko webu
+        if !m.popOpen, m.vf.contains(p), !hot.values.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(p) }) { return nil }
+        return super.hitTest(p, with: e)
+    }
+}
+
+private enum NcC {
+    static let lcd = Color(hex: "#efa73b"), lcdHi = Color(hex: "#f7c15a"), ink = Color(hex: "#2a1804"), red = Color(hex: "#e6493a")
+    static let teal = Color(hex: "#5fd4e6"), icon = Color(hex: "#b4aca2"), panel = Color(hex: "#191715"), panel2 = Color(hex: "#221f1c")
+    static let small: [String: [String]] = [
+        "q": ["#####..", "#....#.", "#....#.", "#####..", "#..#...", "#...#..", "#....#."],
+    ]
+    static func smallRows(_ n: String) -> [String] { PixelIcons.small[n] ?? small[n] ?? [] }
+}
+
+private struct NcHotKey: ViewModifier {
+    let key: String
+    let m: NcModel
+    func body(content: Content) -> some View {
+        content.background(GeometryReader { g in
+            Color.clear
+                .onAppear { m.hot[key] = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in m.hot[key] = f }
+                .onDisappear { m.hot[key] = nil }
+        })
+    }
+}
+private extension View {
+    func ncHot(_ k: String, _ m: NcModel) -> some View { modifier(NcHotKey(key: k, m: m)) }
+    func at(_ r: CGRect) -> some View { frame(width: max(0, r.width), height: max(0, r.height)).position(x: r.midX, y: r.midY) }
+}
+
+private struct NcPress: ButtonStyle {
+    var k: CGFloat = 0.92
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.scaleEffect(c.isPressed ? k : 1).animation(.spring(response: 0.22, dampingFraction: 0.6), value: c.isPressed)
+    }
+}
+
+struct NcView: View {
+    @ObservedObject var m: NcModel
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if m.popOpen {
+                Color.black.opacity(0.001).contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { m.popOpen = false } }
+            }
+            if m.top.width > 0 { topBar.at(m.top) }
+            if m.vf.width > 0 { vfControls }
+            if m.strip.width > 0 { NcStrip(m: m).at(m.strip) }
+            if m.modesR.width > 0 { NcModes(m: m).at(m.modesR) }
+            if m.bot.width > 0 { bottom.at(m.bot) }
+            if m.popOpen { popView.transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity)) }
+            toastView
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: horní lišta: menu · film · pomůcky
+    private var topBar: some View {
+        ZStack {
+            HStack {
+                iconBtn("menu") { UISelectionFeedbackGenerator().selectionChanged(); m.call("menu") }
+                Spacer(minLength: 0)
+                iconBtn("sliders", on: m.popOpen, dot: m.dot) { m.togglePop() }
+            }
+            .padding(.horizontal, 14)
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: {
+                HStack(spacing: 8) {
+                    NcCass(colors: m.filmC, w: 22, h: 16)
+                    Text(m.film).font(QFont.pixel(11)).foregroundStyle(QC.fg)
+                    if !m.push.isEmpty { Text(m.push).font(QFont.pixel(11)).foregroundStyle(QC.amber) }
+                    PixelIcon("down", px: 1.5, color: QC.mute)
+                }
+                .padding(.leading, 6).padding(.trailing, 12).frame(minWidth: 128).frame(height: 36).contentShape(Capsule())
+            }
+            .buttonStyle(NcPress(k: 0.95)).qGlass(Capsule(), interactive: true)
+        }
+    }
+    private func iconBtn(_ ic: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            PixelIcon(ic, px: 2, color: on ? QC.amber : NcC.icon)
+                .frame(width: 40, height: 40).contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    if dot { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(9) }
+                }
+        }
+        .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 13, style: .continuous), interactive: true)
+    }
+
+    // MARK: objektivy a EV dole v hledáčku
+    private var vfControls: some View {
+        let vf = m.vf, y = vf.maxY - 10 - 21
+        return ZStack(alignment: .topLeading) {
+            if !m.lenses.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(Array(m.lenses.enumerated()), id: \.offset) { _, l in
+                        Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("zoom", l.z) } label: {
+                            Text(l.t).font(QFont.pixel(12)).foregroundStyle(l.on ? QC.amber : Color(hex: "#cfc7bc"))
+                                .rotationEffect(.degrees(m.rot))
+                                .frame(width: m.narrow ? 38 : 44, height: 34)
+                                .background(Capsule().fill(l.on ? QC.amber.opacity(0.18) : .clear))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3).qGlass(Capsule())
+                .ncHot("lens", m)
+                .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
+                .position(x: vf.midX, y: y)
+            }
+            if let ev = m.ev {
+                let w: CGFloat = m.evCmp ? 54 : 82
+                Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("ev") } label: {
+                    Text(ev).font(QFont.pixel(11)).tracking(0.6).foregroundStyle(m.evOn ? QC.amber : QC.fg.opacity(0.9))
+                        .frame(width: w, height: 42).contentShape(Capsule())
+                }
+                .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true)
+                .ncHot("ev", m)
+                .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
+                .position(x: vf.maxX - 10 - w / 2, y: y)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: m.lensHide)
+    }
+
+    // MARK: spodní řada: film · spoušť · galerie
+    private var bottom: some View {
+        HStack {
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: {
+                NcCass(colors: m.filmC, w: 34, h: 24).rotationEffect(.degrees(m.rot))
+                    .frame(width: 60, height: 60).contentShape(Rectangle())
+            }
+            .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+            Spacer(minLength: 0)
+            Button { m.call("shoot") } label: { NcShutter(s: m.shut).frame(width: 80, height: 80).contentShape(Circle()) }
+                .buttonStyle(NcPress(k: 0.93))
+            Spacer(minLength: 0)
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("gal") } label: {
+                ZStack {
+                    NcC.panel2
+                    if let t = m.thumb { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill).rotationEffect(.degrees(m.rot)) }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(hex: "#3b3631"), lineWidth: 2))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(NcPress())
+        }
+        .padding(.horizontal, 12)
+    }
+
+    // MARK: Pomůcky
+    private var popView: some View {
+        let H = UIScreen.main.bounds.height, maxH = max(200, H - m.top.maxY - 2 - 40)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(m.pop.enumerated()), id: \.offset) { _, it in popItem(it) }
+            }
+            .padding(8)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 252).frame(maxHeight: maxH).fixedSize(horizontal: false, vertical: true)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(NcC.panel.opacity(0.82)))
+        .qGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 25, y: 20)
+        .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+    }
+    @ViewBuilder private func popItem(_ it: NcPopItem) -> some View {
+        switch it.t {
+        case "h":
+            Text(it.s).font(QFont.pixel(10)).tracking(1.4).foregroundStyle(QC.mute).padding(.horizontal, 8).padding(.vertical, 6)
+        case "i":
+            Text(it.s).font(QFont.mono(10, .semibold)).foregroundStyle(QC.amber).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(QC.amber.opacity(0.08))).padding(.top, 2).padding(.bottom, 6)
+        case "s":
+            HStack(spacing: 4) {
+                ForEach(Array(it.seg.enumerated()), id: \.offset) { _, b in
+                    Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", b.q) } label: {
+                        Text(b.s).font(QFont.pixel(it.seg.count > 3 || b.s.count > 6 ? 9 : 11)).lineLimit(1).minimumScaleFactor(0.7)
+                            .foregroundStyle(b.on ? NcC.ink : QC.mute)
+                            .frame(maxWidth: .infinity).frame(height: 32)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(b.on ? NcC.lcd : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(4).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NcC.panel2))
+            .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 6)
+        default:
+            let col = it.on ? (it.on2 ? NcC.teal : QC.amber) : NcC.icon
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", it.id) } label: {
+                HStack(spacing: 10) {
+                    PixelIcon(it.ic, px: 2, color: col).shadow(color: it.on ? col.opacity(0.6) : .clear, radius: 4)
+                    Text(it.l).font(QFont.text(14)).foregroundStyle(QC.fg).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(it.v).font(QFont.pixel(11)).tracking(0.6).foregroundStyle(it.on ? col : QC.mute).lineLimit(1)
+                }
+                .padding(.horizontal, 8).frame(height: 46).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).opacity(it.dis ? 0.45 : 1)
+        }
+    }
+
+    // MARK: toast
+    @ViewBuilder private var toastView: some View {
+        if let t = m.toast {
+            let H = UIScreen.main.bounds.height
+            HStack(spacing: 12) {
+                Text(t.t).font(QFont.text(13.5)).foregroundStyle(QC.fg).lineLimit(3).multilineTextAlignment(.leading)
+                if let a = t.a {
+                    Button { withAnimation(.easeOut(duration: 0.2)) { m.toast = nil }; m.call("toast") } label: {
+                        Text(a).font(QFont.text(12.5, .semibold)).foregroundStyle(NcC.ink)
+                            .padding(.horizontal, 12).padding(.vertical, 6).background(RoundedRectangle(cornerRadius: 9).fill(NcC.lcd))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .qGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(maxWidth: UIScreen.main.bounds.width - 48)
+            .ncHot("toast", m)
+            .id(t.id)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.bottom, 120)
+            .frame(height: H)
+        }
+    }
+}
+
+/// kazeta filmu: tři barvy filmu ve skleněném rámečku
+struct NcCass: View {
+    let colors: [Color]
+    var w: CGFloat, h: CGFloat
+    var body: some View {
+        let cs = colors.isEmpty ? [QC.dim] : Array(colors.prefix(3))
+        HStack(spacing: 0) { ForEach(0..<cs.count, id: \.self) { i in cs[i] } }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: h * 0.22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: h * 0.22, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+    }
+}
+
+/// žlutý pásek pod hledáčkem: položky podle režimu, ťuknutí = výběr, tah po položce = o krok
+struct NcStrip: View {
+    @ObservedObject var m: NcModel
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "#f2ad44"), Color(hex: "#e99c33")], startPoint: .top, endPoint: .bottom))
+            Canvas { ctx, size in
+                var p = Path()
+                var y: CGFloat = 1.5
+                while y < size.height { var x: CGFloat = 1.5; while x < size.width { p.addEllipse(in: CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5)); x += 3 }; y += 3 }
+                ctx.fill(p, with: .color(NcC.ink.opacity(0.13)))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NcC.ink.opacity(0.18), lineWidth: 1).allowsHitTesting(false)
+            if let k = m.pk, let c = m.chips.first(where: { $0.k == k }) { picker(c).transition(.opacity) } else { items.transition(.opacity) }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, 12).padding(.top, 10)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(NcC.ink)
+    }
+
+    private var items: some View {
+        let c = m.chips
+        return ZStack {
+            if let f = c.first { HStack { chip(f); Spacer(minLength: 0) } }
+            if c.count == 2 { HStack { Spacer(minLength: 0); chip(c[1]) } }
+            if c.count >= 3 {
+                chip(c[1])
+                HStack { Spacer(minLength: 0); chip(c[2]) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: c.map { $0.kind + $0.k })
+    }
+
+    @ViewBuilder private func chip(_ c: NcChip) -> some View {
+        let body = HStack(spacing: 6) {
+            if c.kind == "rec" {
+                NcBlink().frame(width: 8, height: 8)
+                Text(c.t).font(QFont.pixel(16)).foregroundStyle(Color(hex: "#a3180c"))
+            } else if c.kind == "off" {
+                Text(c.t).font(QFont.pixel(16)).opacity(0.38)
+                    .overlay(Rectangle().fill(NcC.ink.opacity(0.6)).frame(height: 2).rotationEffect(.degrees(-14)))
+            } else {
+                if !c.ic.isEmpty { PixelIcon(rows: NcC.smallRows(c.ic), small: true, px: 2, color: NcC.ink) }
+                if !c.t.isEmpty { Text(c.t).font(QFont.pixel(16)).lineLimit(1).fixedSize() }
+                if !c.k2.isEmpty { Text(c.k2).font(QFont.pixel(16)).opacity(0.6).fixedSize() }
+            }
+        }
+        .opacity(c.wait ? 0.55 : 1)
+        .frame(height: 44).padding(.horizontal, 8).contentShape(Rectangle())
+        switch c.kind {
+        case "film":
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: { body }.buttonStyle(NcPress(k: 0.94))
+        case "pk":
+            body.gesture(stepGesture(c))
+        default:
+            body
+        }
+    }
+
+    private func stepGesture(_ c: NcChip) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                let st = Int((v.translation.width / 26).rounded(.towardZero))
+                let done = NcStrip.steps[c.k] ?? 0
+                if st != done {
+                    let d = st - done
+                    NcStrip.steps[c.k] = st
+                    for _ in 0..<abs(d) { m.call("step", c.k, d < 0 ? 1 : -1) }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                }
+            }
+            .onEnded { v in
+                NcStrip.steps[c.k] = nil
+                if abs(v.translation.width) < 10 && abs(v.translation.height) < 20 { UISelectionFeedbackGenerator().selectionChanged(); m.openPk(c.k) }
+            }
+    }
+    static var steps: [String: Int] = [:]
+
+    private func picker(_ c: NcChip) -> some View {
+        HStack(spacing: 0) {
+            Button { m.closePk() } label: {
+                PixelIcon(rows: NcC.smallRows(c.ic), small: true, px: 2, color: NcC.ink).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.leading, 6)
+            ScrollViewReader { sp in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 2) {
+                        ForEach(Array(c.vals.enumerated()), id: \.offset) { i, t in
+                            Button {
+                                m.pkIdle()
+                                if i != c.i { UISelectionFeedbackGenerator().selectionChanged(); m.call("set", c.k, i) }
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { sp.scrollTo(i, anchor: .center) }
+                            } label: {
+                                Text(t).font(QFont.pixel(16)).foregroundStyle(i == c.i ? NcC.lcdHi : NcC.ink).opacity(i == c.i ? 1 : 0.5)
+                                    .padding(.horizontal, 10).frame(minWidth: 52).frame(height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(i == c.i ? NcC.ink : .clear))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).id(i)
+                        }
+                    }
+                    .padding(.horizontal, 60)
+                }
+                .scrollIndicators(.hidden)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.24), .init(color: .black, location: 0.76), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                .onAppear { sp.scrollTo(c.i, anchor: .center) }
+                .simultaneousGesture(DragGesture().onChanged { _ in m.pkIdle() })
+            }
+            Button { m.closePk() } label: {
+                PixelIcon(rows: NcC.smallRows("x"), small: true, px: 2, color: NcC.ink).frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.trailing, 6)
+        }
+    }
+}
+
+private struct NcBlink: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { tl in
+            Rectangle().fill(Color(hex: "#c52414")).opacity(Int(tl.date.timeIntervalSinceReferenceDate * 2) % 2 == 0 ? 1 : 0)
+        }
+    }
+}
+
+/// režimy DOUBLE · HALF · FOTO · KLIP · DLOUHÁ: vybraný uprostřed, ťuknutí nebo tah do strany
+struct NcModes: View {
+    @ObservedObject var m: NcModel
+    @State private var widths: [String: CGFloat] = [:]
+    var body: some View {
+        GeometryReader { g in
+            let L = m.modes, i = L.firstIndex(of: m.mode) ?? 0
+            let before = L.prefix(i).reduce(CGFloat(0)) { $0 + (widths[$1] ?? 50) + 22 }
+            let off = g.size.width / 2 - before - (widths[m.mode] ?? 50) / 2
+            HStack(spacing: 22) {
+                ForEach(L, id: \.self) { md in
+                    let on = md == m.mode
+                    Button { if !on { m.call("mode", md) } } label: {
+                        Text(md).font(QFont.pixel(12)).tracking(1.7)
+                            .foregroundStyle(on ? QC.amber : QC.dim).shadow(color: on ? QC.amber.opacity(0.5) : .clear, radius: 5)
+                            .fixedSize()
+                            .frame(height: g.size.height)
+                            .overlay(alignment: .bottom) { if on { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(.bottom, 6) } }
+                            .background(GeometryReader { q in Color.clear.onAppear { widths[md] = q.size.width }.onChange(of: q.size.width) { _, w in widths[md] = w } })
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .fixedSize()
+            .offset(x: off)
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: m.mode)
+            .frame(width: g.size.width, height: g.size.height, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { v in
+                guard abs(v.translation.width) > 30, abs(v.translation.width) > abs(v.translation.height) else { return }
+                let j = min(max(i + (v.translation.width < 0 ? 1 : -1), 0), L.count - 1)
+                if j != i { m.call("mode", L[j]) }
+            })
+        }
+        .clipped()
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18), .init(color: .black, location: 0.82), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+    }
+}
+
+/// spoušť „Tečky + kolečko“: bílé tečky, KLIP červené (při natáčení se slijí do čtverečku), DLOUHÁ jantarová, kolečko = průběh
+struct NcShutter: View {
+    let s: NcShut
+    private struct Dot: Identifiable { let id: Int; let x: CGFloat; let y: CGFloat; let r: CGFloat; let d: CGFloat }
+    private static let dots: [Dot] = {
+        var out: [Dot] = []
+        let R: CGFloat = 28, step: CGFloat = 3.9, rF: CGFloat = 19, big: CGFloat = 1.75, h = step * 0.866
+        let jn = Int((R / h).rounded(.up)), inn = Int((R / step).rounded(.up)) + 1
+        var n = 0
+        for j in -jn...jn { for i in -inn...inn {
+            let x = CGFloat(i) * step + (j & 1 != 0 ? step / 2 : 0), y = CGFloat(j) * h, rr = (x * x + y * y).squareRoot()
+            if rr > R { continue }
+            let rad = rr < rF ? big : big - (rr - rF) / (R - rF) * (big - 0.7)
+            out.append(Dot(id: n, x: x, y: y, r: rad, d: rr)); n += 1
+        } }
+        return out
+    }()
+    var body: some View {
+        let n = 48, lit = Int((s.lit * Double(n)).rounded())
+        ZStack {
+            Canvas { ctx, size in
+                let c = CGPoint(x: size.width / 2, y: size.height / 2), k = size.width / 80
+                for i in 0..<n {
+                    let an = Double(i) / Double(n) * .pi * 2 - .pi / 2, bigT = i % 6 == 0
+                    let r0 = (bigT ? 33.5 : 35) * k, r1 = 38.5 * k
+                    var p = Path()
+                    p.move(to: CGPoint(x: c.x + CGFloat(cos(an)) * r0, y: c.y + CGFloat(sin(an)) * r0))
+                    p.addLine(to: CGPoint(x: c.x + CGFloat(cos(an)) * r1, y: c.y + CGFloat(sin(an)) * r1))
+                    let col: Color = i < lit ? (s.rec ? NcC.red : QC.amber) : Color(hex: "#f3eee6").opacity(0.55)
+                    ctx.stroke(p, with: .color(col), lineWidth: (bigT ? 2 : 1.4) * k)
+                }
+                ctx.fill(Path(CGRect(x: c.x - 1.5 * k, y: 0, width: 3 * k, height: 3 * k)), with: .color(QC.amber))
+            }
+            ForEach(Self.dots) { d in dot(d) }
+        }
+        .opacity(s.busy && !s.rec && !s.hold ? 0.6 : 1)
+    }
+    private func dot(_ d: Dot) -> some View {
+        let sq: CGFloat = 13.5
+        var f = s.clip ? Color(hex: "#ff6a58") : Color(hex: "#fbf6ee"), o = 1.0, sc: CGFloat = 1, dx: CGFloat = 0, dy: CGFloat = 0
+        if s.rec {
+            f = NcC.red
+            let out = max(0, abs(d.x) - sq) > 0 || max(0, abs(d.y) - sq) > 0
+                || (max(0, abs(d.x) - sq + 4) * max(0, abs(d.x) - sq + 4) + max(0, abs(d.y) - sq + 4) * max(0, abs(d.y) - sq + 4)).squareRoot() > 4.6
+            if out {
+                let tx = (d.x < 0 ? -1 : 1) * min(abs(d.x), sq - 2), ty = (d.y < 0 ? -1 : 1) * min(abs(d.y), sq - 2)
+                dx = tx - d.x; dy = ty - d.y; sc = 0.01; o = 0
+            } else { sc = 0.9 }
+        } else if s.long { f = QC.amber; o = 0.92; sc = 0.86 }
+        return Circle().fill(f).frame(width: d.r * 2, height: d.r * 2)
+            .scaleEffect(sc).opacity(o)
+            .offset(x: d.x + dx, y: d.y + dy)
+            .animation(.spring(response: 0.5, dampingFraction: 0.62).delay(Double(d.d) * 0.005), value: s.rec)
+            .animation(.easeOut(duration: 0.25), value: s.clip)
+            .animation(.easeOut(duration: 0.25), value: s.long)
+    }
+}
