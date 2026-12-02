@@ -73,6 +73,13 @@ final class NcModel: ObservableObject {
     @Published var menu: [NcMenuItem] = []
     private var shClosed = Date.distantPast
     private var fq: SheetIn?                  // stav výběru filmu z webu – data okna počítá CamSheet (QNATIVE.nsheet)
+    /* jádro foťáku (QNATIVE.ncore): web posílá jen stav a co kamera umí (cq), režim, pásek a spoušť počítá CamCore;
+       akce se v appce projeví hned (bez čekání na web) a web je dostane taky – jeho stav se 0,9 s nepřebírá */
+    private(set) var core = CoreSt()
+    private var rt = CoreRt()
+    private var lit = 0.0
+    private var coreHold = Date.distantPast
+    private var hasCore = false
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
     var onVis: ((Bool) -> Void)?
@@ -112,27 +119,33 @@ final class NcModel: ObservableObject {
         guard v else { return }
         set(\.vf, Self.rect(s["vf"])); set(\.top, Self.rect(s["top"])); set(\.strip, Self.rect(s["sr"])); set(\.modesR, Self.rect(s["mr"])); set(\.bot, Self.rect(s["bot"]))
         set(\.zr, Self.rect(s["zr"])); set(\.er, Self.rect(s["er"])); set(\.bw, CGFloat(max(30, Self.num(s["bw"]))))
-        set(\.film, (s["film"] as? String) ?? "")
-        set(\.filmC, ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) })
-        set(\.push, (s["push"] as? String) ?? "")
-        set(\.dot, (s["dot"] as? Bool) ?? false)
+        let cq = s["cq"] as? [String: Any]
+        if cq == nil {
+            set(\.film, (s["film"] as? String) ?? "")
+            set(\.filmC, ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) })
+            set(\.push, (s["push"] as? String) ?? "")
+            set(\.dot, (s["dot"] as? Bool) ?? false)
+        }
         set(\.lenses, ((s["lens"] as? [[String: Any]]) ?? []).map { NcLens(z: Self.num($0["z"]), t: ($0["t"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
         set(\.narrow, (s["narrow"] as? Bool) ?? false)
         set(\.lensHide, (s["lh"] as? Bool) ?? false)
         set(\.ev, s["ev"] as? String)
         set(\.evOn, (s["evOn"] as? Bool) ?? false)
         set(\.evCmp, (s["evCmp"] as? Bool) ?? false)
-        set(\.modes, (s["modes"] as? [String]) ?? [])
-        set(\.mode, (s["mode"] as? String) ?? "")
-        set(\.chips, ((s["strip"] as? [[String: Any]]) ?? []).map {
-            NcChip(k: ($0["k"] as? String) ?? "", kind: ($0["kind"] as? String) ?? "info", ic: ($0["ic"] as? String) ?? "", t: ($0["t"] as? String) ?? "",
-                   k2: ($0["k2"] as? String) ?? "", vals: ($0["vals"] as? [String]) ?? [], i: Int(Self.num($0["i"])), wait: ($0["wait"] as? Bool) ?? false)
-        })
-        if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
-        if let sh = s["shut"] as? [String: Any] {
-            set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
-                          busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: Self.num(sh["lit"])))
+        if let cq {
+            rt = CoreRt(cq["rt"] as? [String: Any] ?? [:]); lit = Self.num(cq["lit"])
+            if Date() > coreHold { core = CoreSt(cq["st"] as? [String: Any] ?? [:]) }
+            hasCore = true; derive()
+        } else {
+            set(\.modes, (s["modes"] as? [String]) ?? [])
+            set(\.mode, (s["mode"] as? String) ?? "")
+            set(\.chips, Self.chipsOf((s["strip"] as? [[String: Any]]) ?? []))
+            if let sh = s["shut"] as? [String: Any] {
+                set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
+                              busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: Self.num(sh["lit"])))
+            }
         }
+        if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
         set(\.pop, ((s["pop"] as? [[String: Any]]) ?? []).map { p in
             NcPopItem(t: (p["t"] as? String) ?? "", s: (p["s"] as? String) ?? "", id: (p["id"] as? String) ?? "", ic: (p["ic"] as? String) ?? "",
                       l: (p["l"] as? String) ?? "", v: (p["v"] as? String) ?? "", on: (p["on"] as? Bool) ?? false, on2: (p["on2"] as? Bool) ?? false,
@@ -155,6 +168,42 @@ final class NcModel: ObservableObject {
         if sh != sheet, sh.isEmpty || Date().timeIntervalSince(shClosed) > 0.5 {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = sh; if !sh.isEmpty { popOpen = false; pk = nil } }
         }
+    }
+    static func chipsOf(_ a: [[String: Any]]) -> [NcChip] {
+        a.map {
+            NcChip(k: ($0["k"] as? String) ?? "", kind: ($0["kind"] as? String) ?? "info", ic: ($0["ic"] as? String) ?? "", t: ($0["t"] as? String) ?? "",
+                   k2: ($0["k2"] as? String) ?? "", vals: ($0["vals"] as? [String]) ?? [], i: Int(num($0["i"])), wait: ($0["wait"] as? Bool) ?? false)
+        }
+    }
+    /// režim, pásek, spoušť a film ze stavu (CamCore)
+    private func derive() {
+        func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<NcModel, T>, _ v: T) { if self[keyPath: kp] != v { self[keyPath: kp] = v } }
+        set(\.modes, CamCore.modes(rt))
+        set(\.mode, CamCore.mode(core, rt))
+        set(\.chips, Self.chipsOf(CamCore.strip(core, rt)))
+        let sh = CamCore.shut(core, rt)
+        set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
+                          busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: lit))
+        set(\.film, core.film)
+        set(\.filmC, ((CamSheet.info(core.film, QStore.shared.sheetIn(SheetIn()))?["c"] as? [String]) ?? []).map { Color(hex: $0) })
+        set(\.push, CamCore.push(core))
+        set(\.dot, core.grid || core.timer != 0 || core.zebra != 0)
+        if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
+    }
+    /// akce foťáku: s jádrem se stav změní v appce hned, web ji provede taky (focení dál dělá on)
+    func act(_ op: String, _ a: Any, _ b: Any? = nil) {
+        if hasCore {
+            var n: CoreSt?
+            switch op {
+            case "mode": n = CamCore.modeApply(core, rt, a as? String ?? "")?.st
+            case "step": n = CamCore.step(core, a as? String ?? "", b as? Int ?? 0)
+            case "set": n = CamCore.set(core, a as? String ?? "", b as? Int ?? -1)
+            case "setFilm": if let f = a as? String, f != core.film { var c = core; c.film = f; n = c }
+            default: break
+            }
+            if let n { core = n; coreHold = Date().addingTimeInterval(0.9); derive() }
+        }
+        call(op, a, b)
     }
     /// data okna filmu ze Swiftu (stav z webu + zrcadlo nastavení); když film nezná, web je pošle sám
     func sheetSwift() {
@@ -577,7 +626,7 @@ struct NcStrip: View {
                 if st != done {
                     let d = st - done
                     NcStrip.steps[c.k] = st
-                    for _ in 0..<abs(d) { m.call("step", c.k, d < 0 ? 1 : -1) }
+                    for _ in 0..<abs(d) { m.act("step", c.k, d < 0 ? 1 : -1) }
                     UISelectionFeedbackGenerator().selectionChanged()
                 }
             }
@@ -600,7 +649,7 @@ struct NcStrip: View {
                         ForEach(Array(c.vals.enumerated()), id: \.offset) { i, t in
                             Button {
                                 m.pkIdle()
-                                if i != c.i { UISelectionFeedbackGenerator().selectionChanged(); m.call("set", c.k, i) }
+                                if i != c.i { UISelectionFeedbackGenerator().selectionChanged(); m.act("set", c.k, i) }
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { sp.scrollTo(i, anchor: .center) }
                             } label: {
                                 Text(t).font(QFont.pixel(16)).foregroundStyle(i == c.i ? NcC.lcdHi : NcC.ink).opacity(i == c.i ? 1 : 0.5)
@@ -646,7 +695,7 @@ struct NcModes: View {
             HStack(spacing: 22) {
                 ForEach(L, id: \.self) { md in
                     let on = md == m.mode
-                    Button { if !on { m.call("mode", md) } } label: {
+                    Button { if !on { m.act("mode", md) } } label: {
                         Text(md).font(QFont.pixel(12)).tracking(1.7)
                             .foregroundStyle(on ? QC.amber : QC.dim).shadow(color: on ? QC.amber.opacity(0.5) : .clear, radius: 5)
                             .fixedSize()
@@ -666,7 +715,7 @@ struct NcModes: View {
             .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { v in
                 guard abs(v.translation.width) > 30, abs(v.translation.width) > abs(v.translation.height) else { return }
                 let j = min(max(i + (v.translation.width < 0 ? 1 : -1), 0), L.count - 1)
-                if j != i { m.call("mode", L[j]) }
+                if j != i { m.act("mode", L[j]) }
             })
         }
         .clipped()
@@ -894,7 +943,7 @@ struct NcFilmPanel: View {
             guard let v, v != m.fs.code else { return }
             userAt = Date()
             UISelectionFeedbackGenerator().selectionChanged()
-            m.call("setFilm", v)
+            m.act("setFilm", v)
         }
         .onChange(of: fs.code) { _, c in
             // film změněný jinde (boční tlačítko); během vlastního posouvání starší stav z webu ignorovat

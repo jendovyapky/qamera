@@ -1805,7 +1805,7 @@ window.__qCtl = (k, v) => {
 /* RAW a KLIP jsou dva režimy spouště: když je zapnutý KLIP, spoušť točí a RAW se nepoužije → svítí jen jeden */
 /* Co spoušť skutečně udělá (stejné pořadí jako capture). Uložené přání (S.nraw, S.nclip) ≠ aktivní režim:
    tlačítko svítí jen když se režim opravdu použije, zapamatované, ale teď nepoužité = tlumené (.wait) s důvodem po ťuknutí. */
-function capPath() { if (nativeClipOk()) return 'clip'; if (S.timeIdx > 0) return 'long'; if (nativeRawOk()) return 'raw'; if (nativeStillOk()) return 'still'; return 'stream'; }
+function capPath() { return cPath(coreSt(), coreRt()); }
 function clipWhy() { if (!CAM.live) return 'Klip jde jen se zapnutou kamerou'; if (CAM.facing === 'user') return 'Klip zatím jen zadní kamerou'; if (S.dbl) return 'Klip nejde s Double – vypni Double'; if (S.dispo) return 'Klip nejde s jednorázovkou'; return ''; }
 function rawWhy() { if (S.nclip) return ''; if (!CAM.live) return 'RAW jde jen se zapnutou kamerou'; if (S.timeIdx > 0) return 'Dlouhá expozice se skládá z hledáčku, RAW se nepoužije'; if (S.fmt === 'half') return 'Half se skládá z hledáčku, RAW se nepoužije'; if (S.dbl) return 'Double se skládá z hledáčku, RAW se nepoužije'; if (S.dispo) return 'Jednorázovka fotí z hledáčku, RAW se nepoužije'; if (CAM.facing === 'user' && !(window.QNATIVE && QNATIVE.rawf && CAM.nat)) return 'Přední kamera tady RAW neumí'; return ''; }
 let modeKey = '';
@@ -3039,18 +3039,14 @@ function QSI(nm) { const rows = QSIS[nm]; if (!rows) return ''; const w = rows[0
   return `<svg class="px qpt" viewBox="0 0 ${w} ${h}" style="width:${w * 2}px;height:${h * 2}px" aria-hidden="true"><path d="${q}"/></svg>`; }
 const CAM_MODES = ['DOUBLE', 'HALF', 'FOTO', 'KLIP', 'DLOUHÁ'];
 const camModes = () => CAM_MODES.filter(m => m !== 'KLIP' || (window.QNATIVE && QNATIVE.clip));
-function camMode() { return S.dbl ? 'DOUBLE' : S.fmt === 'half' ? 'HALF' : S.nclip && window.QNATIVE && QNATIVE.clip ? 'KLIP' : S.timeIdx > 0 ? 'DLOUHÁ' : 'FOTO'; }
+function camMode() { return cMode(coreSt(), coreRt()); }
 /* režimy se navzájem vylučují: nový režim vypne ostatní (Double, Half, Klip, dlouhý čas) */
 function setMode(m) { if (S.busy) { toast('Počkej, až se dofotí'); return; } if (m === camMode()) return;
-  let lost = '';
-  if (S.dbl && m !== 'DOUBLE') { if (S.dblFirst) lost = 'první snímek Double zahozen'; S.dbl = false; S.dblFirst = null; showGhost(null); }
-  if (S.fmt === 'half' && m !== 'HALF') { if (S.halfPending) lost = 'rozpracovaná půlka zahozena'; S.fmt = S.fmt0 && S.fmt0 !== 'half' ? S.fmt0 : 'full'; S.halfPending = null; }
-  if (S.nclip && m !== 'KLIP') { S.nclip = false; store.set('nclip', false); }
-  if (S.timeIdx > 0 && m !== 'DLOUHÁ') { S.time0 = S.timeIdx; S.timeIdx = 0; if (timApi) timApi.set(0); }
-  if (m === 'DOUBLE') { S.dbl = true; S.dblFirst = null; }
-  if (m === 'HALF') { S.fmt0 = S.fmt; S.fmt = 'half'; S.halfPending = null; }
-  if (m === 'KLIP') { S.nclip = true; store.set('nclip', true); }
-  if (m === 'DLOUHÁ') { S.timeIdx = S.time0 || 4; if (timApi) timApi.set(S.timeIdx); }
+  const was = coreSt(), r = cModeApply(was, coreRt(), m); if (!r) return; const n = r.st, lost = r.lost;
+  if (was.dbl !== n.dbl) { S.dblFirst = null; if (!n.dbl) showGhost(null); } S.dbl = n.dbl;
+  if (was.fmt !== n.fmt) S.halfPending = null; S.fmt = n.fmt; S.fmt0 = n.fmt0;
+  if (was.nclip !== n.nclip) store.set('nclip', n.nclip); S.nclip = n.nclip;
+  S.time0 = n.time0; if (was.timeIdx !== n.timeIdx) { S.timeIdx = n.timeIdx; if (timApi) timApi.set(n.timeIdx); }
   updFmt(); layoutVf(true); modeKey = ''; updLcd(); buzz(5);
   if (lost) toast(m + ': ' + lost); else if (m === 'KLIP' && clipWhy()) toast(clipWhy()); }
 /* tah doprava v hledáčku = dlouhý čas → režim DLOUHÁ (ostatní režimy se vypnou) */
@@ -3065,6 +3061,41 @@ const CTXO = {
   q: { ic: 'q', lab: 'KVALITA', vals: () => ['p12', 'p48', 'raw'], txt: v => ({ p12: 'P12', p48: 'P48', raw: 'RAW' })[v], get: () => S.q || 'p12', set: v => setQ(v, true) },
   len: { ic: 'len', lab: 'DÉLKA', vals: () => [5, 15, 30, 60], txt: v => mmss(v), get: () => NCLIP.max, set: v => { NCLIP.max = v; store.set('clen', v); } } };
 const CTX = { pk: null, hold: false, k: '' };
+/* Jádro foťáku bez DOM (stav + co zařízení umí → režim, cesta spouště, pásek, spoušť, přepnutí režimu).
+   Stejně počítá CamCore.swift – CI porovnává (ios/Tests/corecases.json z tools/pw/genfilm.js). */
+const CG = { fmt: s => s.fmt, time: s => s.timeIdx, slow: s => s.slow, q: s => s.q, len: s => s.clen };
+const CF = { fmt: 'fmt', time: 'timeIdx', slow: 'slow', q: 'q', len: 'clen' };
+function coreSt() { return { film: S.film, iso: ISO_STOPS[S.isoIdx] || 'A', fmt: S.fmt, fmt0: S.fmt0 || '', dbl: !!S.dbl, nclip: !!S.nclip, nraw: !!S.nraw, timeIdx: S.timeIdx || 0, time0: S.time0 || 0,
+  slow: S.slowMode || 0, q: S.q || 'p12', clen: NCLIP.max, grid: !!S.grid, timer: +S.timer || 0, zebra: +S.zebra || 0 }; }
+function coreRt() { const N = window.QNATIVE || {}, w = NCLIP.wait;
+  return { live: !!CAM.live, nat: !!CAM.nat, nlog: !!CAM.nlog, front: CAM.facing === 'user', dispo: !!S.dispo, busy: S.busy ? String(S.busy) : '', half: !!S.halfPending, dbl1: !!S.dblFirst,
+    recT: S.busy === 'clip' && w && w.t0 ? Math.floor((performance.now() - w.t0) / 1000) : 0, qraw: !!N.raw, qrawf: !!N.rawf, qclip: !!N.clip }; }
+const cModes = rt => CAM_MODES.filter(m => m !== 'KLIP' || rt.qclip);
+const cMode = (st, rt) => st.dbl ? 'DOUBLE' : st.fmt === 'half' ? 'HALF' : st.nclip && rt.qclip ? 'KLIP' : st.timeIdx > 0 ? 'DLOUHÁ' : 'FOTO';
+function cPath(st, rt) { const sh = st.fmt !== 'half' && !st.dbl && !rt.dispo;
+  if (rt.qclip && st.nclip && rt.live && !rt.front && !st.dbl && !rt.dispo) return 'clip'; if (st.timeIdx > 0) return 'long';
+  if (rt.qraw && st.nraw && rt.live && (!rt.front || (rt.qrawf && rt.nat)) && sh) return 'raw'; if (rt.nat && rt.nlog && rt.live && !rt.front && sh) return 'still'; return 'stream'; }
+function cPush(st) { const f = FILM[st.film] || FILM.P400, pk = st.iso === 'A' ? 0 : clamp(Math.log2(+st.iso / f.iso), -3, 3);
+  return Math.abs(pk) > .05 ? (pk > 0 ? '+' : '−') + Math.abs(Math.round(pk * 3) / 3).toFixed(1).replace('.', ',').replace(',0', '') : ''; }
+function cStrip(st, rt) { const m = cMode(st, rt), it = [];
+  const chip = (k, wait) => { const o = CTXO[k], v = o.vals(), cur = CG[k](st); return { k, kind: 'pk', ic: k === 'slow' ? SLOW_MODES[st.slow] : o.ic, t: k === 'slow' ? '' : String(o.txt(cur)), vals: v.map(x => String(o.txt(x))), i: v.indexOf(cur), wait: !!wait }; };
+  it.push({ k: 'film', kind: 'film', ic: 'film', t: st.film, k2: cPush(st) });
+  if (m === 'KLIP') { it.push(rt.busy === 'clip' ? { k: 'rec', kind: 'rec', t: mmss(rt.recT) } : chip('len')); it.push({ k: 'fps', kind: 'info', ic: 'fps', t: '24' }); return it; }
+  if (m === 'FOTO') { if (rt.qraw) it.push(chip('q', cPath(st, rt) !== 'raw')); it.push(chip('fmt')); }
+  if (m === 'DLOUHÁ') { it.push(chip('time')); it.push(chip('slow')); }
+  if (m === 'HALF') { it.push({ k: 'half', kind: 'info', ic: 'half', t: rt.half ? '2/2' : '1/2' }); if (rt.qraw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
+  if (m === 'DOUBLE') { it.push({ k: 'dbl', kind: 'info', ic: 'double', t: rt.dbl1 ? '2/2' : '1/2' }); if (rt.qraw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
+  return it; }
+function cShut(st, rt) { const clip = cPath(st, rt) === 'clip'; return { clip, rec: rt.busy === 'clip', long: st.timeIdx > 0 && !clip, busy: !!rt.busy, hold: rt.busy === 'timer' || rt.busy === 'raw' }; }
+function cModeApply(st, rt, m) { if (rt.busy || m === cMode(st, rt)) return null; const n = Object.assign({}, st); let lost = '';
+  if (n.dbl && m !== 'DOUBLE') { if (rt.dbl1) lost = 'první snímek Double zahozen'; n.dbl = false; }
+  if (n.fmt === 'half' && m !== 'HALF') { if (rt.half) lost = 'rozpracovaná půlka zahozena'; n.fmt = n.fmt0 && n.fmt0 !== 'half' ? n.fmt0 : 'full'; }
+  if (n.nclip && m !== 'KLIP') n.nclip = false;
+  if (n.timeIdx > 0 && m !== 'DLOUHÁ') { n.time0 = n.timeIdx; n.timeIdx = 0; }
+  if (m === 'DOUBLE') n.dbl = true; if (m === 'HALF') { n.fmt0 = n.fmt; n.fmt = 'half'; } if (m === 'KLIP') n.nclip = true; if (m === 'DLOUHÁ') n.timeIdx = n.time0 || 4;
+  return { st: n, lost }; }
+function cStep(st, k, d) { const o = CTXO[k]; if (!o) return null; const v = o.vals(), i = v.indexOf(CG[k](st)), j = clamp(i + d, 0, v.length - 1); return i < 0 || j === i ? null : cSet(st, k, j); }
+function cSet(st, k, j) { const o = CTXO[k]; if (!o) return null; const v = o.vals()[j]; if (v === undefined) return null; const n = Object.assign({}, st); n[CF[k]] = v; if (k === 'time') n.time0 = v; return n; }
 const qIc = o => QSI(typeof o.ic === 'function' ? o.ic() : o.ic);
 function qChip(k) { const o = CTXO[k], v = o.get(); return `<button class="cell ch" data-pk="${k}" aria-label="${o.lab} ${o.txt(v)}">${qIc(o)}${k === 'slow' ? '' : `<span>${o.txt(v)}</span>`}</button>`; }
 function qTog(k, ic, on, lab, wait) { return `<button class="cell ch tg${on ? '' : ' no'}${on && wait ? ' wait' : ''}" data-tg="${k}" aria-pressed="${on}" aria-label="${lab}">${ic ? QSI(ic) : `<span class="tw">${lab}</span>`}</button>`; }
@@ -3161,16 +3192,7 @@ function ncWant() { if (S.screen !== 'camera' || window.NGALO || document.hidden
   if (document.querySelector('canvas.intro')) return false; const sc = $('#scrim'); if (sc && sc.classList.contains('on')) return false;
   for (const e of document.querySelectorAll('.sheet')) if (e._open) return false; return true; }
 const ncR = el => { if (!el) return [0, 0, 0, 0]; const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(v => Math.round(v * 10) / 10); };
-function ncStrip() { const m = camMode(), raw = !!(window.QNATIVE && QNATIVE.raw), it = [];
-  const pk = pushK(), pt = Math.abs(pk) > .05 ? (pk > 0 ? '+' : '−') + Math.abs(Math.round(pk * 3) / 3).toFixed(1).replace('.', ',').replace(',0', '') : '';
-  const chip = (k, wait) => { const o = CTXO[k], v = o.vals(), cur = o.get(); return { k, kind: 'pk', ic: typeof o.ic === 'function' ? o.ic() : o.ic, t: k === 'slow' ? '' : o.txt(cur), vals: v.map(x => String(o.txt(x))), i: v.indexOf(cur), wait: !!wait }; };
-  it.push({ k: 'film', kind: 'film', ic: 'film', t: S.film, k2: pt });
-  if (m === 'KLIP') { const w = NCLIP.wait; it.push(S.busy === 'clip' ? { k: 'rec', kind: 'rec', t: mmss(w && w.t0 ? (performance.now() - w.t0) / 1000 : 0) } : chip('len')); it.push({ k: 'fps', kind: 'info', ic: 'fps', t: '24' }); return it; }
-  if (m === 'FOTO') { if (raw) it.push(chip('q', capPath() !== 'raw')); it.push(chip('fmt')); }
-  if (m === 'DLOUHÁ') { it.push(chip('time')); it.push(chip('slow')); }
-  if (m === 'HALF') { it.push({ k: 'half', kind: 'info', ic: 'half', t: S.halfPending ? '2/2' : '1/2' }); if (raw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
-  if (m === 'DOUBLE') { it.push({ k: 'dbl', kind: 'info', ic: 'double', t: S.dblFirst ? '2/2' : '1/2' }); if (raw) it.push({ k: 'raw', kind: 'off', t: 'RAW' }); }
-  return it; }
+function ncStrip() { return cStrip(coreSt(), coreRt()); }
 function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
   for (const el of pop.children) { if (el.hidden) continue;
     if (el.tagName === 'H5') out.push({ t: 'h', s: el.textContent });
@@ -3180,6 +3202,7 @@ function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
     else if (el.classList.contains('seg')) out.push({ t: 's', b: [...el.children].map((b, i) => ({ q: '#' + el.id + ' > :nth-child(' + (i + 1) + ')', s: b.textContent, on: b.classList.contains('on') })) }); }
   return out; }
 /* data výběru filmu spočítá appka sama (QNATIVE.nsheet, CamSheet.swift); když neumí, pošle __qNc('fsWeb') a web je posílá dál sám */
+const ncoreOk = () => !!(window.QNATIVE && QNATIVE.ncore);
 const nsheetOk = () => !!(window.QNATIVE && QNATIVE.nsheet && QNATIVE.qstore) && !NCUI.fsWeb;
 function ncFilm() { return ncFilmOf({ film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' }); }
 /* data výběru filmu ve foťáku jen ze stavu (bez DOM) – stejně počítá CamSheet.swift, CI porovnává (ios/Tests/sheetcases.json) */
@@ -3209,6 +3232,7 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
     ev: ep && getComputedStyle(ep).display !== 'none' ? ep.textContent : null, evOn: !!(ep && ep.classList.contains('on')), evCmp: !!(ep && ep.classList.contains('cmp')),
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
+    cq: ncoreOk() ? { st: coreSt(), rt: coreRt(), lit: SHU && SHU.lit || 0 } : null,
     pop: ncPop(), rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' ? ncMenu() : null }; }
 function ncLoop(ts) { requestAnimationFrame(ncLoop);
   if (ts && ts - (NCUI.t || 0) < 45) return; NCUI.t = ts || 0;

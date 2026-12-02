@@ -66,7 +66,19 @@ const ROOT = path.join(__dirname, '..', '..');
     const VF = [[{ film: 'P400' }, 1080, 1920, 2, 1600], [{ film: 'C200C', grain: .8 }, 720, 1280, 1.5, 200], [{ film: 'TX400' }, 1080, 1440, 3, 400], [{ film: 'V3-500T', awb: [3200, 2] }, 1080, 1920, 1, 500]];
     const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; })
       .concat(VF.map(([P0, w, h, zoom, iso]) => { const P = Object.assign(JSON.parse(JSON.stringify(base)), P0); util.e.hasE = true; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso, seed: 7, zoom }); util.e.hasE = false; return { P, w, h, zoom, iso, hasE: true, out: U }; }));
-    return { data, cases, camcases, sheetcases };
+    // testovací případy jádra foťáku (cMode / cPath / cStrip / cShut / cModeApply / cStep): stav + co zařízení umí → výsledek
+    const S0 = { film: 'P400', iso: 'A', fmt: 'full', fmt0: '', dbl: false, nclip: false, nraw: true, timeIdx: 0, time0: 0, slow: 0, q: 'p12', clen: 60, grid: false, timer: 0, zebra: 0 };
+    const R0 = { live: true, nat: true, nlog: true, front: false, dispo: false, busy: '', half: false, dbl1: false, recT: 0, qraw: true, qrawf: true, qclip: true };
+    const CC = [[{}, {}], [{ iso: '800', film: 'G200' }, {}], [{ iso: '100', film: 'P400', q: 'raw', fmt: '66' }, {}], [{ nclip: true, clen: 15 }, {}], [{ nclip: true }, { busy: 'clip', recT: 75 }],
+      [{ nclip: true }, { front: true }], [{ nclip: true }, { qclip: false }], [{ timeIdx: 3, slow: 2 }, {}], [{ timeIdx: 5, nclip: true }, { qclip: false }], [{ fmt: 'half', fmt0: '66' }, { half: true }],
+      [{ dbl: true, nraw: true }, { dbl1: true }], [{ dbl: true }, { qraw: false }], [{ nraw: false }, {}], [{}, { front: true, qrawf: false }], [{}, { front: true, nat: false }], [{}, { live: false }],
+      [{}, { nlog: false, qraw: false }], [{ q: 'p48', grid: true }, { dispo: true }], [{ film: 'V3-500T', iso: '1600' }, { busy: 'raw' }], [{ film: 'TX400', iso: '3200', time0: 6 }, { busy: 'timer' }],
+      [{ film: 'KC64', iso: '200' }, {}], [{ film: 'E100', iso: '125' }, {}]];
+    const corecases = CC.map(([a, b]) => { const st = Object.assign({}, S0, a), rt = Object.assign({}, R0, b);
+      const ap = {}; CAM_MODES.forEach(m => { const r = cModeApply(st, rt, m); ap[m] = r ? { st: r.st, lost: r.lost } : null; });
+      const sp = {}; ['fmt', 'time', 'slow', 'q', 'len'].forEach(k => { sp[k + '+'] = cStep(st, k, 1); sp[k + '-'] = cStep(st, k, -1); sp[k + '0'] = cSet(st, k, 0); });
+      return { st, rt, out: JSON.parse(JSON.stringify({ mode: cMode(st, rt), modes: cModes(rt), path: cPath(st, rt), strip: cStrip(st, rt), shut: cShut(st, rt), push: cPush(st), apply: ap, step: sp })) }; });
+    return { data, cases, camcases, sheetcases, corecases };
   });
   const js = JSON.stringify(r.data);
   fs.writeFileSync(path.join(ROOT, 'ios/Sources/FilmData.swift'),
@@ -77,6 +89,8 @@ const ROOT = path.join(__dirname, '..', '..');
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/camcases.json'), JSON.stringify(r.camcases));
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/sheetcases.json'), JSON.stringify(r.sheetcases));
   console.log('výběr filmu případy', r.sheetcases.length);
+  fs.writeFileSync(path.join(ROOT, 'ios/Tests/corecases.json'), JSON.stringify(r.corecases));
+  console.log('jádro foťáku případy', r.corecases.length);
   console.log('foťák případy', r.camcases.length);
   console.log('filmy', Object.keys(r.data.films).length, 'případy', r.cases.length, 'null', r.cases.filter(x => !x.out).length, errs.length ? errs : 'chyby žádné');
   await b.close();

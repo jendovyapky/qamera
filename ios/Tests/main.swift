@@ -99,4 +99,28 @@ if args.count > 4, let sd = FileManager.default.contents(atPath: args[4]), let s
     }
     print("výběr filmu případy \(shN), chybné \(shBad)")
 }
-exit(bad == 0 && camBad == 0 && shBad == 0 ? 0 : 1)
+// jádro foťáku (CamCore) × web cMode / cPath / cStrip / cShut / cModeApply / cStep (corecases.json)
+var coBad = 0, coN = 0
+if args.count > 5, let cd = FileManager.default.contents(atPath: args[5]), let cc = (try? JSONSerialization.jsonObject(with: cd)) as? [[String: Any]] {
+    for (i, c) in cc.enumerated() {
+        let st = CoreSt(c["st"] as? [String: Any] ?? [:]), rt = CoreRt(c["rt"] as? [String: Any] ?? [:]), exp = c["out"] as? [String: Any] ?? [:]
+        coN += 1
+        var ap: [String: Any] = [:]
+        for m in CamCore.modesAll { if let r = CamCore.modeApply(st, rt, m) { ap[m] = ["st": r.st.dict, "lost": r.lost] } else { ap[m] = NSNull() } }
+        var sp: [String: Any] = [:]
+        for k in ["fmt", "time", "slow", "q", "len"] {
+            sp[k + "+"] = CamCore.step(st, k, 1)?.dict ?? NSNull(); sp[k + "-"] = CamCore.step(st, k, -1)?.dict ?? NSNull(); sp[k + "0"] = CamCore.set(st, k, 0)?.dict ?? NSNull()
+        }
+        let got: [String: Any] = ["mode": CamCore.mode(st, rt), "modes": CamCore.modes(rt), "path": CamCore.path(st, rt), "strip": CamCore.strip(st, rt),
+                                  "shut": CamCore.shut(st, rt), "push": CamCore.push(st), "apply": ap, "step": sp]
+        var msg: [String] = []
+        for k in Set(got.keys).union(exp.keys).sorted() where !same(got[k], exp[k]) {
+            if let a = got[k] as? [String: Any], let b = exp[k] as? [String: Any] {
+                for kk in Set(a.keys).union(b.keys).sorted() where !same(a[kk], b[kk]) { msg.append("\(k).\(kk) web \(b[kk] ?? "–") swift \(a[kk] ?? "–")"); break }
+            } else { msg.append("\(k) web \(exp[k] ?? "–") swift \(got[k] ?? "–")") }
+        }
+        if !msg.isEmpty { coBad += 1; print("✗ jádro foťáku #\(i): " + msg.prefix(4).joined(separator: "; ")) }
+    }
+    print("jádro foťáku případy \(coN), chybné \(coBad)")
+}
+exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 ? 0 : 1)
