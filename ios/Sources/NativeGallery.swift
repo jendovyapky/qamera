@@ -24,6 +24,7 @@ final class GalleryModel: ObservableObject {
     @Published var items: [GalItem] = []
     @Published var filter: String?
     @Published var thumbs: [Int: UIImage] = [:]
+    private var tkey: [Int: String] = [:]       // pro jaké úpravy je náhled
     @Published var toast: String?
     @Published var undoId: Int?
     @Published var playing: URL?
@@ -32,9 +33,10 @@ final class GalleryModel: ObservableObject {
     var onEdit: ((Int) -> Void)?
     var onWeb: ((String) -> Void)?      // JS pro web (starý editor, export, smazat, vrátit, přidat)
     var onClose: ((String?) -> Void)?
+    var noAnim = false
     private var pending: Set<Int> = []
     private var queued: Set<Int> = []
-    private let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .userInitiated)
+    private let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .utility)
     private let off = OffRenderer()
     static let cache: URL = {
         let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("qthumb", isDirectory: true)
@@ -78,7 +80,7 @@ final class GalleryModel: ObservableObject {
                                key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar))))
         }
         let old = Dictionary(items.map { ($0.id, $0.key) }, uniquingKeysWith: { a, _ in a })
-        for it in out where old[it.id] != nil && old[it.id] != it.key { thumbs[it.id] = nil } // po úpravě nový náhled
+        for it in out where old[it.id] != nil && old[it.id] != it.key { want(it) } // po úpravě nový náhled (starý zůstává do té doby)
         items = out.sorted { $0.date > $1.date }
         Ladeni.log("nativní galerie: \(items.count) fotek, \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
     }
@@ -93,7 +95,7 @@ final class GalleryModel: ObservableObject {
 
     /// náhled: z cache, jinak vykreslit s filmem (na pozadí, jeden po druhém)
     func want(_ it: GalItem) {
-        guard thumbs[it.id] == nil, !queued.contains(it.id) else { return }
+        guard tkey[it.id] != it.key, !queued.contains(it.id) else { return }
         queued.insert(it.id)
         let cu = Self.cache.appendingPathComponent("\(it.id)-\(it.key).jpg")
         q.async { [weak self] in
@@ -106,7 +108,7 @@ final class GalleryModel: ObservableObject {
                     try? d.write(to: cu)
                 }
             }
-            DispatchQueue.main.async { self.queued.remove(it.id); if let img { self.thumbs[it.id] = img } }
+            DispatchQueue.main.async { self.queued.remove(it.id); if let img { self.thumbs[it.id] = img; self.tkey[it.id] = it.key } }
         }
     }
     private func render(_ it: GalItem) -> UIImage? {
@@ -159,6 +161,7 @@ final class GalleryModel: ObservableObject {
 struct GalleryView: View {
     @ObservedObject var model: GalleryModel
     @State private var dragX: CGFloat = 0
+    @State private var peeking = false
     var body: some View {
         ZStack(alignment: .bottom) {
             QC.bg.ignoresSafeArea()
@@ -182,15 +185,28 @@ struct GalleryView: View {
             }
             if let im = model.full { FullView(image: im, before: nil) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
+        .overlay(alignment: .leading) {
+            GeometryReader { g in
+                Color.clear.frame(width: 22).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { v in
+                        if !peeking { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
+                        dragX = max(0, v.translation.width)
+                    }.onEnded { v in
+                        let w = g.size.width
+                        if v.translation.width > w / 3 || v.predictedEndTranslation.width - v.translation.width > 220 {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 1)) { dragX = w + 20 }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { model.noAnim = true; model.onClose?(nil) }
+                        } else {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragX = 0 }
+                            peeking = false; model.onWeb?("window.__qGalPeek && __qGalPeek(0)")
+                        }
+                    })
+            }
+            .frame(width: 22)
+        }
         .offset(x: dragX)
+        .shadow(color: .black.opacity(dragX > 0 ? 0.5 : 0), radius: 18)
         .preferredColorScheme(.dark)
-        .gesture(DragGesture(minimumDistance: 12).onChanged { v in
-            if v.startLocation.x < 28, v.translation.width > 0 { dragX = v.translation.width }
-        }.onEnded { v in
-            guard v.startLocation.x < 28 else { return }
-            if v.translation.width > 110 || v.predictedEndTranslation.width > 260 { model.onClose?(nil) }
-            else { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragX = 0 } }
-        })
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
     }
 
@@ -203,7 +219,7 @@ struct GalleryView: View {
             Text("GALERIE").font(QFont.pixel(13)).foregroundStyle(QC.fg).padding(.leading, 4)
             Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute)
             Spacer(minLength: 0)
-            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?("window.galleryAdd && galleryAdd()") } label: {
+            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?("window.NGALO = false; natCam(); window.galleryAdd && galleryAdd()") } label: {
                 PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
             .buttonStyle(.plain).qGlass(Circle(), interactive: true)

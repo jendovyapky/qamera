@@ -462,11 +462,12 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 guard let self else { return }
                 self.gal = nil
                 self.js(after ?? "window.__qGalClose && __qGalClose()")
-                wk?.dismiss(animated: true)
+                wk?.dismiss(animated: !model.noAnim)
             }
             let hc = UIHostingController(rootView: GalleryView(model: model))
+            hc.view.backgroundColor = .clear   // při tahu zpět je pod galerií vidět foťák
             wk = hc
-            hc.modalPresentationStyle = .fullScreen
+            hc.modalPresentationStyle = .overFullScreen
             hc.modalTransitionStyle = .crossDissolve
             hc.overrideUserInterfaceStyle = .dark
             topVC().present(hc, animated: true)

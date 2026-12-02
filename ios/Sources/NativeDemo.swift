@@ -391,7 +391,10 @@ final class DemoModel: ObservableObject {
     // MARK: štětec (tahy v P.mstroke = { subj|sky|bg: [[x, y, r, přidat]] }, x / y 0–1 na fotce shora, r = podíl delší strany)
     static let maskKeys = ["subj", "sky", "bg", "depth"]
     var maskImage: CIImage?   // R předmět, G obloha, B pozadí (jen pro kreslení, ne pro SwiftUI)
-    @Published var brush: Int?             // 1 přidat, 0 ubrat, nil = štětec vypnutý
+    @Published var brush: Int? { didSet { if brush == nil { bz = 1; bzA = .center } } }   // 1 přidat, 0 ubrat, nil = štětec vypnutý
+    @Published var bz: CGFloat = 1             // přiblížení fotky při štětci (dva prsty)
+    @Published var bzA: UnitPoint = .center
+    var pinching = false
     @Published var brushSize = DemoModel.ud.object(forKey: "demo.brush") as? Double ?? 0.08 { didSet { Self.ud.set(brushSize, forKey: "demo.brush") } }   // podíl šířky fotky na obrazovce
     private var chans: [CGContext] = [], chanImg: [CIImage?] = [nil, nil, nil, nil], drawn: [String: [[Double]]] = [:]
     private var lastDab: (Double, Double)?, lastOverlay = Date.distantPast
@@ -455,11 +458,12 @@ final class DemoModel: ObservableObject {
     }
     /// tah štětcem: u, v = poloha na fotce v editoru (0–1, shora)
     func brushAt(_ u: Double, _ v: Double) {
+        guard !pinching else { return }
         guard masks != nil, let b = brush else { if masks == nil { say("Hledám předmět a oblohu…") }; return }
         let c = crop, a = Double(aspect)
         let (x, y) = CropMath.toSource(u, v, c, a)
         let cv = cropCover(c["ar"] ?? 0), s = c["s"] ?? 1
-        let r = brushSize * cv.0 / s * a / max(a, 1)
+        let r = brushSize * cv.0 / s * a / max(a, 1) / Double(max(1, bz))   // přiblížená fotka = jemnější štětec (na displeji stejně velký)
         var pts: [(Double, Double)] = []
         if let l = lastDab {
             let dx = (x - l.0) * a / max(a, 1), dy = (y - l.1) / max(a, 1), dist = hypot(dx, dy), n = Int((dist / (r * 0.3)).rounded(.up))
@@ -908,6 +912,7 @@ struct DemoView: View {
     @ObservedObject var model: DemoModel
     var close: () -> Void
     @Namespace private var ns
+    @State private var bzBase: CGFloat = 1
     private let tick = UISelectionFeedbackGenerator()
 
     var body: some View {
@@ -918,9 +923,10 @@ struct DemoView: View {
                 photo.padding(.horizontal, 12).padding(.top, 6)
                 pages.frame(height: panelH).padding(.top, 6)
                     .animation(.spring(response: 0.42, dampingFraction: 0.86), value: panelH)
-                Color.clear.frame(height: 56)
+                Color.clear.frame(height: brushing ? 4 : 56)
             }
-            tabBar.padding(.horizontal, 40).padding(.bottom, 2)
+            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: brushing)
+            if !brushing { tabBar.padding(.horizontal, 40).padding(.bottom, 2).transition(.move(edge: .bottom).combined(with: .opacity)) }
             if let t = model.toast { toastView(t) }
             if let im = model.full { FullView(image: im, before: model.beforeImg ?? model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
@@ -990,6 +996,16 @@ struct DemoView: View {
             if !p, model.beforeP != nil { withAnimation(.easeOut(duration: 0.1)) { model.beforeP = nil }; return }
             withAnimation(.easeOut(duration: 0.1)) { model.before = p }
         }, perform: {})
+        .scaleEffect(brushing ? model.bz : 1, anchor: model.bzA)
+        .simultaneousGesture(MagnifyGesture()
+            .onChanged { v in
+                guard brushing else { return }
+                if !model.pinching { model.pinching = true; bzBase = model.bz; if model.bz <= 1.01 { model.bzA = v.startAnchor } }
+                model.bz = min(6, max(1, bzBase * v.magnification))
+            }
+            .onEnded { _ in model.pinching = false; if model.bz < 1.08 { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.bz = 1 } } },
+            including: brushing ? .all : .subviews)
+        .clipped()
         // tlačítko celá obrazovka až nad gesty fotky (štětec ani před/po ho nechytí), kolem něj mrtvá zóna
         .overlay(alignment: .topTrailing) {
             Button { model.openFull() } label: {
@@ -1002,8 +1018,10 @@ struct DemoView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var brushing: Bool { model.tab == 1 && model.adv == "mask" && model.brush != nil }
     /// výška panelu podle obsahu (zbytek dostane fotka)
     private var panelH: CGFloat {
+        if brushing { return 84 }
         switch model.tab {
         case 0: return 186
         case 2: return 156
@@ -1459,10 +1477,17 @@ struct AdvPanel: View {
             HStack(spacing: 8) {
                 brushBtn(1, "PŘIDAT"); brushBtn(0, "UBRAT")
                 QMiniSlider(value: model.brushSize, min: 0.02, max: 0.3) { model.brushSize = $0 }
-                Circle().stroke(QC.fg.opacity(0.7), lineWidth: 1).frame(width: 6 + model.brushSize * 60, height: 6 + model.brushSize * 60).frame(width: 26)
+                if brushing {
+                    Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { model.brush = nil }; UISelectionFeedbackGenerator().selectionChanged() } label: {
+                        Text("HOTOVO").font(QFont.pixel(9)).foregroundStyle(QC.bg).padding(.horizontal, 12).frame(height: 32).background(Capsule().fill(QC.amber))
+                    }.buttonStyle(.plain).transition(.opacity)
+                } else {
+                    Circle().stroke(QC.fg.opacity(0.7), lineWidth: 1).frame(width: 6 + model.brushSize * 60, height: 6 + model.brushSize * 60).frame(width: 26)
+                }
             }
             .frame(height: 34)
             .padding(.horizontal, 16)
+            if !brushing {
             if model.maskSel == "depth" {
                 QRangeRow(label: "Hranice", value: model.maskVal("depth", "cut"), min: -1, max: 1, def: 0,
                           text: { let i = Int(($0 * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0" },
@@ -1480,6 +1505,7 @@ struct AdvPanel: View {
                           set: { model.setMask(model.maskSel, k, $0); model.hideMask() }, end: { model.commit() })
             }
             .padding(.horizontal, 16)
+            }
         }
     }
     private func brushBtn(_ b: Int, _ t: String) -> some View {
@@ -1736,22 +1762,23 @@ struct BrushLayer: View {
     @State private var pt: CGPoint?
     var body: some View {
         GeometryReader { g in
-            let rv = model.brushSize * g.size.width
+            let z = max(1, model.bz), rv = model.brushSize * g.size.width / z, lift = Self.lift / z
             ZStack {
                 Color.clear.contentShape(Rectangle())
                 if let f = pt {
                     // kreslí se kousek nad prstem (prst nezakryje, kam se kreslí); od prstu vede čárka ke kroužku
-                    let p = CGPoint(x: f.x, y: f.y - Self.lift)
-                    Path { q in q.move(to: CGPoint(x: f.x, y: f.y - 6)); q.addLine(to: CGPoint(x: p.x, y: p.y + rv)) }
-                        .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.2, lineCap: .round)).allowsHitTesting(false)
-                    Circle().fill(Color.white.opacity(0.85)).frame(width: 5, height: 5).position(x: f.x, y: f.y - 6).allowsHitTesting(false)
-                    Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.2).background(Circle().fill(Color.white.opacity(model.brush == 1 ? 0.1 : 0.02)))
+                    let p = CGPoint(x: f.x, y: f.y - lift)
+                    Path { q in q.move(to: CGPoint(x: f.x, y: f.y - 6 / z)); q.addLine(to: CGPoint(x: p.x, y: p.y + rv)) }
+                        .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.2 / z, lineCap: .round)).allowsHitTesting(false)
+                    Circle().fill(Color.white.opacity(0.85)).frame(width: 5 / z, height: 5 / z).position(x: f.x, y: f.y - 6 / z).allowsHitTesting(false)
+                    Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.2 / z).background(Circle().fill(Color.white.opacity(model.brush == 1 ? 0.1 : 0.02)))
                         .frame(width: rv * 2, height: rv * 2).position(p).allowsHitTesting(false)
                 }
             }
             .gesture(DragGesture(minimumDistance: 0).onChanged { d in
+                if model.pinching { pt = nil; return }
                 pt = d.location
-                model.brushAt(Double(d.location.x / max(1, g.size.width)), Double((d.location.y - Self.lift) / max(1, g.size.height)))
+                model.brushAt(Double(d.location.x / max(1, g.size.width)), Double((d.location.y - lift) / max(1, g.size.height)))
             }.onEnded { _ in pt = nil; model.brushEnd() })
         }
     }
