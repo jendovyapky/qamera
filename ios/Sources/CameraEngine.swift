@@ -83,6 +83,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var lastFrame = 0.0
     private var sent = 0
     private var framesOut = 0
+    /// web snímky skoro nepotřebuje (hledáček v Metalu, focení dělá appka): jen meta 2×/s a malý JPEG každé 2 s (přechod z foťáku)
+    var feedLow = false
+    private var lowN = 0
+    /// geometrický průměr jasu hledáčku na světle scény (jako webové liveMean) – jas pro vyvolání RAW, měří appka sama
+    private(set) var viewMean: Double?
+    private var meanT = 0.0
     private var pktMs = 0.0
     var onFrame: ((Data) -> Void)?   // LocalServer → /__live
     private var lastISO: Float = 0
@@ -270,7 +276,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         CameraEngine.markStarting()
         q.async {
             self.stopNow()
-            self.sent = 0; self.errRetry = 0
+            self.sent = 0; self.errRetry = 0; self.lowN = 0; self.viewMean = nil
             do {
                 guard let (dev, lz) = self.pick(lens) else { throw QError(message: "kamera nenalezena") }
                 guard let (fmt, log) = self.format(dev, full: full, og: og && dev.position != .front) else { throw QError(message: "kamera neumí video") }
@@ -623,11 +629,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if let d = device { _ = effBias(d) }
         let mv = MetalViewfinder.current
         mv?.frame(img, log: log, peak: peakNow > 0 ? Float(min(4, max(1, device?.videoZoomFactor ?? 1))) : 0, eb: ebNow) // krok peakingu = zoom kamery
-        let now = CACurrentMediaTime(), mvLive = mv?.live ?? false, minDt = mvLive ? 1.0 / 4 : 1.0 / 31
+        let now = CACurrentMediaTime(), mvLive = mv?.live ?? false
+        if log, now - meanT > 0.25 { meanT = now; _ = QCatch.run { self.viewMean = self.measureMean(img) } }
+        let low = mvLive && feedLow, minDt = low ? 0.5 : mvLive ? 1.0 / 4 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
+        let metaOnly = low && lowN % 4 != 0
+        lowN += 1
         var pkt: Data?
-        if QCatch.run({ pkt = self.packet(img, side: mvLive ? 720 : 1600) }) != nil { return }
+        if QCatch.run({ pkt = self.packet(img, side: low ? 480 : mvLive ? 720 : 1600, metaOnly: metaOnly) }) != nil { return }
         guard let pkt else { return }
         pktMs = pktMs * 0.9 + (CACurrentMediaTime() - now) * 100
         framesOut += 1
@@ -721,7 +731,34 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return off
     }
 
-    private func packet(_ img: CIImage, side: CGFloat = 1600) -> Data? {
+    /// jako webové liveMean: zdroj hledáčku 48 px → sRGB na lineární → vrácené rameno → jas → geometrický průměr
+    private func measureMean(_ img: CIImage) -> Double? {
+        let e = img.extent, k = 48 / max(1, e.width)
+        var v = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
+        viewCube.setValue(v, forKey: kCIInputImageKey); v = viewCube.outputImage ?? v
+        let W = 48, H = max(1, Int((e.height * k).rounded()))
+        var px = [UInt8](repeating: 0, count: W * H * 4)
+        px.withUnsafeMutableBytes { p in ctx.render(v, toBitmap: p.baseAddress!, rowBytes: W * 4, bounds: CGRect(x: 0, y: 0, width: W, height: H), format: .RGBA8, colorSpace: nil) }
+        func lin(_ b: UInt8) -> Double {
+            var x = Double(b) / 255
+            x = x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+            return x > 0.55 ? 0.55 - 0.45 * log(max(1e-4, 1 - (x - 0.55) / 0.45)) : x
+        }
+        var s = 0.0, n = 0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            s += log2(max(1e-5, 0.2126 * lin(px[i]) + 0.7152 * lin(px[i + 1]) + 0.0722 * lin(px[i + 2]))); n += 1
+        }
+        return n > 0 ? pow(2, s / Double(n)) : nil
+    }
+
+    private func packet(_ img: CIImage, side: CGFloat = 1600, metaOnly: Bool = false) -> Data? {
+        if metaOnly { // jen „žiju“ + jas pro web (hlídač, dojíždění expozice), bez obrazu
+            let mj = (try? JSONSerialization.data(withJSONObject: ["w": 0, "h": 0, "log": log, "lens": lens, "eb": Double(ebNow)] as [String: Any])) ?? Data("{}".utf8)
+            var pkt = Data()
+            var n = UInt32(2 + mj.count).bigEndian, m = UInt16(mj.count).bigEndian
+            pkt.append(Data(bytes: &n, count: 4)); pkt.append(Data(bytes: &m, count: 2)); pkt.append(mj)
+            return pkt
+        }
         let e = img.extent, k = min(1, side / max(e.width, e.height))
         var v = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
         if log { viewCube.setValue(v, forKey: kCIInputImageKey); v = viewCube.outputImage ?? v }

@@ -1718,6 +1718,9 @@ function natTrack(info) { const st = { zoom: 1 };
     getSettings: () => ({ zoom: st.zoom, width: info.w, height: info.h, facingMode: CAM.facing }),
     applyConstraints: async c => { const a = (c && c.advanced && c.advanced[0]) || {}; if (a.zoom != null) { st.zoom = a.zoom; natPost({ kind: 'ncam', op: 'zoom', z: a.zoom }); } if (a.torch != null) natPost({ kind: 'ncam', op: 'torch', on: !!a.torch }); },
     stop() {} }; }
+/* web potřebuje obraz z kamery jen tam, kde fotku skládá sám (half, double, jednorázovka, dlouhý čas, stream), nebo když hledáček kreslí sám / jinde (film scan) */
+function natFeed() { const p = capPath(), need = !NCAM.mvf || !!capturing || p === 'long' || p === 'stream' || S.screen !== 'camera' || !!S.dispo || !!S.dbl || S.fmt === 'half';
+  if (need !== NCAM.feed) { NCAM.feed = need; natPost({ kind: 'ncam', op: 'feed', on: need }); } }
 function natStream() {
   return new Promise((res, rej) => {
     const ac = new AbortController(); NCAM.ctrl = ac; let first = true, got = false, decoding = false, pend = null, pendEb = null, tries = 0;
@@ -1733,7 +1736,8 @@ function natStream() {
         if (buf.length) { const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb; } else buf = value;
         while (buf.length >= 6) { const n = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0; if (buf.length < 4 + n) break;
           const ml = (buf[4] << 8) | buf[5]; let meta = null; try { meta = JSON.parse(td.decode(buf.subarray(6, 6 + ml))); } catch {}
-          const jpg = buf.slice(6 + ml, 4 + n); buf = buf.subarray(4 + n); if (meta) CAM.nlog = !!meta.log; got = true; show(jpg, meta && meta.eb); } }
+          const jpg = buf.slice(6 + ml, 4 + n); buf = buf.subarray(4 + n); if (meta && 'log' in meta) CAM.nlog = !!meta.log; got = true;
+          if (jpg.length) show(jpg, meta && meta.eb); else if (!first) { NCAM.alive = performance.now(); NCAM.eb = meta && typeof meta.eb === 'number' ? meta.eb : NCAM.eb; } } }
       throw new Error('stream skončil'); })
       .catch(e => { if (ac.signal.aborted) return; if (first && !got && ++tries > 14) { rej(e); return; } setTimeout(() => { if (!ac.signal.aborted && CAM.nat) open(); }, 300); }); // spojení spadlo (uspání, nový server) → znovu
     open(); setTimeout(() => { if (first) { ac.abort(); rej(new Error('kamera neposílá obraz')); } }, 6000);
@@ -3294,8 +3298,9 @@ function startCam() {
     if (NCAM.mvf && !capturing && now - (LIVE.mt || 0) < 32) return; // hledáček kreslí Metal → web jen 30× za s (poloha hledáčku, hlídač)
     LIVE.mt = now;
     const t = (now - camT0) / 1000, fresh = drawLive(t) !== false;
-    if (CAM.nat && CAM.live && NCAM.last && performance.now() - NCAM.last > 2500) natRevive(); // snímky z kamery appky nechodí → znovu spustit
-    const ln = LIVE.n = (LIVE.n || 0) + 1;
+    if (CAM.nat && CAM.live && NCAM.last && performance.now() - Math.max(NCAM.last, NCAM.alive || 0) > 2500) natRevive();
+    const ln = LIVE.n = (LIVE.n || 0) + 1; // snímky z kamery appky nechodí → znovu spustit (výše)
+    if (CAM.nat && ln % 10 === 0) natFeed(); // snímky z kamery jen když je web opravdu potřebuje
     if (CAM.nat && ln % 45 === 0) natCtl(); // boční tlačítko: pořadí filmů se mohlo změnit (oblíbené)
     if (ln % 15 === 0) { updModes(); placeModes(); } // přední kamera, ztráta kamery… → tlačítka RAW / KLIP podle skutečné cesty
     if (capturing) capturing.step(now);
@@ -3478,7 +3483,8 @@ const nativeRawOk = () => !!(window.QNATIVE && QNATIVE.raw && S.nraw && CAM.live
 window.__qRawShot = id => { const w = NRAW.wait; if (!w || w.id !== id || NRAW.shot) return; NRAW.shot = true; qlog('RAW vyfocený, hledáček zpět'); if (S.screen === 'camera') liveOn(); hud('raw', ['VYVOLÁVÁM']); };
 window.__qRaw = (id, ok, a) => { const w = NRAW.wait; if (!w || w.id !== id) return; NRAW.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
 // appka hlídá tlačítka hlasitosti jen ve foťáku (jinak hlasitost funguje normálně)
-function natCam() { if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'cam', on: S.screen === 'camera' && !window.NGALO });
+function natCam() { if (window.QNATIVE && window.webkit && S.screen !== 'camera' && NCAM.feed === false) { NCAM.feed = true; natPost({ kind: 'ncam', op: 'feed', on: true }); }
+  if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'cam', on: S.screen === 'camera' && !window.NGALO });
   if (S.screen === 'camera' && CAM.nat) NCAM.last = performance.now(); if (window.QNATIVE && QNATIVE.mvf) natVf(); } // mimo foťák appka kameru pozastaví → po návratu hlídač chvíli počká na první snímek
 /* natočení telefonu (appka, akcelerometr): o kolik stupňů po směru hodin otočit snímek na výšku, aby byl rovně; ovládání zůstává na výšku */
 S.orient = 0; S.orot = 0; S.ffull = !!store.get('ffull', false); window.__qOrient = d => { S.orient = ((+d || 0) % 360 + 360) % 360; orientUi(); try { updPop(); } catch {} };

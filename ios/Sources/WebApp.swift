@@ -262,6 +262,9 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 cam.setCtl(films: m["films"] as? [String], film: m["film"] as? Int, ev: m["ev"] as? Double,
                            lenses: m["lenses"] as? [String], lens: m["lens"] as? Int, str: m["str"] as? Double)
             case "stop": cam.stop(); server?.liveClose()
+            case "feed": // web snímky z kamery (ne)potřebuje: half, double, jednorázovka, dlouhý čas, stream, film scan
+                CameraEngine.shared.feedLow = !((m["on"] as? Bool) ?? true)
+                Ladeni.log("snímky pro web: \(CameraEngine.shared.feedLow ? "jen meta" : "plné")")
             case "audio": // režim KLIP: mikrofon do session + audio session na nahrávání
                 let on = (m["on"] as? Bool) ?? false
                 if let vol { vol.setRecord(on) { cam.setAudio(on) } } else { cam.setAudio(on) }
@@ -313,7 +316,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             // kvalita RAW (jeden snímek ze senzoru bez Applu): jen do dobrého světla, v šeru ProRAW (web to podle label řekne)
             let bayer = ((m["bayer"] as? Bool) ?? false) && !(isoNow > 400)
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
-                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
+                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: CameraEngine.shared.viewMean ?? (m["mean"] as? Double), manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
