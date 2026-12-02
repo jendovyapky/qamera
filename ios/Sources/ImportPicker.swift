@@ -13,6 +13,7 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
     var onStart: ((Int) -> Void)?
     var onItem: (([String: Any]) -> Void)?
     var onDone: ((Int, Int, String?) -> Void)?
+    var onPhase: ((Int, String, Double) -> Void)?   // průběh jedné položky (index, text, 0–1) – jinak by import jedné RAW fotky stál na 0 %
 
     func present(from vc: UIViewController) {
         var c = PHPickerConfiguration()
@@ -42,6 +43,8 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
             let sem = DispatchSemaphore(value: 0)
             var item: [String: Any]?, err: String?
             let t0 = CACurrentMediaTime()
+            let ph: (String, Double) -> Void = { [weak self] st, f in self?.onPhase?(i, st, f) }
+            ph(movT != nil ? "Načítám video…" : "Načítám z Fotek…", 0.03)
             if movT != nil {
                 // video: soubor platí jen v callbacku → zkopírovat, převod až potom (trvá)
                 var copy: URL?
@@ -54,6 +57,7 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
                 }
                 if sem.wait(timeout: .now() + 300) == .timedOut { err = "video se nenačetlo (iCloud?)" }
                 if let c = copy {
+                    ph("Převádím video…", 0.3)
                     do { item = try Self.convertVideo(c) } catch { err = error.localizedDescription }
                     try? FileManager.default.removeItem(at: c)
                 }
@@ -66,7 +70,7 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
                 defer { sem.signal() }
                 guard let url else { err = e?.localizedDescription ?? "soubor se nenačetl"; return }
                 autoreleasepool {
-                    do { item = try Self.convert(url, raw: rawT != nil) } catch { err = error.localizedDescription }
+                    do { item = try Self.convert(url, raw: rawT != nil, phase: ph) } catch { err = error.localizedDescription }
                 }
             }
             if sem.wait(timeout: .now() + 120) == .timedOut { err = "fotka se nenačetla (iCloud?)" }
@@ -119,7 +123,7 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
         return o
     }
 
-    static func convert(_ url: URL, raw: Bool) throws -> [String: Any] {
+    static func convert(_ url: URL, raw: Bool, phase: (String, Double) -> Void = { _, _ in }) throws -> [String: Any] {
         try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
         let id = "imp-" + UUID().uuidString
         var o: [String: Any] = [:]
@@ -130,16 +134,20 @@ final class ImportPicker: NSObject, PHPickerViewControllerDelegate {
         }
         let jpg = RawCapture.dir.appendingPathComponent(id + ".jpg")
         if raw {
+            phase("Měřím jas…", 0.12)
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             // jas jako ve Fotkách (dřív strop +1 EV z kamery → import o 1–3 EV tmavší než originál ve Fotkách)
             let am = RawDevelop.appleMean(data)
             Ladeni.log("import RAW: jas podle Fotek \(am.map { String(format: "%.3f", $0) } ?? "nevyšel")")
+            phase("Vyvolávám RAW…", 0.3)
             let out = try RawDevelop.develop(data, targetMean: am, denoise: false)
+            phase("Ukládám…", 0.92)
             try out.jpg.write(to: jpg)
             if let hl = out.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(id + "-hl.png")); o["hl"] = "/__cap/" + id + "-hl.png" }
             o["raw"] = "RAW"
         } else {
             guard let s = src else { throw QError(message: "obrázek nejde otevřít") }
+            phase("Zmenšuji…", 0.4)
             let opt: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceThumbnailMaxPixelSize: 4096, kCGImageSourceShouldCacheImmediately: true]
             guard let cg = CGImageSourceCreateThumbnailAtIndex(s, 0, opt as CFDictionary) else { throw QError(message: "obrázek nejde přečíst") }

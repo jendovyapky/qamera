@@ -306,15 +306,20 @@ final class DemoModel: ObservableObject {
             chanImg[i] = chans[i].makeImage().map { CIImage(cgImage: $0) }
         }
         guard changed else { return }
-        var out: CIImage?
-        for (i, ci) in chanImg.enumerated() {
-            guard let ci else { continue }
-            func v(_ on: Bool) -> CIVector { CIVector(x: on ? 1 : 0, y: 0, z: 0, w: 0) }
-            let c = ci.applyingFilter("CIColorMatrix", parameters: ["inputRVector": v(i == 0), "inputGVector": v(i == 1), "inputBVector": v(i == 2),
-                                                                   "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: out == nil ? 1 : 0)])
-            out = out.map { c.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? c
+        // R předmět, G obloha, B pozadí, alfa 1 – skládá se po bajtech (Core Image by kanály s alfou 0 vynuloval)
+        let w = r.w, h = r.h
+        var buf = [UInt8](repeating: 255, count: w * h * 4)
+        buf.withUnsafeMutableBufferPointer { o in
+            for i in 0..<3 {
+                guard chans[i].width == w, chans[i].height == h, let d = chans[i].data else { continue }
+                let bpr = chans[i].bytesPerRow, src = d.assumingMemoryBound(to: UInt8.self)
+                for y in 0..<h { let ro = y * bpr, rd = y * w * 4; for x in 0..<w { o[rd + x * 4 + i] = src[ro + x] } }
+            }
         }
-        if let o = out { maskImage = o.cropped(to: CGRect(x: 0, y: 0, width: r.w, height: r.h)) }
+        guard let pr = CGDataProvider(data: Data(buf) as CFData),
+              let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: pr, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
+        maskImage = CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
     }
     /// tah štětcem: u, v = poloha na fotce v editoru (0–1, shora)
     func brushAt(_ u: Double, _ v: Double) {
@@ -776,7 +781,8 @@ struct DemoView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $model.tuneOpen) {
-            FilmTuneSheet(model: model).presentationDetents([.height(420), .large]).presentationDragIndicator(.visible)
+            FilmTuneSheet(model: model).presentationDetents([.height(312)]).presentationDragIndicator(.visible)
+                .presentationBackgroundInteraction(.enabled(upThrough: .height(312)))
         }
         .onAppear { tick.prepare(); model.scheduleThumbs(); model.refreshBefore() }
     }
@@ -1447,7 +1453,7 @@ struct GradeWheels: View {
 struct FilmTuneSheet: View {
     @ObservedObject var model: DemoModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 PixelIcon("film", px: 2, color: QC.amber).qGlow(true, 5)
                 Text(model.film).font(QFont.pixel(16)).foregroundStyle(QC.fg)
@@ -1455,15 +1461,15 @@ struct FilmTuneSheet: View {
                 Spacer()
                 Button("Výchozí") { for p in DemoModel.tune { if p.film { model.P[p.id] = NSNull() } else { model.P[p.id] = p.def } }; model.render(); model.commit() }
                     .font(QFont.text(13, .medium)).foregroundStyle(QC.amber).buttonStyle(.plain)
-                    .padding(.horizontal, 14).frame(height: 34).qGlass(Capsule(), interactive: true)
-            }
+                    .padding(.horizontal, 14).frame(height: 32).qGlass(Capsule(), interactive: true)
+            }.padding(.bottom, 4)
             ForEach(DemoModel.tune) { p in
                 QRangeRow(label: p.label, value: model.value(p), min: p.min, max: p.max, def: model.def(p), text: p.text,
                           set: { model.set(p, $0) }, end: { model.commit() })
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.top, 24)
+        .padding(.horizontal, 20).padding(.top, 20)
         .preferredColorScheme(.dark)
     }
 }

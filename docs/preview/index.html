@@ -3966,6 +3966,8 @@ async function pickAddVideo(a) {
   if (st) st.textContent = 'Načítám…'; keep(ph); NPICK.ok++; NPICK.vid++; if (a.cut) NPICK.cut++; }
 window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
   if (ev === 'start') { NPICK.n = a; NPICK.el = pickModal(a); return; }
+  if (ev === 'phase') { const el = NPICK.el; if (!el || !a || a.i < NPICK.got) return; const pc = Math.round((a.i + a.p) / Math.max(1, NPICK.n) * 100);
+    $('#xSt', el).textContent = a.st; $('#xBar', el).style.width = pc + '%'; $('#xPct', el).textContent = pc + ' %'; return; }
   if (ev === 'item') { NPICK.q = NPICK.q.then(() => a && a.video ? pickAddVideo(a) : pickAdd(a)).catch(e => { NPICK.fail = String((e && e.message) || e).slice(0, 120); qlog('import do galerie CHYBA', NPICK.fail); }).then(() => { NPICK.got++; pickProg(); }); return; }
   if (ev === 'done') NPICK.q.then(() => { const el = NPICK.el, n = NPICK.ok, bad = (a && a.bad || 0) + (NPICK.got - n); NPICK.el = null;
     if (el) { el.classList.remove('on'); setTimeout(() => el.remove(), 300); }

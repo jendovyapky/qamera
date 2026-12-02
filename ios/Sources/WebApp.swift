@@ -215,6 +215,9 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 let json = (try? JSONSerialization.data(withJSONObject: it)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                 DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'item', \(json))") }
             }
+            ip.onPhase = { [weak self] i, st, f in
+                DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'phase', {i: \(i), st: \(Self.jsStr(st)), p: \(f)})") }
+            }
             ip.onDone = { [weak self] ok, bad, e in
                 DispatchQueue.main.async {
                     self?.js("window.__qPick && window.__qPick(\(id), 'done', {ok: \(ok), bad: \(bad), err: \(Self.jsStr(e ?? ""))})")
