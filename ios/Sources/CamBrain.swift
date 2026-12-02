@@ -33,6 +33,8 @@ final class CamBrain {
     func setBias(_ b: Double) { guard st.bias != b else { return }; st.bias = b; if on { push() } }
     func setAwb(_ a: [Double]) { guard a.count >= 2, st.awb != a else { return }; st.awb = Array(a.prefix(2)); if on { push() } }
     func stop() { on = false; lastKey = "" }
+    /// úpravy fotky pro spoušť v appce (jako webové liveP); nil = stav z webu ještě nepřišel
+    func liveP(eb: Double) -> [String: Any]? { guard on else { return nil }; var s = st; s.eb = eb; return CamParams.liveP(s) }
 
     private func push() {
         let P = CamParams.camParams(st)

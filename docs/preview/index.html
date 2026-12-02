@@ -3066,10 +3066,10 @@ const CTX = { pk: null, hold: false, k: '' };
 const CG = { fmt: s => s.fmt, time: s => s.timeIdx, slow: s => s.slow, q: s => s.q, len: s => s.clen };
 const CF = { fmt: 'fmt', time: 'timeIdx', slow: 'slow', q: 'q', len: 'clen' };
 function coreSt() { return { film: S.film, iso: ISO_STOPS[S.isoIdx] || 'A', fmt: S.fmt, fmt0: S.fmt0 || '', dbl: !!S.dbl, nclip: !!S.nclip, nraw: !!S.nraw, timeIdx: S.timeIdx || 0, time0: S.time0 || 0,
-  slow: S.slowMode || 0, q: S.q || 'p12', clen: NCLIP.max, grid: !!S.grid, timer: +S.timer || 0, zebra: +S.zebra || 0 }; }
+  slow: S.slowMode || 0, q: S.q || 'p12', clen: NCLIP.max, grid: !!S.grid, timer: +S.timer || 0, zebra: +S.zebra || 0, vz: S.zoom || 1, flash: +S.flash || 0 }; }
 function coreRt() { const N = window.QNATIVE || {}, w = NCLIP.wait;
   return { live: !!CAM.live, nat: !!CAM.nat, nlog: !!CAM.nlog, front: CAM.facing === 'user', dispo: !!S.dispo, busy: S.busy ? String(S.busy) : '', half: !!S.halfPending, dbl1: !!S.dblFirst,
-    recT: S.busy === 'clip' && w && w.t0 ? Math.floor((performance.now() - w.t0) / 1000) : 0, qraw: !!N.raw, qrawf: !!N.rawf, qclip: !!N.clip }; }
+    recT: S.busy === 'clip' && w && w.t0 ? Math.floor((performance.now() - w.t0) / 1000) : 0, qraw: !!N.raw, qrawf: !!N.rawf, qclip: !!N.clip, heic: HEIC.ok === true }; }
 const cModes = rt => CAM_MODES.filter(m => m !== 'KLIP' || rt.qclip);
 const cMode = (st, rt) => st.dbl ? 'DOUBLE' : st.fmt === 'half' ? 'HALF' : st.nclip && rt.qclip ? 'KLIP' : st.timeIdx > 0 ? 'DLOUHÁ' : 'FOTO';
 function cPath(st, rt) { const sh = st.fmt !== 'half' && !st.dbl && !rt.dispo;
@@ -3463,6 +3463,7 @@ async function capture() {
   if (S.flash) { if (CAM.live && CAM.caps.torch) { torch = await setTorch(true); await new Promise(r => setTimeout(r, 350)); }
     else if (CAM.live && CAM.facing === 'user') { const fl = $('#flash'); fl.style.background = S.flash === 2 ? '#ffb46a' : '#fff'; fl.style.opacity = 1; await new Promise(r => setTimeout(r, 300)); } }
   if (nativeClipOk()) { if (torch) setTorch(false); captureNativeClip(); return; }
+  if (!slow && !torch && nshotOk() && (nativeRawOk() || nativeStillOk())) { NRAW.ask = nativeRawOk() ? 'raw' : 'still'; natPost({ kind: 'nshot', mode: NRAW.ask }); return; } // appka fotí sama (NativeShot), neumí → __qNcCap('no')
   if (!slow && nativeRawOk()) { if (torch) setTorch(false); captureNativeRaw(); return; }
   if (!slow && nativeStillOk()) { captureNativeRaw('still').then(() => { if (torch) setTorch(false); }); return; }
   if (!slow) { const src = CAM.live && CAM.video ? videoFrame() : copyCanvas(LIVE.canvas); if (torch) setTorch(false); finishCapture(src); return; }
@@ -3504,6 +3505,21 @@ async function capture() {
 const NRAW = { seq: 0, wait: null };
 const nativeStillOk = () => !!(CAM.nat && CAM.nlog && CAM.live && CAM.facing !== 'user' && S.fmt !== 'half' && !S.dbl && !S.dispo);
 const nativeRawOk = () => !!(window.QNATIVE && QNATIVE.raw && S.nraw && CAM.live && (CAM.facing !== 'user' || (QNATIVE.rawf && CAM.nat)) && S.fmt !== 'half' && !S.dbl && !S.dispo);
+/* spoušť v appce (QNATIVE.nshot, NativeShot.swift): appka fotí, vyvolá a uloží sama; web jen ukáže stav a načte hotovou fotku */
+const nshotOk = () => !!(window.QNATIVE && QNATIVE.nshot && QNATIVE.ncore && CAM.nat && CAM.nlog && window.webkit);
+window.__qNcCap = (ph, a) => { try { const cc = $('#camCanvas');
+  if (ph === 'no') { NRAW.ask = null; captureNativeRaw(a === 'still' ? 'still' : undefined); return; }
+  if (ph === 'start') { S.busy = 'raw'; NRAW.shot = false; drawShutter(0); if (!NRAW.ask) { miniEyes.blink(); buzz(12); } NRAW.ask = null; hud('raw', ['FOTÍM']); NRAW.ext = a;
+    if (a === 'still') { const ir = $('#iris'); spring(1, 0, v => ir.style.opacity = v * .85, { k: 160, c: 22 }); }
+    else { CAM.switching = true; spring(0, 1, v => cc.style.filter = `blur(${v * 14}px) brightness(${1 - v * .35})`, { k: 260, c: 30 }); }
+    qlog('spoušť appky', a); return; }
+  if (ph === 'shot') { NRAW.shot = true; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } hud('raw', ['VYVOLÁVÁM']); return; }
+  const done = () => { S.busy = null; drawShutter(); hud(); const raw = NRAW.ext === 'raw'; NRAW.ext = null; return raw; };
+  if (ph === 'fail') { const raw = done(); toast('Fotka se nepovedla: ' + String(a || '').slice(0, 80)); if (raw && !NRAW.shot) { if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } } return; }
+  if (ph === 'done') { hud('raw', ['VYVOLÁVÁM']);
+    if (!a.still && S.q === 'raw' && a.label && a.label !== 'RAW') toast('Na RAW je málo světla – vyfoceno ProRAW');
+    natIngest(a.saved, a.pv).then(p => { done(); shotFlash(); shotFly(p); }).catch(e => { done(); qlog('fotka z appky do webu', String(e.message || e)); toast('Fotka je uložená, náhled se nenačetl'); }); }
+} catch (e) { qlog('spoušť appky', ph, String(e.message || e)); } };
 window.__qRawShot = id => { const w = NRAW.wait; if (!w || w.id !== id || NRAW.shot) return; NRAW.shot = true; qlog('RAW vyfocený, hledáček zpět'); if (S.screen === 'camera') liveOn(); hud('raw', ['VYVOLÁVÁM']); };
 window.__qRaw = (id, ok, a) => { const w = NRAW.wait; if (!w || w.id !== id) return; NRAW.wait = null; ok ? w.res(a) : w.rej(new Error(a || 'chyba')); };
 // appka hlídá tlačítka hlasitosti jen ve foťáku (jinak hlasitost funguje normálně)

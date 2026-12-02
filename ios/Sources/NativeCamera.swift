@@ -76,10 +76,10 @@ final class NcModel: ObservableObject {
     /* jádro foťáku (QNATIVE.ncore): web posílá jen stav a co kamera umí (cq), režim, pásek a spoušť počítá CamCore;
        akce se v appce projeví hned (bez čekání na web) a web je dostane taky – jeho stav se 0,9 s nepřebírá */
     private(set) var core = CoreSt()
-    private var rt = CoreRt()
+    private(set) var rt = CoreRt()
     private var lit = 0.0
     private var coreHold = Date.distantPast
-    private var hasCore = false
+    private(set) var hasCore = false
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
     var onVis: ((Bool) -> Void)?
@@ -190,6 +190,8 @@ final class NcModel: ObservableObject {
         set(\.dot, core.grid || core.timer != 0 || core.zebra != 0)
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
     }
+    /// spoušť: RAW / fotku z logu udělá appka sama (NativeShot), zbytek web
+    func shoot() { if !(hasCore && NativeShot.shared.shoot(core, rt)) { call("shoot") } }
     /// akce foťáku: s jádrem se stav změní v appce hned, web ji provede taky (focení dál dělá on)
     func act(_ op: String, _ a: Any, _ b: Any? = nil) {
         if hasCore {
@@ -428,7 +430,7 @@ struct NcView: View {
             }
             .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
             Spacer(minLength: 0)
-            Button { m.call("shoot") } label: { NcShutter(s: m.shut).frame(width: 80, height: 80).contentShape(Circle()) }
+            Button { m.shoot() } label: { NcShutter(s: m.shut).frame(width: 80, height: 80).contentShape(Circle()) }
                 .buttonStyle(NcPress(k: 0.93))
             Spacer(minLength: 0)
             Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("gal") } label: {

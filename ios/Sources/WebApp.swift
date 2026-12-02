@@ -478,6 +478,9 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             topVC().present(hc, animated: true) // nad nativní galerií, když je otevřená
         case "ncui": // nativní ovládání foťáku: stav z webu, náhled galerie, toast
             nc.apply(m)
+        case "nshot": // webová spoušť (samospoušť, hlasitost) → RAW / fotku z logu udělá appka, jinak web postaru
+            if NativeShot.shared.js == nil { NativeShot.shared.js = { [weak self] s in self?.js(s) } }
+            if !(nc.hasCore && NativeShot.shared.shoot(nc.core, nc.rt, web: true)) { js("window.__qNcCap && __qNcCap('no', \(Self.jsStr((m["mode"] as? String) ?? "")))") }
         case "store": // zrcadlo nastavení z webu (QStore)
             if QStore.shared.onChange == nil { QStore.shared.onChange = { [weak self] _ in self?.nc.sheetSwift() } }
             if let all = m["all"] as? [String: Any] { QStore.shared.setAll(all); Ladeni.log("nastavení z webu: \(all.count) klíčů") }
@@ -710,6 +713,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         view.addSubview(host)
         ncHost = host
         nc.run = { [weak self] s in self?.js(s) }
+        NativeShot.shared.js = { [weak self] s in self?.js(s) }
         nc.onVis = { [weak self, weak host] v in
             guard let host else { return }
             if v {
@@ -736,7 +740,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

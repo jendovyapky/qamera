@@ -10,6 +10,7 @@ struct CoreSt: Equatable {
     var timeIdx = 0, time0 = 0, slow = 0
     var q = "p12", clen = 60
     var grid = false, timer = 0, zebra = 0
+    var vz = 1.0, flash = 0          // digitální zoom hledáčku, blesk
 
     init() {}
     init(_ d: [String: Any]) {
@@ -21,10 +22,11 @@ struct CoreSt: Equatable {
         timeIdx = i("timeIdx", 0); time0 = i("time0", 0); slow = i("slow", 0)
         q = s("q", "p12"); clen = i("clen", 60)
         grid = b("grid"); timer = i("timer", 0); zebra = i("zebra", 0)
+        vz = FilmParams.num(d["vz"]) ?? 1; flash = i("flash", 0)
     }
     var dict: [String: Any] {
         ["film": film, "iso": iso, "fmt": fmt, "fmt0": fmt0, "dbl": dbl, "nclip": nclip, "nraw": nraw, "timeIdx": timeIdx, "time0": time0,
-         "slow": slow, "q": q, "clen": clen, "grid": grid, "timer": timer, "zebra": zebra]
+         "slow": slow, "q": q, "clen": clen, "grid": grid, "timer": timer, "zebra": zebra, "vz": vz, "flash": flash]
     }
 }
 struct CoreRt: Equatable {
@@ -32,13 +34,14 @@ struct CoreRt: Equatable {
     var busy = "", half = false, dbl1 = false
     var recT = 0.0
     var qraw = false, qrawf = false, qclip = false
+    var heic = false // WebKit umí HEIC → originál jako HEIC
 
     init() {}
     init(_ d: [String: Any]) {
         func b(_ k: String) -> Bool { (d[k] as? Bool) ?? ((FilmParams.num(d[k]) ?? 0) != 0) }
         live = b("live"); nat = b("nat"); nlog = b("nlog"); front = b("front"); dispo = b("dispo")
         busy = d["busy"] as? String ?? ""; half = b("half"); dbl1 = b("dbl1"); recT = FilmParams.num(d["recT"]) ?? 0
-        qraw = b("qraw"); qrawf = b("qrawf"); qclip = b("qclip")
+        qraw = b("qraw"); qrawf = b("qrawf"); qclip = b("qclip"); heic = b("heic")
     }
 }
 

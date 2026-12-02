@@ -67,7 +67,7 @@ const ROOT = path.join(__dirname, '..', '..');
     const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; })
       .concat(VF.map(([P0, w, h, zoom, iso]) => { const P = Object.assign(JSON.parse(JSON.stringify(base)), P0); util.e.hasE = true; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso, seed: 7, zoom }); util.e.hasE = false; return { P, w, h, zoom, iso, hasE: true, out: U }; }));
     // testovací případy jádra foťáku (cMode / cPath / cStrip / cShut / cModeApply / cStep): stav + co zařízení umí → výsledek
-    const S0 = { film: 'P400', iso: 'A', fmt: 'full', fmt0: '', dbl: false, nclip: false, nraw: true, timeIdx: 0, time0: 0, slow: 0, q: 'p12', clen: 60, grid: false, timer: 0, zebra: 0 };
+    const S0 = { film: 'P400', iso: 'A', fmt: 'full', fmt0: '', dbl: false, nclip: false, nraw: true, timeIdx: 0, time0: 0, slow: 0, q: 'p12', clen: 60, grid: false, timer: 0, zebra: 0, vz: 1, flash: 0 };
     const R0 = { live: true, nat: true, nlog: true, front: false, dispo: false, busy: '', half: false, dbl1: false, recT: 0, qraw: true, qrawf: true, qclip: true };
     const CC = [[{}, {}], [{ iso: '800', film: 'G200' }, {}], [{ iso: '100', film: 'P400', q: 'raw', fmt: '66' }, {}], [{ nclip: true, clen: 15 }, {}], [{ nclip: true }, { busy: 'clip', recT: 75 }],
       [{ nclip: true }, { front: true }], [{ nclip: true }, { qclip: false }], [{ timeIdx: 3, slow: 2 }, {}], [{ timeIdx: 5, nclip: true }, { qclip: false }], [{ fmt: 'half', fmt0: '66' }, { half: true }],

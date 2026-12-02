@@ -21,6 +21,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private(set) var lens = "wide"
     private(set) var lensZoom = 1.0
     private var size = CGSize(width: 1080, height: 1920)
+    var frameSize: CGSize { size }
+    private(set) var reqZoom = 1.0 // zoom z tlačítek objektivů (jako webový natTrack)
     private let ctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
     private lazy var viewCube: CIFilter = Self.cubeFilter(Self.logCube(n: 48, linearScale: nil))
     private var stillWait: ((CIImage) -> Void)?
@@ -274,6 +276,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     func start(lens: String, zoom: Double, full: Bool = false, og: Bool = false, done: @escaping (Swift.Result<[String: Any], Error>) -> Void) {
         CameraEngine.markStarting()
+        reqZoom = zoom
         q.async {
             self.stopNow()
             self.sent = 0; self.errRetry = 0; self.lowN = 0; self.viewMean = nil
@@ -564,6 +567,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     /// zoom z tlačítek objektivů: plynule (rampa), ne skokem
     func setZoom(_ z: Double) {
+        reqZoom = z
         q.async { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
             let t = max(d.minAvailableVideoZoomFactor, min(d.activeFormat.videoMaxZoomFactor, z))
             if abs(d.videoZoomFactor - t) > 0.01 { d.ramp(toVideoZoomFactor: t, withRate: 5) }
