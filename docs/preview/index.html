@@ -3105,7 +3105,7 @@ function qInfo() { const i = NCAM.info; if (!i || !CAM.nat || !CAM.live) return 
   const m = camMode(), lb = $('#zoomGrp button.on'), lens = lb ? lb.textContent.trim() : '';
   const fw = Math.max(i.fw || 0, i.fh || 0), fh = Math.min(i.fw || 0, i.fh || 0);
   if (m === 'KLIP') { if (!fw) return ''; let a = fw, b = fh; if (!(S.uhd && window.QNATIVE && QNATIVE.uhd)) { const k = Math.min(1, 1080 / b); a = Math.round(a * k / 2) * 2; b = Math.round(b * k / 2) * 2; }
-    return `${lens} · ${i.og ? 'OPEN GATE' : 'VIDEO'} ${fw}×${fh} → KLIP ${b}×${a}`; }
+    const L = S.orient === 90 || S.orient === 270; return `${lens} · ${i.og ? 'OPEN GATE 4:3' : 'VIDEO 16:9'} → KLIP ${L ? a : b}×${L ? b : a}${L ? ' NA ŠÍŘKU' : ''}`; }
   if (capPath() !== 'raw') return '';
   const ph = (i.photo || []).map(d => [Math.max(d[0], d[1]), Math.min(d[0], d[1])]).sort((x, y) => x[0] * x[1] - y[0] * y[1]);
   const s = S.q === 'p48' ? ph[ph.length - 1] : (ph.filter(d => d[0] * d[1] <= 13.5e6).pop() || ph[0]); if (!s) return '';
@@ -3114,7 +3114,8 @@ function qInfo() { const i = NCAM.info; if (!i || !CAM.nat || !CAM.live) return 
   if (rw / rh > la) rw = rh * la; else rh = rw / la;
   const W = Math.round(Math.min(rw, rh) / z), Hh = Math.round(Math.max(rw, rh) / z);
   const name = S.q === 'raw' ? 'RAW' : 'PRORAW ' + (S.q === 'p48' ? 48 : 12);
-  return `${lens} · ${name} ${s[0]}×${s[1]} → ${FORMATS[S.fmt].l} ${W}×${Hh}${Math.max(W, Hh) > 4096 ? ' · galerie 4096, DNG plné' : ''}`; }
+  const L = S.orient === 90 || S.orient === 270;
+  return `${lens} · ${name} → ${FORMATS[S.fmt].l} ${L ? Hh : W}×${L ? W : Hh}${L ? ' NA ŠÍŘKU' : ''}${Math.max(W, Hh) > 4096 ? ' · galerie 4096, DNG plné' : ''}`; }
 function updPop() { const set = (sel, on, t) => { const b = $(sel); if (!b) return; b.classList.toggle('on', !!on); const e = b.querySelector('em'); if (e) e.textContent = t; };
   set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra === 2 ? 'FILM' : S.zebra ? 'SENZOR' : 'VYP'); set('#tMic', S.nmic !== false, S.nmic !== false ? 'ZAP' : 'VYP');
   const t2 = $('#tTimer'), m2 = $('#tMeter'); if (t2) t2.classList.toggle('on2', S.timer === 10); if (m2) m2.classList.toggle('on2', S.zebra === 2); set('#pSun', 0, S.sunTxt || ''); $$('#popQ button').forEach(b => b.classList.toggle('on', b.dataset.q === (S.q || 'p12')));
@@ -3168,12 +3169,14 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
   return { v: true, vf: ncR(vf), top: ncR($('#s-camera .top')), sr: ncR($('#ctxA')), mr: ncR($('#modes')), bot: ncR($('#s-camera .bottom')),
     film: S.film, fc: f.c || [], push: pt, dot: !!(S.grid || S.timer || S.zebra),
     lens: zg && getComputedStyle(zg).display !== 'none' ? $$('#zoomGrp button').filter(b => getComputedStyle(b).display !== 'none').map(b => ({ z: +b.dataset.z, t: b.textContent.trim(), on: b.classList.contains('on') })) : [],
-    narrow: vf.classList.contains('narrow'), lh: vf.classList.contains('evo'),
+    narrow: vf.classList.contains('narrow'), lh: vf.classList.contains('evo'), zr: ncR(zg), er: ncR(ep),
+    bw: (() => { const b = $$('#zoomGrp button').find(x => x.offsetWidth); return b ? Math.round(b.getBoundingClientRect().width * 10) / 10 : 44; })(),
     ev: ep && getComputedStyle(ep).display !== 'none' ? ep.textContent : null, evOn: !!(ep && ep.classList.contains('on')), evCmp: !!(ep && ep.classList.contains('cmp')),
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
     pop: ncPop(), rot: S.orot || 0 }; }
-function ncLoop() { requestAnimationFrame(ncLoop);
+function ncLoop(ts) { requestAnimationFrame(ncLoop);
+  if (ts && ts - (NCUI.t || 0) < 30) return; NCUI.t = ts || 0;
   if (!ncWant()) { if (NCUI.vis) { NCUI.vis = false; NCUI.key = ''; document.documentElement.classList.remove('ncui'); natPost({ kind: 'ncui', s: { v: false } }); } return; }
   let s; try { s = ncState(); } catch (e) { if (!NCUI.err) { NCUI.err = 1; qlog('nativní foťák: stav', String(e.message || e)); } return; }
   const k = JSON.stringify(s); if (k !== NCUI.key) { NCUI.key = k; natPost({ kind: 'ncui', s }); } NCUI.vis = true;
@@ -3315,7 +3318,8 @@ function fitPills() { const vf = $('#vf'), zg = $('#zoomGrp'), ep = $('#pEv'); i
   if (cmp !== !!S.evCmp) { S.evCmp = cmp; ep.classList.toggle('cmp', cmp); ep.textContent = (cmp ? '' : 'EV ') + fmtEv(S.ev); } }
 function syncZoomBtns() { const fr = !!(CAM.live && CAM.nat && CAM.facing === 'user'), zg = $('#zoomGrp'); zg.classList.toggle('front', fr); orientUi();
   if (fr) { $$('#zoomGrp button').forEach(b => b.classList.toggle('on', S.ffull ? +b.dataset.z < 1 : b.dataset.z === '1')); return; }
-  const eff = S.zoom * (CAM.tele || 1); $$('#zoomGrp button').forEach(b => b.classList.toggle('on', CAM.ultra ? +b.dataset.z < 1 : Math.abs(+b.dataset.z - eff) < .06)); }
+  let hw = 1; try { if (CAM.live && CAM.nat && CAM.track && CAM.track.getSettings) hw = CAM.track.getSettings().zoom || 1; } catch {}
+  const eff = S.zoom * hw * (CAM.tele || 1); $$('#zoomGrp button').forEach(b => b.classList.toggle('on', CAM.ultra ? +b.dataset.z < 1 : Math.abs(+b.dataset.z - eff) < .06)); }
 function fmtEv(v) { if (Math.abs(v) < .01) return '±0'; return (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1).replace('.', ','); }
 function updLcd() {
   const iso = ISO_STOPS[S.isoIdx], slow = S.timeIdx > 0, k = pushK();
@@ -3430,7 +3434,7 @@ window.__qRaw = (id, ok, a) => { const w = NRAW.wait; if (!w || w.id !== id) ret
 function natCam() { if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'cam', on: S.screen === 'camera' && !window.NGALO });
   if (S.screen === 'camera' && CAM.nat) NCAM.last = performance.now(); if (window.QNATIVE && QNATIVE.mvf) natVf(); } // mimo foťák appka kameru pozastaví → po návratu hlídač chvíli počká na první snímek
 /* natočení telefonu (appka, akcelerometr): o kolik stupňů po směru hodin otočit snímek na výšku, aby byl rovně; ovládání zůstává na výšku */
-S.orient = 0; S.orot = 0; S.ffull = !!store.get('ffull', false); window.__qOrient = d => { S.orient = ((+d || 0) % 360 + 360) % 360; orientUi(); };
+S.orient = 0; S.orot = 0; S.ffull = !!store.get('ffull', false); window.__qOrient = d => { S.orient = ((+d || 0) % 360 + 360) % 360; orientUi(); try { updPop(); } catch {} };
 /* telefon na šířku: ikony, popisky objektivů, náhledy a HUD ve foťáku se otočí (nejkratší cestou), rozložení zůstává na výšku */
 function orientUi() {
   const t = -S.orient, d = ((t - S.orot) % 360 + 540) % 360 - 180; S.orot += d;
@@ -4459,14 +4463,14 @@ const NGAL = { pos: new Map() };
 function openNatGal() { const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));
   const defs = filmsOrdered().filter(x => x.own && !x.scan).map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (!['desc', 'chem', 'c', 'sub'].includes(k)) o[k] = v; return o; });
   window.NGALO = true; natPost({ kind: 'gallery', films, defs, del: [...PDEL.keys()] }); buzz(4); setTimeout(natCam, 350); }
-window.__qGalPeek = on => { window.NGALO = !on; natCam(); };
+window.__qGalPeek = on => { window.NGALO = !on; if (on && S.screen === 'gallery') { window.NGALR = false; go('camera', { back: true, t0: 1 }); } natCam(); };
 const ngPh = id => S.photos.find(p => p.id === +id);
 window.__qGalEdit = id => { const ph = ngPh(id); if (!ph) return; if (ndemoOk(ph)) nativeDemo(ph); else { natPost({ kind: 'galClose' }); window.NGALO = false; window.NGALR = true; setTimeout(() => openEditor(ph), 120); } };
 window.__qGalOld = id => { const ph = ngPh(id); window.NGALO = false; if (ph) { window.NGALR = true; setTimeout(() => openEditor(ph), 120); } };
 window.__qGalExport = id => { const ph = ngPh(id); window.NGALO = false; natCam(); if (ph) setTimeout(() => ph.clip ? exportClip(ph) : exportMany([ph]), 200); };
 window.__qGalDel = id => { const ph = ngPh(id); if (!ph) return; NGAL.pos.set(ph.id, [ph, slotOf(ph)]); S.photos.splice(S.photos.indexOf(ph), 1); delLater(ph); filterGallery(); galTop(); };
 window.__qGalUndo = id => { const x = NGAL.pos.get(+id); if (!x) return; NGAL.pos.delete(+id); delUndo(x[0], x[1]); filterGallery(); galTop(); };
-window.__qGalClose = () => { window.NGALO = false; if (S.screen === 'gallery') go('camera'); else natCam(); };
+window.__qGalClose = () => { window.NGALO = false; if (S.screen === 'gallery') { window.NGALR = false; go('camera', { back: true, t0: 1 }); } else natCam(); };
 function nativeDemo(ph) { const f = ph.blob; if (!isRef(f)) { toast('Fotka se ještě ukládá, zkus to za chvilku'); return; }
   NDEMO.ph = ph; try { if (!util.e || util.e.dead) utilReset(); util.e.setSource(ph.src); } catch {}
   const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));

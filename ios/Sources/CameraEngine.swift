@@ -555,9 +555,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     }
     static func durLabel(_ s: Double) -> String { s >= 0.3 ? String(format: "%.1f s", s) : "1/\(Int((1 / s).rounded()))" }
 
+    /// zoom z tlačítek objektivů: plynule (rampa), ne skokem
     func setZoom(_ z: Double) {
         q.async { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
-            d.videoZoomFactor = max(d.minAvailableVideoZoomFactor, min(d.activeFormat.videoMaxZoomFactor, z)); d.unlockForConfiguration() }
+            let t = max(d.minAvailableVideoZoomFactor, min(d.activeFormat.videoMaxZoomFactor, z))
+            if abs(d.videoZoomFactor - t) > 0.01 { d.ramp(toVideoZoomFactor: t, withRate: 5) }
+            d.unlockForConfiguration() }
     }
     func torch(_ on: Bool) {
         q.async { guard let d = self.device, d.hasTorch, (try? d.lockForConfiguration()) != nil else { return }

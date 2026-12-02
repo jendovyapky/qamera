@@ -38,6 +38,9 @@ final class NcModel: ObservableObject {
     @Published var lenses: [NcLens] = []
     @Published var narrow = false
     @Published var lensHide = false
+    @Published var zr = CGRect.zero
+    @Published var er = CGRect.zero
+    @Published var bw: CGFloat = 44
     @Published var ev: String? = nil
     @Published var evOn = false
     @Published var evCmp = false
@@ -83,37 +86,40 @@ final class NcModel: ObservableObject {
             }
         }
         guard let s = m["s"] as? [String: Any] else { return }
+        // přiřadit jen změněné hodnoty: každé přiřazení @Published překreslí celé ovládání
+        func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<NcModel, T>, _ v: T) { if self[keyPath: kp] != v { self[keyPath: kp] = v } }
         let v = (s["v"] as? Bool) ?? false
         if v != vis { vis = v; if !v { popOpen = false; pk = nil; toast = nil }; onVis?(v) }
         guard v else { return }
-        vf = Self.rect(s["vf"]); top = Self.rect(s["top"]); strip = Self.rect(s["sr"]); modesR = Self.rect(s["mr"]); bot = Self.rect(s["bot"])
-        film = (s["film"] as? String) ?? ""
-        filmC = ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) }
-        push = (s["push"] as? String) ?? ""
-        dot = (s["dot"] as? Bool) ?? false
-        lenses = ((s["lens"] as? [[String: Any]]) ?? []).map { NcLens(z: Self.num($0["z"]), t: ($0["t"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) }
-        narrow = (s["narrow"] as? Bool) ?? false
-        lensHide = (s["lh"] as? Bool) ?? false
-        ev = s["ev"] as? String
-        evOn = (s["evOn"] as? Bool) ?? false
-        evCmp = (s["evCmp"] as? Bool) ?? false
-        modes = (s["modes"] as? [String]) ?? []
-        mode = (s["mode"] as? String) ?? ""
-        chips = ((s["strip"] as? [[String: Any]]) ?? []).map {
+        set(\.vf, Self.rect(s["vf"])); set(\.top, Self.rect(s["top"])); set(\.strip, Self.rect(s["sr"])); set(\.modesR, Self.rect(s["mr"])); set(\.bot, Self.rect(s["bot"]))
+        set(\.zr, Self.rect(s["zr"])); set(\.er, Self.rect(s["er"])); set(\.bw, CGFloat(max(30, Self.num(s["bw"]))))
+        set(\.film, (s["film"] as? String) ?? "")
+        set(\.filmC, ((s["fc"] as? [String]) ?? []).map { Color(hex: $0) })
+        set(\.push, (s["push"] as? String) ?? "")
+        set(\.dot, (s["dot"] as? Bool) ?? false)
+        set(\.lenses, ((s["lens"] as? [[String: Any]]) ?? []).map { NcLens(z: Self.num($0["z"]), t: ($0["t"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
+        set(\.narrow, (s["narrow"] as? Bool) ?? false)
+        set(\.lensHide, (s["lh"] as? Bool) ?? false)
+        set(\.ev, s["ev"] as? String)
+        set(\.evOn, (s["evOn"] as? Bool) ?? false)
+        set(\.evCmp, (s["evCmp"] as? Bool) ?? false)
+        set(\.modes, (s["modes"] as? [String]) ?? [])
+        set(\.mode, (s["mode"] as? String) ?? "")
+        set(\.chips, ((s["strip"] as? [[String: Any]]) ?? []).map {
             NcChip(k: ($0["k"] as? String) ?? "", kind: ($0["kind"] as? String) ?? "info", ic: ($0["ic"] as? String) ?? "", t: ($0["t"] as? String) ?? "",
                    k2: ($0["k2"] as? String) ?? "", vals: ($0["vals"] as? [String]) ?? [], i: Int(Self.num($0["i"])), wait: ($0["wait"] as? Bool) ?? false)
-        }
+        })
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
         if let sh = s["shut"] as? [String: Any] {
-            shut = NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
-                          busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: Self.num(sh["lit"]))
+            set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
+                          busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: Self.num(sh["lit"])))
         }
-        pop = ((s["pop"] as? [[String: Any]]) ?? []).map { p in
+        set(\.pop, ((s["pop"] as? [[String: Any]]) ?? []).map { p in
             NcPopItem(t: (p["t"] as? String) ?? "", s: (p["s"] as? String) ?? "", id: (p["id"] as? String) ?? "", ic: (p["ic"] as? String) ?? "",
                       l: (p["l"] as? String) ?? "", v: (p["v"] as? String) ?? "", on: (p["on"] as? Bool) ?? false, on2: (p["on2"] as? Bool) ?? false,
                       dis: (p["dis"] as? Bool) ?? false,
                       seg: ((p["b"] as? [[String: Any]]) ?? []).map { (q: ($0["q"] as? String) ?? "", s: ($0["s"] as? String) ?? "", on: ($0["on"] as? Bool) ?? false) })
-        }
+        })
         let r = Self.num(s["rot"])
         if r != rot { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { rot = r } }
     }
@@ -152,22 +158,29 @@ private enum NcC {
         "q": ["#####..", "#....#.", "#....#.", "#####..", "#..#...", "#...#..", "#....#."],
     ]
     static func smallRows(_ n: String) -> [String] { PixelIcons.small[n] ?? small[n] ?? [] }
+    static let big: [String: [String]] = [
+        "mic": ["....####....", "...######...", "...######...", "...######...", ".#.######.#.", ".#..####..#.", "..#......#..", "...######...", ".....##.....", "...######..."],
+    ]
+    static func bigRows(_ n: String) -> [String] { PixelIcons.big[n] ?? big[n] ?? [] }
 }
 
 private struct NcHotKey: ViewModifier {
     let key: String
     let m: NcModel
+    var swap = false   // prvek otočený o 90° (na šířku): obdélník přehodit kolem středu
+    private func put(_ f: CGRect) { m.hot[key] = swap ? CGRect(x: f.midX - f.height / 2, y: f.midY - f.width / 2, width: f.height, height: f.width) : f }
     func body(content: Content) -> some View {
         content.background(GeometryReader { g in
             Color.clear
-                .onAppear { m.hot[key] = g.frame(in: .global) }
-                .onChange(of: g.frame(in: .global)) { _, f in m.hot[key] = f }
+                .onAppear { put(g.frame(in: .global)) }
+                .onChange(of: g.frame(in: .global)) { _, f in put(f) }
+                .onChange(of: swap) { _, _ in put(g.frame(in: .global)) }
                 .onDisappear { m.hot[key] = nil }
         })
     }
 }
 private extension View {
-    func ncHot(_ k: String, _ m: NcModel) -> some View { modifier(NcHotKey(key: k, m: m)) }
+    func ncHot(_ k: String, _ m: NcModel, swap: Bool = false) -> some View { modifier(NcHotKey(key: k, m: m, swap: swap)) }
     func at(_ r: CGRect) -> some View { frame(width: max(0, r.width), height: max(0, r.height)).position(x: r.midX, y: r.midY) }
 }
 
@@ -240,9 +253,10 @@ struct NcView: View {
                 HStack(spacing: 2) {
                     ForEach(Array(m.lenses.enumerated()), id: \.offset) { _, l in
                         Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("zoom", l.z) } label: {
-                            Text(l.t).font(QFont.pixel(12)).foregroundStyle(l.on ? QC.amber : Color(hex: "#cfc7bc"))
+                            Text(l.t).font(QFont.pixel(12)).lineLimit(1).fixedSize().minimumScaleFactor(0.6)
+                                .foregroundStyle(l.on ? QC.amber : Color(hex: "#cfc7bc"))
                                 .rotationEffect(.degrees(m.rot))
-                                .frame(width: m.narrow ? 38 : 44, height: 34)
+                                .frame(width: m.bw, height: 34)
                                 .background(Capsule().fill(l.on ? QC.amber.opacity(0.18) : .clear))
                                 .contentShape(Capsule())
                         }
@@ -252,18 +266,18 @@ struct NcView: View {
                 .padding(3).qGlass(Capsule())
                 .ncHot("lens", m)
                 .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
-                .position(x: vf.midX, y: y)
+                .position(x: m.zr.width > 0 ? m.zr.midX : vf.midX, y: m.zr.height > 0 ? m.zr.midY : y)
             }
             if let ev = m.ev {
-                let w: CGFloat = m.evCmp ? 54 : 82
+                let w: CGFloat = m.er.width > 0 ? m.er.width : (m.evCmp ? 54 : 82)
                 Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("ev") } label: {
-                    Text(ev).font(QFont.pixel(11)).tracking(0.6).foregroundStyle(m.evOn ? QC.amber : QC.fg.opacity(0.9))
+                    Text(ev).font(QFont.pixel(11)).tracking(0.6).lineLimit(1).fixedSize().foregroundStyle(m.evOn ? QC.amber : QC.fg.opacity(0.9))
                         .frame(width: w, height: 42).contentShape(Capsule())
                 }
                 .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true)
                 .ncHot("ev", m)
                 .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
-                .position(x: vf.maxX - 10 - w / 2, y: y)
+                .position(x: m.er.width > 0 ? m.er.midX : vf.maxX - 10 - w / 2, y: m.er.height > 0 ? m.er.midY : y)
             }
         }
         .animation(.easeOut(duration: 0.18), value: m.lensHide)
@@ -297,22 +311,34 @@ struct NcView: View {
     }
 
     // MARK: Pomůcky
-    private var popView: some View {
-        let H = UIScreen.main.bounds.height, maxH = max(200, H - m.top.maxY - 2 - 40)
-        return ScrollView {
+    /// telefon na šířku: kolik je natočený (−90 / 90), jinak 0
+    private var land: Bool { let r = Int(m.rot.rounded()) % 180; return abs(r) == 90 }
+    @ViewBuilder private var popView: some View {
+        if land {
+            let W = UIScreen.main.bounds.width, H = UIScreen.main.bounds.height
+            popPanel(maxH: W - 40).frame(width: min(320, H - 160))
+                .rotationEffect(.degrees(m.rot))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let H = UIScreen.main.bounds.height
+            popPanel(maxH: max(200, H - m.top.maxY - 2 - 40)).frame(width: 252)
+                .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+    private func popPanel(maxH: CGFloat) -> some View {
+        ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(m.pop.enumerated()), id: \.offset) { _, it in popItem(it) }
             }
             .padding(8)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 252).frame(maxHeight: maxH).fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: maxH).fixedSize(horizontal: false, vertical: true)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(NcC.panel.opacity(0.82)))
         .qGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 25, y: 20)
-        .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
     @ViewBuilder private func popItem(_ it: NcPopItem) -> some View {
         switch it.t {
@@ -341,7 +367,7 @@ struct NcView: View {
             let col = it.on ? (it.on2 ? NcC.teal : QC.amber) : NcC.icon
             Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", it.id) } label: {
                 HStack(spacing: 10) {
-                    PixelIcon(it.ic, px: 2, color: col).shadow(color: it.on ? col.opacity(0.6) : .clear, radius: 4)
+                    PixelIcon(rows: NcC.bigRows(it.ic), px: 2, color: col).shadow(color: it.on ? col.opacity(0.6) : .clear, radius: 4)
                     Text(it.l).font(QFont.text(14)).foregroundStyle(QC.fg).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(it.v).font(QFont.pixel(11)).tracking(0.6).foregroundStyle(it.on ? col : QC.mute).lineLimit(1)
@@ -369,11 +395,12 @@ struct NcView: View {
             .padding(.horizontal, 16).padding(.vertical, 10)
             .qGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .frame(maxWidth: UIScreen.main.bounds.width - 48)
-            .ncHot("toast", m)
+            .ncHot("toast", m, swap: land)
+            .rotationEffect(.degrees(land ? m.rot : 0))
             .id(t.id)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, 120)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: land ? .center : .bottom)
+            .padding(.bottom, land ? 0 : 120)
             .frame(height: H)
         }
     }

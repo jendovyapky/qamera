@@ -199,7 +199,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let kind = m["kind"] as? String else { return }
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
-        if kind != "vibrate", kind != "ncui", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy"].contains((m["op"] as? String) ?? "")) {
+        if kind != "vibrate", kind != "ncui", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy", "vf", "uni", "look"].contains((m["op"] as? String) ?? "")) {
             let skip: Set<String> = ["kind", "op", "films", "files", "data", "datas", "items", "lut", "ids"]
             let args: [String] = m.filter { !skip.contains($0.key) }.map { $0.key + "=" + String(describing: $0.value) }.sorted()
             Ladeni.log("most " + kind + " " + ((m["op"] as? String) ?? "") + " " + String(args.joined(separator: " ").prefix(300)))
