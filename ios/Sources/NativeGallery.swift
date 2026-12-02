@@ -113,7 +113,7 @@ final class GalleryModel: ObservableObject {
         guard let base = DemoModel.load(it.file, 640), let cg = base.cgImage else { return nil }
         if it.clip != nil || it.arch { return base }
         let c = (it.P["crop"] as? [String: Any]) ?? [:]
-        let crop = ["ar": Self.num(c["ar"]) ?? 0, "s": Self.num(c["s"]) ?? 1, "x": Self.num(c["x"]) ?? 0, "y": Self.num(c["y"]) ?? 0, "rot": Self.num(c["rot"]) ?? 0]
+        let crop: [String: Double] = ["ar": Self.num(c["ar"]) ?? 0, "s": Self.num(c["s"]) ?? 1, "x": Self.num(c["x"]) ?? 0, "y": Self.num(c["y"]) ?? 0, "rot": Self.num(c["rot"]) ?? 0]
         let tw = it.ar >= 1 ? 480 : max(2, Int((480 * it.ar).rounded())), th = it.ar >= 1 ? max(2, Int((480 / it.ar).rounded())) : 480
         let src = CropMath.apply(CIImage(cgImage: cg), crop, Double(tw), Double(th))
         let iso = FilmParams.num(FilmParams.film(it.P["film"] as? String)?["iso"]) ?? 0
