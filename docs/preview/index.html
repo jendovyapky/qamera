@@ -4323,6 +4323,19 @@ const NDEMO = { ph: null };
 function ndemoOk(ph) { const P = ph.P || {}, f = FILM[P.film] || {}; return !!(window.QNATIVE && QNATIVE.demo && !ph.clip && ph.kind !== 'arch' && isRef(ph.blob)
   && !(P.dx && P.dx.other) && !P.lidar && !(P.style && P.style.type) && !P.frame && !f.ir && !f.scan && !P.tr && !P.vflash && !(P.tf > 0) && (P.gv || 2) >= 1.5 && !(P.depth && !['bokeh', 'fog', 'map'].includes(P.depth.mode))); } // co Metal neumí (Fusion, stará záře, hloubková Halation)
 function editPhoto(ph, img) { if (ndemoOk(ph)) nativeDemo(ph); else openEditor(ph, img); }
+/* Nativní galerie (appka): čte úložiště appky sama, web pod ní přepne na svou galerii (kamera se tím zastaví a starý editor / export
+   / import pokračují odtud). Háčky __qGal* volá galerie appky. */
+const NGAL = { pos: new Map() };
+function openNatGal() { const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));
+  const defs = filmsOrdered().filter(x => x.own && !x.scan).map(x => { const o = {}; for (const [k, v] of Object.entries(x)) if (!['desc', 'chem', 'c', 'sub'].includes(k)) o[k] = v; return o; });
+  natPost({ kind: 'gallery', films, defs, del: [...PDEL.keys()] }); buzz(4); setTimeout(() => { if (S.screen === 'camera') go('gallery'); }, 380); }
+const ngPh = id => S.photos.find(p => p.id === +id);
+window.__qGalEdit = id => { const ph = ngPh(id); if (!ph) return; if (ndemoOk(ph)) nativeDemo(ph); else { natPost({ kind: 'galClose' }); setTimeout(() => openEditor(ph), 120); } };
+window.__qGalOld = id => { const ph = ngPh(id); if (ph) setTimeout(() => openEditor(ph), 120); };
+window.__qGalExport = id => { const ph = ngPh(id); if (ph) setTimeout(() => ph.clip ? exportClip(ph) : exportMany([ph]), 200); };
+window.__qGalDel = id => { const ph = ngPh(id); if (!ph) return; NGAL.pos.set(ph.id, [ph, slotOf(ph)]); S.photos.splice(S.photos.indexOf(ph), 1); delLater(ph); filterGallery(); galTop(); };
+window.__qGalUndo = id => { const x = NGAL.pos.get(+id); if (!x) return; NGAL.pos.delete(+id); delUndo(x[0], x[1]); filterGallery(); galTop(); };
+window.__qGalClose = () => { if (S.screen === 'gallery') go('camera'); };
 function nativeDemo(ph) { const f = ph.blob; if (!isRef(f)) { toast('Fotka se ještě ukládá, zkus to za chvilku'); return; }
   NDEMO.ph = ph; try { if (!util.e || util.e.dead) utilReset(); util.e.setSource(ph.src); } catch {}
   const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));
@@ -5873,7 +5886,7 @@ function boot2(h) {
   $('#filmChip').onclick = $('#cassBtn').onclick = openFilmSheet;
   $('#fClose').onclick = () => sheet($('#filmSheet'), false);
   $('#shutter').onclick = () => { if (S.busy !== 'clip') qRipple(); shoot(); };
-  $('#galBtn').onclick = () => go('gallery');
+  $('#galBtn').onclick = () => (window.QNATIVE && QNATIVE.ngal && window.webkit) ? openNatGal() : go('gallery');
   $('#tGrid').onclick = () => { S.grid = S.grid ? 0 : 1; $('#tGrid').classList.toggle('on', !!S.grid); drawGrid(); buzz(4); };
   $('#tTimer').onclick = () => { S.timer = S.timer === 0 ? 3 : S.timer === 3 ? 10 : 0; $('#tTimer').classList.toggle('on', S.timer > 0); buzz(4); toast(S.timer ? `Samospoušť ${S.timer} s` : 'Samospoušť vypnutá'); };
   // RAW z appky: jeden snímek přímo ze senzoru bez Apple úprav (Bayer); co Bayer neumí, vyfotí appka jako ProRAW

@@ -1,0 +1,307 @@
+import SwiftUI
+import AVKit
+import ImageIO
+import CoreImage
+
+/* Nativní galerie (krok 3 k appce bez webu): čte záznamy přímo z GalleryStore (Library/Application Support/Galerie),
+   náhledy s filmem počítá FilmShader v Metalu (stejné hodnoty jako editor, FilmParams) a ukládá je do Caches/qthumb
+   (klíč = úpravy + soubor originálu → po úpravě se náhled přepočítá sám). Ťuknutí = nativní editor (přes web kvůli uložení
+   do paměti webu), klip = přehrávač, arch = celá obrazovka. Co ještě umí jen web (import, jednorázovka, arch, export, starý
+   editor), jde přes most – galerie se zavře a web to udělá nad foťákem. Bez masek a hloubky v náhledech (počítají se v editoru). */
+struct GalItem: Identifiable {
+    let id: Int
+    let file: URL
+    let P: [String: Any]
+    let film: String
+    let date: Date
+    let clip: URL?
+    let arch: Bool
+    let key: String
+    var ar: CGFloat
+}
+
+final class GalleryModel: ObservableObject {
+    @Published var items: [GalItem] = []
+    @Published var filter: String?
+    @Published var thumbs: [Int: UIImage] = [:]
+    @Published var toast: String?
+    @Published var undoId: Int?
+    @Published var playing: URL?
+    @Published var full: UIImage?
+    let films: [String: (sub: String, colors: [Color])]
+    var onEdit: ((Int) -> Void)?
+    var onWeb: ((String) -> Void)?      // JS pro web (starý editor, export, smazat, vrátit, přidat)
+    var onClose: ((String?) -> Void)?
+    private var pending: Set<Int> = []
+    private var queued: Set<Int> = []
+    private let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .userInitiated)
+    private let off = OffRenderer()
+    static let cache: URL = {
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("qthumb", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
+    }()
+
+    init(films: [[String: Any]], pending: [Int] = []) {
+        self.pending = Set(pending)
+        var f: [String: (String, [Color])] = [:]
+        for x in films { if let c = x["code"] as? String { f[c] = ((x["sub"] as? String) ?? "", ((x["c"] as? [String]) ?? []).map { Color(hex: $0) }) } }
+        self.films = f.mapValues { (sub: $0.0, colors: $0.1) }
+        QFont.register()
+        load()
+    }
+
+    static func num(_ v: Any?) -> Double? { (v as? Double) ?? (v as? NSNumber)?.doubleValue }
+    static func ref(_ v: Any?) -> URL? { ((v as? [String: Any])?["__n"] as? String).flatMap { GalleryStore.file($0) } }
+
+    func load() {
+        let t0 = Date()
+        guard let arr = (try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] else { items = []; return }
+        var out: [GalItem] = []
+        for r in arr {
+            guard r["roll"] == nil || r["roll"] is NSNull, let idn = Self.num(r["id"]) else { continue } // snímky jednorázovky / role ne
+            let id = Int(idn)
+            if pending.contains(id) { continue }
+            let clip = Self.ref(r["clip"]), arch = (r["kind"] as? String) == "arch"
+            guard let file = Self.ref(r["blob"]) ?? Self.ref(r["cframe"]) else { continue }
+            let P = (r["P"] as? [String: Any]) ?? [:]
+            let pj = (try? JSONSerialization.data(withJSONObject: P, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let film = clip != nil ? (((P["cf"] as? String) ?? (P["film"] as? String)) ?? "") : ((P["film"] as? String) ?? "")
+            var ar: CGFloat = 0.75
+            let c = (P["crop"] as? [String: Any]) ?? [:]
+            if clip == nil, !arch, let a = Self.num(c["ar"]), a > 0 { ar = CGFloat(a) }
+            else if let s = CGImageSourceCreateWithURL(file as CFURL, nil), let pr = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
+                    let w = Self.num(pr[kCGImagePropertyPixelWidth]), let h = Self.num(pr[kCGImagePropertyPixelHeight]), h > 0 {
+                let o = Int(Self.num(pr[kCGImagePropertyOrientation]) ?? 1)
+                ar = CGFloat(o >= 5 ? h / w : w / h)
+            }
+            out.append(GalItem(id: id, file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
+                               key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar))))
+        }
+        let old = Dictionary(items.map { ($0.id, $0.key) }, uniquingKeysWith: { a, _ in a })
+        for it in out where old[it.id] != nil && old[it.id] != it.key { thumbs[it.id] = nil } // po úpravě nový náhled
+        items = out.sorted { $0.date > $1.date }
+        Ladeni.log("nativní galerie: \(items.count) fotek, \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+    }
+
+    static func hash(_ s: String) -> String { var h: UInt64 = 5381; for b in s.utf8 { h = (h &* 33) ^ UInt64(b) }; return String(h, radix: 36) }
+
+    var shown: [GalItem] { filter == nil ? items : items.filter { $0.film == filter } }
+    var filmCounts: [(String, Int)] {
+        var d: [String: Int] = [:]; for i in items where !i.film.isEmpty && i.film != "NONE" { d[i.film, default: 0] += 1 }
+        return d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+    }
+
+    /// náhled: z cache, jinak vykreslit s filmem (na pozadí, jeden po druhém)
+    func want(_ it: GalItem) {
+        guard thumbs[it.id] == nil, !queued.contains(it.id) else { return }
+        queued.insert(it.id)
+        let cu = Self.cache.appendingPathComponent("\(it.id)-\(it.key).jpg")
+        q.async { [weak self] in
+            guard let self else { return }
+            var img: UIImage? = (try? Data(contentsOf: cu)).flatMap { UIImage(data: $0) }
+            if img == nil {
+                img = self.render(it)
+                if let d = img?.jpegData(compressionQuality: 0.85) {
+                    for n in ((try? FileManager.default.contentsOfDirectory(atPath: Self.cache.path)) ?? []) where n.hasPrefix("\(it.id)-") { try? FileManager.default.removeItem(at: Self.cache.appendingPathComponent(n)) }
+                    try? d.write(to: cu)
+                }
+            }
+            DispatchQueue.main.async { self.queued.remove(it.id); if let img { self.thumbs[it.id] = img } }
+        }
+    }
+    private func render(_ it: GalItem) -> UIImage? {
+        guard let base = DemoModel.load(it.file, 640), let cg = base.cgImage else { return nil }
+        if it.clip != nil || it.arch { return base }
+        let c = (it.P["crop"] as? [String: Any]) ?? [:]
+        let crop = ["ar": Self.num(c["ar"]) ?? 0, "s": Self.num(c["s"]) ?? 1, "x": Self.num(c["x"]) ?? 0, "y": Self.num(c["y"]) ?? 0, "rot": Self.num(c["rot"]) ?? 0]
+        let tw = it.ar >= 1 ? 480 : max(2, Int((480 * it.ar).rounded())), th = it.ar >= 1 ? max(2, Int((480 / it.ar).rounded())) : 480
+        let src = CropMath.apply(CIImage(cgImage: cg), crop, Double(tw), Double(th))
+        let iso = FilmParams.num(FilmParams.film(it.P["film"] as? String)?["iso"]) ?? 0
+        guard let u = FilmParams.uniforms(it.P, w: tw, h: th, iso: iso > 0 ? iso : 400, seed: 7, hasE: false) else { return UIImage(cgImage: CIContext().createCGImage(src, from: CGRect(x: 0, y: 0, width: tw, height: th)) ?? cg) }
+        return off.image(src, u, tw, th, still: true)
+    }
+
+    /// po zavření editoru: web zapisuje úpravy do úložiště asynchronně → načíst chvíli potom (a ještě jednou pro jistotu)
+    func reloadSoon() {
+        for d in [0.6, 1.8] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in withAnimation(.easeOut(duration: 0.25)) { self?.load() } } }
+    }
+
+    func delete(_ it: GalItem) {
+        pending.insert(it.id)
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { items.removeAll { $0.id == it.id } }
+        onWeb?("window.__qGalDel && __qGalDel(\(it.id))")
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        undoId = it.id; say("Fotka smazaná", 6.5)
+    }
+    func undo() {
+        guard let id = undoId else { return }
+        onWeb?("window.__qGalUndo && __qGalUndo(\(id))")
+        pending.remove(id); undoId = nil; toast = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self?.load() } }
+    }
+    private var tg = 0
+    func say(_ t: String, _ sec: Double = 2.2) {
+        tg += 1; let g = tg
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toast = t }
+        DispatchQueue.main.asyncAfter(deadline: .now() + sec) { [weak self] in
+            guard let self, g == self.tg else { return }
+            withAnimation(.easeOut(duration: 0.3)) { self.toast = nil; self.undoId = nil }
+        }
+    }
+    func open(_ it: GalItem) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        if let c = it.clip { playing = c; return }
+        if it.arch { Task { @MainActor in let im = DemoModel.load(it.file, 2048); withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im } }; return }
+        onEdit?(it.id)
+    }
+}
+
+struct GalleryView: View {
+    @ObservedObject var model: GalleryModel
+    @State private var dragX: CGFloat = 0
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            QC.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                header
+                chips.padding(.top, 6)
+                ScrollView {
+                    masonry.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 40)
+                }
+                .scrollIndicators(.hidden)
+            }
+            if let t = model.toast {
+                HStack(spacing: 14) {
+                    Text(t).font(QFont.text(14)).foregroundStyle(QC.fg)
+                    if model.undoId != nil {
+                        Button { model.undo() } label: { Text("VRÁTIT").font(QFont.pixel(10)).foregroundStyle(QC.amber) }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18).frame(height: 44).qGlass(Capsule())
+                .padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let im = model.full { FullView(image: im, before: nil) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
+        }
+        .offset(x: dragX)
+        .preferredColorScheme(.dark)
+        .gesture(DragGesture(minimumDistance: 12).onChanged { v in
+            if v.startLocation.x < 28, v.translation.width > 0 { dragX = v.translation.width }
+        }.onEnded { v in
+            guard v.startLocation.x < 28 else { return }
+            if v.translation.width > 110 || v.predictedEndTranslation.width > 260 { model.onClose?(nil) }
+            else { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragX = 0 } }
+        })
+        .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?(nil) } label: {
+                PixelIcon("back", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+            Text("GALERIE").font(QFont.pixel(13)).foregroundStyle(QC.fg).padding(.leading, 4)
+            Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute)
+            Spacer(minLength: 0)
+            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?("window.galleryAdd && galleryAdd()") } label: {
+                PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+        }
+        .padding(.horizontal, 16).padding(.top, 4)
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip(nil, "VŠE", model.items.count)
+                Rectangle().fill(QC.line).frame(width: 1, height: 30)
+                ForEach(model.filmCounts, id: \.0) { f in chip(f.0, f.0, f.1) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 4)
+        }
+        .scrollIndicators(.hidden)
+    }
+    private func chip(_ f: String?, _ t: String, _ n: Int) -> some View {
+        let on = model.filter == f, cols = f.flatMap { model.films[$0]?.colors } ?? []
+        return Button {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { model.filter = f }
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(spacing: 8) {
+                if !cols.isEmpty {
+                    HStack(spacing: 0) { ForEach(0..<min(3, cols.count), id: \.self) { i in cols[i].frame(width: 5, height: 18) } }
+                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                }
+                Text(t).font(QFont.pixel(10)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.85))
+                Text("\(n)").font(QFont.mono(11)).foregroundStyle(QC.mute)
+            }
+            .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .qGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(on ? QC.amber : .clear, lineWidth: 1.5))
+    }
+
+    /// dva sloupce, každá fotka do kratšího (horní hrany sedí jako ve webu)
+    private var masonry: some View {
+        let list = model.shown
+        var cols: [[GalItem]] = [[], []], hg: [CGFloat] = [0, 0]
+        for it in list { let i = hg[0] <= hg[1] ? 0 : 1; cols[i].append(it); hg[i] += 1 / it.ar + 0.04 }
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach(0..<2, id: \.self) { c in
+                LazyVStack(spacing: 8) { ForEach(cols[c]) { it in cell(it) } }.frame(maxWidth: .infinity)
+            }
+        }
+    }
+    private func cell(_ it: GalItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Color(hex: "#1a1816")
+            if let im = model.thumbs[it.id] { Image(uiImage: im).resizable().aspectRatio(contentMode: .fill).transition(.opacity) }
+            if it.clip != nil {
+                PixelIcon("clip", px: 1.5, color: QC.fg).padding(7).background(Circle().fill(Color.black.opacity(0.45))).padding(8)
+            }
+        }
+        .aspectRatio(it.ar, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .animation(.easeOut(duration: 0.25), value: model.thumbs[it.id] != nil)
+        .onAppear { model.want(it) }
+        .onTapGesture { model.open(it) }
+        .contextMenu {
+            if it.clip == nil && !it.arch {
+                Button { model.onEdit?(it.id) } label: { Label("Upravit", systemImage: "slider.horizontal.3") }
+                Button { model.onClose?("window.__qGalOld && __qGalOld(\(it.id))") } label: { Label("Starý editor", systemImage: "rectangle.and.pencil.and.ellipsis") }
+            } else if it.clip != nil {
+                Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }
+            }
+            Button { model.onClose?("window.__qGalExport && __qGalExport(\(it.id))") } label: { Label("Export", systemImage: "square.and.arrow.up") }
+            Button(role: .destructive) { model.delete(it) } label: { Label("Smazat", systemImage: "trash") }
+        }
+    }
+}
+
+struct PlayURL: Identifiable { let url: URL; var id: String { url.path } }
+
+/// klip: přehrávání ve smyčce se zvukem, zavřít křížkem
+struct ClipPlayer: View {
+    let url: URL
+    let close: () -> Void
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            if let p = player { VideoPlayer(player: p).ignoresSafeArea() }
+            Button { player?.pause(); close() } label: {
+                PixelIcon("x", px: 2, color: QC.fg).frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true).padding(16)
+        }
+        .onAppear {
+            let p = AVQueuePlayer(), item = AVPlayerItem(url: url)
+            looper = AVPlayerLooper(player: p, templateItem: item); player = p; p.play()
+        }
+        .onDisappear { player?.pause() }
+    }
+}

@@ -444,10 +444,34 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 }
             }
             model.onSave = { [weak self] pj in self?.js("window.__qDemoSave && window.__qDemoSave(\(Self.jsStr(pj)))") }
-            let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in self?.dismiss(animated: true) })
+            weak var wk: UIViewController?
+            let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in wk?.dismiss(animated: true); self?.gal?.reloadSoon() })
+            wk = hc
             hc.modalPresentationStyle = .fullScreen
             hc.overrideUserInterfaceStyle = .dark
-            present(hc, animated: true)
+            topVC().present(hc, animated: true) // nad nativní galerií, když je otevřená
+        case "gallery": // nativní galerie (krok 3 k appce bez webu)
+            if gal != nil { return }
+            FilmParams.addFilms((m["defs"] as? [[String: Any]]) ?? [])
+            let model = GalleryModel(films: (m["films"] as? [[String: Any]]) ?? [], pending: ((m["del"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue })
+            gal = model
+            model.onEdit = { [weak self] id in self?.js("window.__qGalEdit && __qGalEdit(\(id))") }
+            model.onWeb = { [weak self] s in self?.js(s) }
+            weak var wk: UIViewController?
+            model.onClose = { [weak self] after in
+                guard let self else { return }
+                self.gal = nil
+                self.js(after ?? "window.__qGalClose && __qGalClose()")
+                wk?.dismiss(animated: true)
+            }
+            let hc = UIHostingController(rootView: GalleryView(model: model))
+            wk = hc
+            hc.modalPresentationStyle = .fullScreen
+            hc.modalTransitionStyle = .crossDissolve
+            hc.overrideUserInterfaceStyle = .dark
+            topVC().present(hc, animated: true)
+        case "galClose": // web potřebuje obrazovku (starý editor) → galerie pryč
+            gal?.onClose?("0")
         case "dngDev": // export / nové vyvolání fotky z uloženého DNG (DngExport), výsledek do tmp/qcap → web si ho stáhne přes /__cap/
             let id = m["id"] as? Int ?? 0
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -617,6 +641,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         js("window.__qShareDone && window.__qShareDone(\(id), \(ok), \(abort))")
     }
 
+    weak var gal: GalleryModel?
+    private func topVC() -> UIViewController { var t: UIViewController = self; while let p = t.presentedViewController, !p.isBeingDismissed { t = p }; return t }
     private func js(_ s: String) {
         web.evaluateJavaScript(s, completionHandler: nil)
     }
@@ -631,7 +657,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
