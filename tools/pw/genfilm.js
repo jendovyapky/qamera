@@ -60,7 +60,7 @@ const ROOT = path.join(__dirname, '..', '..');
     add({ apl: .5 }); add({ apl: -2 }); add({ scan: 'frontier', film: 'P400' }); add({ scan: 'noritsu', film: 'C200' }); add({ scan: 'frontier', film: 'P800C' });
     add({ film: 'ULICE', str: .7 }); add({ film: 'RING' }); add({ film: 'PRACH', hsl: [[.1, .2, -.1], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] });
     add({ film: 'P400' }, 192, 240); add({ film: 'P800P' }, 4096, 3072); add({ film: 'TX400', grain: .8 }, 3000, 3000);
-    add({ gv: 1 }); add({ tf: .2 }); add({ film: 'IR' }); add({ vflash: .5 }); add({ style: { type: 'dither', pal: ['#000', '#fff'] } }); add({ film: 'XXX' });
+    add({ gv: 1 }); add({ tf: .2 }); add({ film: 'IR' }); add({ film: 'IRC' }); add({ film: 'IRG' }); add({ film: 'IR400' }); add({ gv: 1, film: 'G200' }); add({ tf: .3, vflash: .3, film: 'C200' }); add({ vflash: .5 }); add({ style: { type: 'dither', pal: ['#000', '#fff'] } }); add({ film: 'XXX' });
     add({ chr: .3, fsoft: .4, glow: 0 }); add({ film: 'BW400', grv: 4 }); add({ film: 'D3200' }); add({ film: 'FOMA', grv: 2 });
     // hledáček v Metalu (CamBrain): hasE, digitální zoom, ISO push / pull
     const VF = [[{ film: 'P400' }, 1080, 1920, 2, 1600], [{ film: 'C200C', grain: .8 }, 720, 1280, 1.5, 200], [{ film: 'TX400' }, 1080, 1440, 3, 400], [{ film: 'V3-500T', awb: [3200, 2] }, 1080, 1920, 1, 500]];

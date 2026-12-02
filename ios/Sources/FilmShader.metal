@@ -80,6 +80,13 @@ using namespace metal;
 #define uMD float4(U[135], U[136], U[137], U[138])
 #define uMH float4(U[139], U[140], U[141], U[142])
 #define uMW float4(U[143], U[144], U[145], U[146])
+#define uVFlash U[147]
+#define uIR U[148]
+#define uIRHue U[149]
+#define uTF U[150]
+#define uDHal U[151]
+#define uFocus U[152]
+#define uDAmt U[153]
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -131,9 +138,10 @@ float3 rgb2hsv(float3 c) { float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0); 
     return float3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x); }
 float3 hsv2rgb(float3 c) { float3 p = abs(fract(c.xxx + float3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0); return c.z * mix(float3(1.0), clamp(p - 1.0, float3(0.0), float3(1.0)), c.y); }
 inline float shd1(float v) { return min(v, 0.62) + 0.36 * (1.0 - exp(-max(v - 0.62, 0.0) / 0.36)); }
+inline float3 shd(float3 v) { return float3(shd1(v.r), shd1(v.g), shd1(v.b)); }
 float3 unShoulder(float3 x) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x; float fm = min(m, 0.985);
     float n = 0.55 - 0.45 * log(max(1.0 - (fm - 0.55) / 0.45, 1e-4)); return x * (n / m); }
-float3 shTone(float3 x, constant float* U, float gShL) { if (uShad == 0.0 && uHil == 0.0) return x; float lg = mix(log2(max(luma(x), 1e-5) / 0.18), gShL, 0.7);
+float3 shTone(float3 x, constant float* U, float gShL, float gTF) { x *= exp2(gTF * uTF); if (uShad == 0.0 && uHil == 0.0) return x; float lg = mix(log2(max(luma(x), 1e-5) / 0.18), gShL, 0.7);
     float ws = 1.0 - ss(-4.5, 0.3, lg), wh = ss(0.0, 3.2, lg); return x * exp2(uShad * ws * 1.6 + uHil * wh * 1.8); }
 float3 skinWarm(float3 c) { float3 h = rgb2hsv(clamp(c, float3(0.0), float3(1.0))); float d = abs(h.x - 0.065); d = min(d, 1.0 - d);
     float w = max(0.0, 1.0 - d / 0.055) * ss(0.1, 0.28, h.y) * (1.0 - ss(0.7, 0.95, h.y)) * ss(0.08, 0.3, h.z);
@@ -145,10 +153,10 @@ float3 aplInv(float3 x, float k) { float L = max(luma(x), 1e-5), lg = log2(L);
 float3 aplFwd(float3 x, float k) { float lx = log2(max(luma(x), 1e-5)), lg = lx; lg = lx - aplEv(lg) * k; lg = lx - aplEv(lg) * k; lg = lx - aplEv(lg) * k;
     x *= exp2(-aplEv(lg) * k); float L = max(luma(x), 1e-5); return max(float3(L) + (x - float3(L)) / mix(1.0, aplSat(lg), k), float3(0.0)); }
 inline float3 lut3(texture3d<float> lut, float3 t) { return lut.sample(S0, clamp(t, float3(0.0), float3(1.0)) * (32.0 / 33.0) + 0.5 / 33.0).rgb; }
-float3 filmLog(float3 lin, float2 vUv, constant float* U, texture3d<float> lut, float gShL, thread float& gLgT, float3 gDir) {
+float3 filmLog(float3 lin, float2 vUv, constant float* U, texture3d<float> lut, float gShL, thread float& gLgT, float3 gDir, float gTF) {
     float3 x = unShoulder(max(lin * exp2(-uExp), float3(0.0)));
     if (uApl > 0.0) x = aplInv(x, uApl); else if (uApl < 0.0) x = aplFwd(x, -uApl);
-    x = shTone(x * exp2(uExp), U, gShL);
+    x = shTone(x * exp2(uExp), U, gShL, gTF);
     x = max(mix(float3(luma(x)), x, 1.0 + uSat), float3(0.0));
     float3 lg = log2(max(x, float3(1e-6)) / 0.18) * (1.0 + uCon * 0.5) + gDir;
     if (uGE.g > 0.0) { float gm = dot(lg, float3(0.3, 0.5, 0.2)); lg += negGrain(vUv, U, lg) * (1.0 + 0.75 * ss(-1.3, -3.6, gm)) * (1.0 - 0.8 * ss(3.0, 5.0, gm)); }
@@ -161,16 +169,17 @@ float3 nGb(texture2d<float> tex, float2 uv, float s, float2 tsz) { if (s < 0.3) 
     for (int i = 0; i < 8; i++) { float an = float(i) * 0.7854 + 0.39; a += nLin(tex, uv + float2(cos(an), sin(an)) * d, L) * 0.1; } return a; }
 inline float3 nLg(texture2d<float> tex, float2 uv, float L, float3 K) { return log2(max(nLin(tex, uv, L) * K, float3(1e-5)) / 0.18); }
 inline float nSl(float lg) { return ss(-7.5, -4.5, lg) * (1.0 - ss(5.0, 7.5, lg)); }
-float3 lookOf(float3 s, float2 vUv, constant float* U, texture3d<float> lut, float gShL) {
+float3 lookOf(float3 s, float2 vUv, constant float* U, texture3d<float> lut, float gShL, float gTF) {
     float3 l = pow(max(s, float3(0.0)), float3(2.2)) * exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22);
     float3 c = pow(l / (1.0 + l * 0.06 * uStr), float3(1.0 / 2.2));
     c = (c - 0.5) * (1.0 + uCon * 0.55) + 0.5; c = mix(float3(luma(c)), c, 1.0 + uSat); float3 f = c; float dummy = 0.0;
-    if (uLut > 0.5) f = uFV > 1.5 ? filmLog(l, vUv, U, lut, gShL, dummy, float3(0.0)) : lut3(lut, f);
+    if (uLut > 0.5) f = uFV > 1.5 ? filmLog(l, vUv, U, lut, gShL, dummy, float3(0.0), gTF) : lut3(lut, f);
     if (uBW.r + uBW.g + uBW.b > 0.01) f = float3(dot(clamp(f, float3(0.0), float3(1.0)), uBW)) * uBTone;
     return clamp(mix(c, f, uStr), float3(0.0), float3(1.0)); }
 
 fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], texture2d<float> tex [[texture(0)]], texture2d<float> curve [[texture(1)]],
-                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]], texture2d<float> mkT [[texture(5)]], texture2d<float> mdT [[texture(6)]]) {
+                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]], texture2d<float> mkT [[texture(5)]], texture2d<float> mdT [[texture(6)]],
+                      texture2d<float> tfT [[texture(7)]], texture2d<float> dpT [[texture(8)]]) {
     float2 vUv = in.uv, q = vUv - 0.5;
     float2 uv = q * uCover / uZoom + 0.5;
     float2 tsz0 = float2(tex.get_width(), tex.get_height());
@@ -180,9 +189,10 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     if (uFBlur > 0.0) col = mix(col, tex.sample(SM, uv, level(max(0.0, log2(tsz0.y * 0.0007)))).rgb, uFBlur);
     col = mix(col, (col - uTrMs) / max(uTrSs, float3(0.03)) * uTrSr + uTrMr, uTr);
     float3 lin = pow(max(col, float3(0.0)), float3(2.2)) * exp2(uExp);
-    float gShL = 0.0, gLgT = 0.0, gLgD = 0.0;
+    float gShL = 0.0, gLgT = 0.0, gLgD = 0.0, gTF = 0.0;
     if (uShad != 0.0 || uHil != 0.0) { float3 bc = pow(max(tex.sample(SM, uv, level(max(0.0, log2(tsz0.y * 0.012)))).rgb, float3(0.0)), float3(2.2));
         if (uFV > 1.5) bc = unShoulder(bc); gShL = log2(max(luma(bc * exp2(uExp)), 1e-5) / 0.18); }
+    if (uTF > 0.0) gTF = tfT.sample(S0, uv).r * 8.0 - 4.0; // tone fusion: mapa zisku v EV (R = (G + 4) / 8)
     lin *= float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22);
     /* masky (jen nativní editor): lokální expozice / teplota / sytost / kontrast na světle scény před filmem – jako upravit scénu před focením.
        R = předmět, G = obloha, B = pozadí (1 − předmět + štětec); masky se sčítají (jako Lightroom) */
@@ -197,7 +207,7 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         lin *= exp2(a.x) * float3(1.0 + a.y * 0.22, 1.0, 1.0 - a.y * 0.22);
         float ml = luma(lin); lin = max(float3(ml) + (lin - float3(ml)) * (1.0 + a.z), float3(0.0));
         if (a.w != 0.0) { float pv = 0.18 * exp2(uExp); lin = pv * pow(max(lin, float3(1e-6)) / pv, float3(1.0 + a.w * 0.5)); } }
-    if (uFV < 1.5) lin = shTone(lin, U, gShL);
+    if (uFV < 1.5) lin = shTone(lin, U, gShL, gTF);
     lin *= uLF;
     if (uPol > 0.0) { float sk = ss(0.04, 0.3, (lin.b - max(lin.r, lin.g)) / (lin.b + 0.02)); lin *= mix(float3(1.0), float3(0.48, 0.56, 0.78), sk * uPol);
         float pl = luma(lin); lin = max(mix(float3(pl), lin, 1.0 + 0.2 * uPol), float3(0.0)); lin *= 1.0 - 0.12 * uPol * ss(0.5, 1.3, pl); }
@@ -209,6 +219,8 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         float un = max(-uLat, 0.0), ov = max(uLat, 0.0), ll = luma(lin);
         lin += float3(0.004, 0.008, 0.007) * un * (1.0 - ss(0.0, 0.2, ll));
         lin = max(mix(float3(ll), lin, 1.0 - 0.07 * un + 0.04 * ov), float3(0.0)); }
+    if (uVFlash > 0.0) { float far0 = uRes.x / uRes.y; float2 fq = q * float2(far0 > 1.0 ? far0 : 1.0, far0 > 1.0 ? 1.0 : 1.0 / far0); float fall = exp(-dot(fq, fq) * 3.4); // vintage blesk
+        lin *= mix(1.0, 0.5 + 1.35 * fall, uVFlash); lin *= mix(float3(1.0), float3(1.12, 1.0, 0.8), uVFlash * (0.4 + 0.6 * fall)); }
     float3 gDir = float3(0.0);
     if (uNV > 0.5) {
         float ppu = tsz0.y / (uUmF * uZoom / uCover.y);
@@ -232,7 +244,8 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
             gDir = 0.65 * uDirA * float3(dot(dl, float3(0.341, 0.154, 0.171)), dot(dl, float3(0.355, 0.324, 0.225)), dot(dl, float3(0.305, 0.358, 0.273))); }
         lin = shoulderF(lu) * Ee; }
     /* halation (gv 2): práh z mapy světel, rozmazání třemi prstenci vzorků, záře kolem minus světlo samo */
-    if (uGV > 1.5 && uHal > 0.001 && uNV < 0.5) {
+    bool dHal = uDHal > 0.5;
+    if (uGV > 1.5 && ((uHal > 0.001 && uNV < 0.5) || dHal)) {
         float2 tsz = float2(hlT.get_width(), hlT.get_height()), ak = float2(tsz.y / tsz.x, 1.0); float hr = 0.0;
         float L1 = log2(max(1.0, 0.005 * uHR * tsz.y)), L2 = log2(max(1.0, 0.012 * uHR * tsz.y)), L3 = log2(max(1.0, 0.026 * uHR * tsz.y));
         float jr = hsh(floor(uv * tsz), uSeed) * 0.6283;
@@ -242,17 +255,45 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         float hl = max(hr - self, 0.0) * HALK;
         if (uHV > 1.5) { hl *= 0.5; if (uEst > 0.5) { float cov = hlT.sample(SM, uv, level(L3 + 1.5)).a; hl *= 1.0 - ss(0.04, 0.22, cov); } }
         float3 hcol = float3(1.0, 0.2, 0.04) * exp2(uExp);
+        if (dHal) { float dl = dpT.sample(SM, uv, level(3.5)).r, far = ss(uFocus, uFocus - 0.3, dl); hl *= far; lin += hcol * hl * (1.0 + uDAmt * 5.0); } // hloubková Halation: jen vzdálená světla
         lin += hcol * hl * HALG * uHal / (1.0 + luma(lin) * 5.0); }
     if (uGV > 1.5) { float3 h1 = hlT.sample(SM, uv, level(2.0)).rgb, h2 = hlT.sample(SM, uv, level(3.5)).rgb, h3 = hlT.sample(SM, uv, level(5.0)).rgb;
         float3 bl = (h1 * 0.5 + h2 * 0.8 + h3 * 1.0) * uBloom * BLOOMG * exp2(uExp); lin += bl * (uEst > 0.5 ? 0.4 : 1.0) / (1.0 + lin); }
+    else { /* záře do 0.17 (gv 1, beze změny): práh z jasu fotky, bloom z mipmap fotky */
+        float3 b1 = pow(max(tex.sample(SM, uv, level(3.0)).rgb, float3(0.0)), float3(2.2)), b2 = pow(max(tex.sample(SM, uv, level(5.0)).rgb, float3(0.0)), float3(2.2)), b3 = pow(max(tex.sample(SM, uv, level(6.5)).rgb, float3(0.0)), float3(2.2));
+        if (uHal > 0.001 || dHal) { float2 ak = float2(tsz0.y / tsz0.x, 1.0); float hr = 0.0;
+            float L1 = log2(max(1.0, 0.007 * tsz0.y)), L2 = log2(max(1.0, 0.017 * tsz0.y)), L3 = log2(max(1.0, 0.04 * tsz0.y)), jr = hsh(floor(uv * tsz0), uSeed) * 0.6283;
+            for (int i = 0; i < 10; i++) { float a = float(i) * 0.6283 + jr; float2 d = float2(cos(a), sin(a)) * ak, e = float2(cos(a + 0.314), sin(a + 0.314)) * ak;
+                hr += ss(0.4, 0.9, luma(pow(max(tex.sample(SM, uv + d * 0.01, level(L1)).rgb, float3(0.0)), float3(2.2)))) * 0.5
+                    + ss(0.34, 0.85, luma(pow(max(tex.sample(SM, uv + e * 0.024, level(L2)).rgb, float3(0.0)), float3(2.2)))) * 0.38
+                    + ss(0.28, 0.8, luma(pow(max(tex.sample(SM, uv + d * 0.055, level(L3)).rgb, float3(0.0)), float3(2.2)))) * 0.26; }
+            hr /= 10.0; float self = ss(0.4, 0.9, luma(pow(max(tex.sample(SM, uv, level(0.5)).rgb, float3(0.0)), float3(2.2))));
+            float hl = max(hr - self * 1.05, 0.0) + hr * 0.06; float3 hcol = float3(1.0, 0.2, 0.04) * exp2(uExp);
+            if (dHal) { float dl = dpT.sample(SM, uv, level(3.5)).r, far = ss(uFocus, uFocus - 0.3, dl); hl *= far; lin += hcol * hl * (1.0 + uDAmt * 5.0); }
+            lin += hcol * hl * 5.5 * uHal; }
+        lin += (max(b1 - 0.35, 0.0) * 0.7 + max(b2 - 0.22, 0.0) * 1.1 + max(b3 - 0.15, 0.0) * 1.3) * uBloom * 1.6 * exp2(uExp); }
     float3 c = pow(max(lin / (1.0 + lin * 0.06 * uStr), float3(0.0)), float3(1.0 / 2.2));
     c = (c - 0.5) * (1.0 + uCon * 0.55) + 0.5;
     float l = luma(c); c = mix(float3(l), c, 1.0 + uSat);
     float3 f = c; float fl = clamp(luma(f), 0.0, 1.0);
+    if (uIR > 0.5) { /* infra (jako web): odhad odrazivosti v IR – zeleň vysoko, nebe a voda nízko; barevné varianty jako Aerochrome */
+        float3 x = shd(max(f, float3(0.0))); float lx = luma(x), sat0 = max(x.r, max(x.g, x.b)) - min(x.r, min(x.g, x.b));
+        float veg = ss(-0.02, 0.14, x.g - 0.5 * (x.r + x.b)) * ss(0.0, 0.16, sat0) + ss(0.0, 0.2, 0.5 * (x.r + x.g) - x.b) * ss(0.06, 0.3, sat0) * 0.45 * (1.0 - ss(0.0, 0.2, x.r - x.g)); veg = clamp(veg, 0.0, 1.0);
+        float blu = ss(-0.02, 0.2, x.b - 0.5 * (x.r + x.g)) * (1.0 - ss(0.72, 0.97, lx));
+        float ir = shd1(max(lx * 0.78 + veg * (0.42 + 0.5 * lx) - blu * 0.32, 0.0));
+        float3 base = mix(float3(lx), x, 0.45) * float3(1.03, 0.97, 0.98);
+        float3 fol = mix(float3(0.78, 0.05, 0.12), float3(1.0, 0.42, 0.46), ss(0.45, 1.0, ir)) * (0.55 + 0.5 * ir);
+        float3 sk = float3(0.22, 0.64, 0.66) * (0.55 + 0.55 * lx);
+        float3 cir = mix(base, fol, veg); cir = mix(cir, sk, blu * (1.0 - veg));
+        if (uIR < 1.5) f = mix(cir, float3(1.0, 0.88, 0.92), 0.32) * 0.9 + 0.07;
+        else if (uIR < 2.5) { float g = shd1(max(ir * 1.08 - blu * 0.2, 0.0)); f = float3(g * g * (3.0 - 2.0 * g) * 0.35 + g * 0.65); }
+        else if (uIR < 3.5) f = cir;
+        else { float g = shd1(max(ir * 1.05 - blu * 0.15, 0.0)); float3 hue = uIRHue > 0.5 ? float3(1.0, 0.72, 0.18) : float3(1.0, 0.16, 0.2); f = mix(float3(g), hue * (0.35 + g * 0.85), veg * 0.92); }
+        f = shd(max(f, float3(0.0))) * 0.97; fl = clamp(luma(f), 0.0, 1.0); }
     if (uBW.r + uBW.g + uBW.b > 0.01 && uBWL < 0.5) {
         float y = clamp(dot(clamp(f, float3(0.0), float3(1.0)), uBW), 0.0, 1.0); y = (y - 0.5) * uFCon + 0.5; y = mix(y, y * y * (3.0 - 2.0 * y), clamp(uFCon - 0.9, 0.0, 0.6));
         y = uBToe + clamp(y, 0.0, 1.0) * (1.0 - uBToe - uFFade * 0.4); f = float3(y) * uBTone; fl = y;
-    } else if (uLut > 0.5 && uFV > 1.5) { f = filmLog(lin, vUv, U, lut, gShL, gLgT, gDir); gLgD = gLgT;
+    } else if (uLut > 0.5 && uFV > 1.5) { f = filmLog(lin, vUv, U, lut, gShL, gLgT, gDir, gTF); gLgD = gLgT;
     } else if (uLut > 0.5) { f = lut3(lut, f);
         float fq = clamp(luma(f), 0.0, 1.0); f = mix(float3(fq), f, 1.0 + (uFSat - 1.0) * uChar); f = (f - 0.5) * (1.0 + (uFCon - 1.0) * uChar) + 0.5;
         f += uSh * (1.0 - fq) * (1.0 - fq) * 1.6 * uChar; f *= mix(float3(1.0), mix(float3(1.0), uHi, uChar), ss(0.15, 1.0, fq)); f = uFFade * uChar + f * (1.0 - uFFade * uChar * 1.2);
@@ -261,7 +302,8 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         f += uSh * (1.0 - fl) * (1.0 - fl) * 1.6; f *= mix(float3(1.0), uHi, ss(0.15, 1.0, fl)); f = uFFade + f * (1.0 - uFFade * 1.4); }
     if (uFSoft > 0.0) f = mix(f, (f - 0.5) * 0.66 + 0.53, uFSoft);
     c = mix(c, f, uStr);
-    if (uGlow > 0.0 && uGV > 1.5) { float3 dg = lookOf(tex.sample(SM, uv, level(4.6)).rgb, vUv, U, lut, gShL); float gw = ss(0.4, 0.95, luma(dg));
+    if (uGlow > 0.0 && uGV < 1.5) { float3 dg = lookOf(tex.sample(SM, uv, level(4.6)).rgb, vUv, U, lut, gShL, gTF); c = mix(c, 1.0 - (1.0 - c) * (1.0 - dg * 0.85), uGlow * 0.6); c = mix(c, c * 0.92 + 0.05, uGlow * 0.18); } // glow do 0.17
+    else if (uGlow > 0.0) { float3 dg = lookOf(tex.sample(SM, uv, level(4.6)).rgb, vUv, U, lut, gShL, gTF); float gw = ss(0.4, 0.95, luma(dg));
         c = mix(c, 1.0 - (1.0 - c) * (1.0 - dg * 0.85 * gw), uGlow * 0.6); c = mix(c, c * 0.96 + 0.025, uGlow * 0.15); }
     c = clamp(c, float3(0.0), float3(1.0));
     c = float3(curve.sample(S0, float2(c.r, 0.5)).r, curve.sample(S0, float2(c.g, 0.5)).g, curve.sample(S0, float2(c.b, 0.5)).b);

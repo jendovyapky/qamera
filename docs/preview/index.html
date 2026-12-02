@@ -1690,14 +1690,14 @@ function natVf() {
 /* hodnoty filmového shaderu pro appku: render „naprázdno“ (bez kreslení) v cílové velikosti; per-snímkové hodnoty (čas, výřez,
    velikost) si appka dopočítá sama. Vrací null, když nastavení potřebuje něco, co shader v Metalu neumí (web pak kreslí sám). */
 const FSTOPS = [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11], fsI = f => FSTOPS.reduce((b, x, i) => Math.abs(x - f) < Math.abs(FSTOPS[b] - f) ? i : b, 0); // clona Bokehu bv 3
-const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uIRHue', 'uTFm'];
+const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uTFm'];
 /* hodnoty hledáčku v Metalu počítá appka sama ze stavu foťáku (QNATIVE.nuni, CamBrain.swift); jen co Swift umí (ne film scan, infra, recept se stylem…) */
 const NUNI = { bad: {} };
 function nuniOk() { const f = FILM[S.film] || {}, r = S.camRecipe || {}; return !!(window.QNATIVE && QNATIVE.nuni) && !NUNI.bad[S.film] && !f.scan && !f.ir && !r.style && !r.depth && !(r.tf > 0) && !(r.vflash > 0) && !(r.gv && r.gv < 1.5); }
 window.__qNuniBad = f => { NUNI.bad[f] = 1; NCAM.cstKey = ''; qlog('hodnoty hledáčku ve Swiftu neumí', f); };
 function shaderUni(e, P, w, h, o) { e.size(w, h); e.rec = {}; try { e.render(P, Object.assign({ time: 0 }, o, { dry: true })); } finally { var u = e.rec; e.rec = null; }
-  if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || u.uTF > 0 || (u.uGV || 2) < 1.5) return null;
-  for (const k of UNI_SKIP) delete u[k]; delete u.uTF; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;
+  if (u.uDOn || u.uStyle || u.uZebra) return null; // infra, vintage blesk, Fusion a stará záře jsou i v Metalu (Fusion: mapu počítá appka)
+  for (const k of UNI_SKIP) delete u[k]; delete u.uDOn; delete u.uStyle; delete u.uZebra;
   return { u, lut: e.lutPath || null, curve: e.curveB64 || null }; }
 /* hodnoty shaderu pro hledáček v Metalu i klip (pomocný engine – plátno hledáčku se nemění; zdroj z kamery appky v logu = skutečný jas
    → bez odhadu světel); st = statistiky snímku pro vlastní filmy (přenos barev) */
@@ -4633,7 +4633,7 @@ const capName = u => String(u).replace(/^\/__cap\//, '');
 const NDEMO = { ph: null };
 /* v appce se fotka otevírá v nativním editoru (SwiftUI + Metal); co umí jen webový editor (Double, LiDAR, Dither / Pixel art, Rám, infra, Film scan), jde do starého */
 function ndemoOk(ph) { const P = ph.P || {}, f = FILM[P.film] || {}; return !!(window.QNATIVE && QNATIVE.demo && !ph.clip && ph.kind !== 'arch' && isRef(ph.blob)
-  && !(P.dx && P.dx.other) && !P.lidar && !(P.style && P.style.type) && !P.frame && !f.ir && !f.scan && !P.tr && !P.vflash && !(P.tf > 0) && (P.gv || 2) >= 1.5 && !(P.depth && !['bokeh', 'fog', 'map'].includes(P.depth.mode))); } // co Metal neumí (Fusion, stará záře, hloubková Halation)
+  && !(P.dx && P.dx.other) && !P.lidar && !(P.style && P.style.type) && !P.frame && !f.scan && !P.tr && !(P.depth && !['bokeh', 'fog', 'hal', 'map'].includes(P.depth.mode))); } // co nativní editor neumí (Double, LiDAR, Styl, Rám, Film scan, přenos barev, paralaxa)
 function editPhoto(ph, img) { if (ndemoOk(ph)) nativeDemo(ph); else openEditor(ph, img); }
 /* Nativní galerie (appka): čte úložiště appky sama, web pod ní přepne na svou galerii (kamera se tím zastaví a starý editor / export
    / import pokračují odtud). Háčky __qGal* volá galerie appky. */

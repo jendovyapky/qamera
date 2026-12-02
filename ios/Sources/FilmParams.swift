@@ -242,7 +242,9 @@ enum FilmParams {
         u["uMk"] = (ms + mkv + mb + md + mh + mw).contains { $0 != 0 } ? 1.0 : 0; u["uMS"] = ms; u["uMK"] = mkv; u["uMB"] = mb; u["uMD"] = md
         u["uMH"] = mh; u["uMW"] = mw
         // co Metal neumí → nil (jako shaderUni)
-        if ir != 0 || sty || vflash != 0 || tf > 0 || gv < 1.5 { return nil }
+        // infra, vintage blesk, tone fusion (mapa tfimg z appky) a stará záře gv 1 umí Metal taky; Styl (dither / pixel art) ne
+        u["uIR"] = ir; u["uIRHue"] = or(f["irh"], 0); u["uVFlash"] = vflash; u["uTF"] = tf
+        if sty { return nil }
         var r: [String: Any] = ["u": u, "curve": curve]
         if let lutPath { r["lut"] = lutPath }
         return r

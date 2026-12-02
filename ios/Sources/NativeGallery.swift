@@ -90,9 +90,9 @@ final class GalleryModel: ObservableObject {
     static func nativeOk(_ P: [String: Any]) -> Bool {
         func t(_ v: Any?) -> Bool { if let b = v as? Bool { return b }; if let n = num(v) { return n != 0 }; if let s = v as? String { return !s.isEmpty }; return v != nil && !(v is NSNull) }
         let f = FilmParams.film(P["film"] as? String) ?? [:], dep = P["depth"] as? [String: Any]
-        if t((P["dx"] as? [String: Any])?["other"]) || t(P["lidar"]) || t((P["style"] as? [String: Any])?["type"]) || t(P["frame"]) || t(P["tr"]) || t(P["vflash"]) { return false }
-        if (num(P["tf"]) ?? 0) > 0 || (num(P["gv"]) ?? 2) < 1.5 || t(f["ir"]) || t(f["scan"]) { return false }
-        if let d = dep, !["bokeh", "fog", "map"].contains((d["mode"] as? String) ?? "") { return false }
+        if t((P["dx"] as? [String: Any])?["other"]) || t(P["lidar"]) || t((P["style"] as? [String: Any])?["type"]) || t(P["frame"]) || t(P["tr"]) { return false }
+        if t(f["scan"]) { return false }
+        if let d = dep, !["bokeh", "fog", "hal", "map"].contains((d["mode"] as? String) ?? "") { return false }
         return true
     }
     @Published var exporting = false

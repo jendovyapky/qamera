@@ -93,8 +93,8 @@ final class FilmGPU {
 
 /// Jeden uživatel shaderu (hledáček, vyvolání klipu) – vlastní pomocné textury; volat vždy ze stejné fronty
 final class FilmShader {
-    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4), ("uMD", 135, 4), ("uMH", 139, 4), ("uMW", 143, 4)]
-    static let count = 147
+    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4), ("uMD", 135, 4), ("uMH", 139, 4), ("uMW", 143, 4), ("uVFlash", 147, 1), ("uIR", 148, 1), ("uIRHue", 149, 1), ("uTF", 150, 1), ("uDHal", 151, 1), ("uFocus", 152, 1), ("uDAmt", 153, 1)]
+    static let count = 154
     static let idx: [String: Int] = Dictionary(uniqueKeysWithValues: table.map { ($0.0, $0.1) })
     let gpu: FilmGPU
     private var src: MTLTexture?
@@ -106,6 +106,9 @@ final class FilmShader {
     /// hloubka z nativního editoru: dfx = [režim, ostření, clona, sklo, síla mlhy], dimg = šedá hloubka (blízko = 1) ve stejném ořezu jako zdroj
     private var dfx: [Float] = []
     private var dimg: CIImage?
+    /// tone fusion: mapa zisku (R = (EV + 4) / 8) ve stejném ořezu jako zdroj (nativní editor, tfMap)
+    private var tfimg: CIImage?
+    private var tfT: MTLTexture?
     private let cube: CIFilter
     private var base = [Float](repeating: 0, count: FilmShader.count)
     private var lutT: MTLTexture?
@@ -130,7 +133,7 @@ final class FilmShader {
             base = b; ready = true
         }
         lutT = (m["lut"] as? String).flatMap { gpu.lut($0) }
-        dfx = ((m["dfx"] as? [Double]) ?? []).map { Float($0) }; dimg = m["dimg"] as? CIImage
+        dfx = ((m["dfx"] as? [Double]) ?? []).map { Float($0) }; dimg = m["dimg"] as? CIImage; tfimg = m["tfimg"] as? CIImage
         if let s = m["curve"] as? String, let d = Data(base64Encoded: s), d.count == 1024 {
             if curveT == nil { curveT = gpu.dev.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 256, height: 1, mipmapped: false)) }
             d.withUnsafeBytes { curveT?.replace(region: MTLRegionMake2D(0, 0, 256, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 1024) }
@@ -207,9 +210,29 @@ final class FilmShader {
             if let mt = tex(mk, W, H) { mk = mt; let md = CIRenderDestination(mtlTexture: mt, commandBuffer: cb); md.colorSpace = nil
                 _ = try gpu.ci.startTask(toRender: m.cropped(to: r), from: r, to: md, at: .zero); mkT = mt }
         }
-        // hloubka (nativní editor): bokeh / mlha / mapa na zdroji před filmem
+        // tone fusion: mapa zisku natažená na zdroj
+        var tfTex: MTLTexture?
+        if var m = tfimg, m.extent.width > 0, let ti = Self.idx["uTF"], base[ti] > 0 {
+            m = m.transformed(by: CGAffineTransform(translationX: -m.extent.minX, y: -m.extent.minY))
+            m = m.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / m.extent.width, y: CGFloat(H) / m.extent.height)).clampedToExtent().cropped(to: r)
+            if mirror { m = m.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(W), ty: 0)) }
+            if gpu.ciFlip { m = m.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(H))) }
+            if let tt = tex(tfT, W, H) { tfT = tt; let td = CIRenderDestination(mtlTexture: tt, commandBuffer: cb); td.colorSpace = nil
+                _ = try gpu.ci.startTask(toRender: m.cropped(to: r), from: r, to: td, at: .zero); tfTex = tt }
+        }
+        // hloubka (nativní editor): bokeh / mlha / mapa na zdroji před filmem; Halation (režim 3) jen hloubku pro hlavní shader
         var sT: MTLTexture = st
-        if dfx.count >= 5, dfx[0] > 0.5, var dm = dimg, dm.extent.width > 0, let bps = gpu.bkPS {
+        var dHalT: MTLTexture?
+        if dfx.count >= 5, dfx[0] > 2.5, dfx[0] < 3.5, var dm = dimg, dm.extent.width > 0 {
+            dm = dm.transformed(by: CGAffineTransform(translationX: -dm.extent.minX, y: -dm.extent.minY))
+            dm = dm.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / dm.extent.width, y: CGFloat(H) / dm.extent.height)).clampedToExtent().cropped(to: r)
+            if mirror { dm = dm.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(W), ty: 0)) }
+            if gpu.ciFlip { dm = dm.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(H))) }
+            if let dt = tex(dpT, W, H) { dpT = dt; let dd = CIRenderDestination(mtlTexture: dt, commandBuffer: cb); dd.colorSpace = nil
+                _ = try gpu.ci.startTask(toRender: dm.cropped(to: r), from: r, to: dd, at: .zero)
+                if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: dt); b.endEncoding() }
+                dHalT = dt }
+        } else if dfx.count >= 5, dfx[0] > 0.5, var dm = dimg, dm.extent.width > 0, let bps = gpu.bkPS {
             dm = dm.transformed(by: CGAffineTransform(translationX: -dm.extent.minX, y: -dm.extent.minY))
             dm = dm.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / dm.extent.width, y: CGFloat(H) / dm.extent.height)).clampedToExtent().cropped(to: r)
             if mirror { dm = dm.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(W), ty: 0)) }
@@ -232,10 +255,14 @@ final class FilmShader {
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: ht); b.endEncoding() }
         // hlavní shader
         var u = base
+        func set0(_ n: String, _ v: Float) { if let o = Self.idx[n] { u[o] = v } }
         if expAdj != 0, let o = Self.idx["uExp"] { u[o] += expAdj }
         if mdT == nil, let o = Self.idx["uMD"] { for j in 0..<4 { u[o + j] = 0 } }
         for n in ["uMH", "uMW"] { if let o = Self.idx[n] { if mkT == nil { for j in 0..<3 { u[o + j] = 0 } }; if mdT == nil { u[o + 3] = 0 } } }
         if mkT == nil, let o = Self.idx["uMS"] { for j in 0..<12 { u[o + j] = 0 } }
+        if tfTex == nil, let o = Self.idx["uTF"] { u[o] = 0 }
+        set0("uDHal", dHalT != nil ? 1 : 0)
+        if let t = dHalT { _ = t; set0("uFocus", dfx[1]); set0("uDAmt", dfx[2]) }
         if mkT == nil && mdT == nil, let o = Self.idx["uMk"] { u[o] = 0 } // bez masky žádné lokální úpravy // kamera ještě dojíždí na novou expozici → dorovnat po snímcích
         let ow = Float(out.width), oh = Float(out.height), sAR = Float(W) / Float(H), dAR = ow / oh
         func set(_ n: String, _ v: [Float]) { if let o = Self.idx[n] { for (i, x) in v.enumerated() { u[o + i] = x } } }
@@ -243,6 +270,6 @@ final class FilmShader {
         set("uCover", dAR > sAR ? [1, sAR / dAR] : [dAR / sAR, 1])
         if let est { set("uEst", [est]) }
         set("uPeak", [peak > 0 ? max(1, peak * Float(k)) : 0]) // krok v texelech zdroje = zoom kamery × zmenšení zdroje
-        pass(cb, gpu.filmPS, out, u, [sT, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve, mdT ?? gpu.identCurve])
+        pass(cb, gpu.filmPS, out, u, [sT, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve, mdT ?? gpu.identCurve, tfTex ?? gpu.identCurve, dHalT ?? gpu.identCurve])
     }
 }

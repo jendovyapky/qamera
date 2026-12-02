@@ -142,6 +142,7 @@ final class DemoModel: ObservableObject {
         DemoParam(id: "con", label: "Kontrast", icon: "info", min: -1, max: 1, step: 0.01, def: 0),
         DemoParam(id: "hil", label: "Světla", icon: "hil", min: -1, max: 1, step: 0.01, def: 0),
         DemoParam(id: "shad", label: "Stíny", icon: "shad", min: -1, max: 1, step: 0.01, def: 0),
+        DemoParam(id: "tf", label: "Fusion", icon: "tfus", min: 0, max: 0.3, step: 0.01, def: 0),
         DemoParam(id: "sat", label: "Saturace", icon: "blob", min: -1, max: 1, step: 0.01, def: 0),
         DemoParam(id: "grain", label: "Grain", icon: "grain", min: 0, max: 1.5, step: 0.01, def: 0.5),
         DemoParam(id: "hal", label: "Halation", icon: "halo", min: 0, max: 3, step: 0.02, def: 1),
@@ -338,11 +339,16 @@ final class DemoModel: ObservableObject {
     /// hodnoty shaderu + hloubka (dfx, dimg) pro FilmShader
     func fx(_ m0: [String: Any]?, _ p: [String: Any]) -> [String: Any]? {
         guard var m = m0 else { return nil }
+        let ar0 = Double(cropAR)
+        if ((p["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { // tone fusion: mapa zisku z originálu (jednou, na pozadí)
+            if let t = tfImage { m["tfimg"] = CropMath.apply(t, crop, 640, (640 / max(ar0, 0.1)).rounded()) } else { startTF() }
+        }
         guard let d = p["depth"] as? [String: Any], let di = depthRaw else { return m }
         func n(_ k: String, _ v: Double) -> Double { (d[k] as? Double) ?? (d[k] as? NSNumber)?.doubleValue ?? v }
-        let mode = ["fog": 2.0, "map": 4.0][(d["mode"] as? String) ?? "bokeh"] ?? 1.0
+        let mode = ["fog": 2.0, "hal": 3.0, "map": 4.0][(d["mode"] as? String) ?? "bokeh"] ?? 1.0
         let lens = ["helios": 1.0, "ana": 2.0][(d["lens"] as? String) ?? "kruh"] ?? 0.0
-        m["dfx"] = [mode, n("focus", 0.7), 1.25 * 1.4 / max(1, n("f", 2.8)), lens, n("amt", 0.6)]
+        // Halation: dfx[2] = síla (jako web uDAmt = amt), jinak clona
+        m["dfx"] = [mode, n("focus", 0.7), mode == 3 ? n("amt", 0.6) : 1.25 * 1.4 / max(1, n("f", 2.8)), lens, n("amt", 0.6)]
         let ar = Double(cropAR); m["dimg"] = CropMath.apply(di, crop, 1024, (1024 / max(ar, 0.1)).rounded())
         return m
     }
@@ -727,6 +733,23 @@ final class DemoModel: ObservableObject {
     }
 
     /// plné rozlišení (≤ 4096) přes stejný shader → JPEG do nabídky sdílení (Uložit obrázek = do Fotek)
+    /// tone fusion: mapa zisku z originálu (ToneFusion = webová tfMap), počítá se jednou při prvním použití
+    private(set) var tfImage: CIImage?
+    private var tfBusy = false
+    private(set) var tfDone = false
+    func startTF() {
+        guard !tfBusy, tfImage == nil, let cg = original?.cgImage else { return }
+        tfBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let t0 = Date(), m = ToneFusion.map(cg)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.tfImage = m; self.tfBusy = false; self.tfDone = true
+                Ladeni.log("tone fusion: mapa \(m == nil ? "nejde" : "ok") \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                self.render()
+            }
+        }
+    }
     /// masky a hloubka doběhly (i neúspěšně) – export bez obrazovky na ně čeká
     private(set) var masksDone = false, depthDone = false
     /// export bez obrazovky (nativní galerie): JPEG ≤ 4096 px stejně jako Export v editoru; počká na masky / hloubku, když je úpravy chtějí
@@ -734,6 +757,7 @@ final class DemoModel: ObservableObject {
         let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
         var t = 0
         while needM, !(masksDone && (!needD || depthDone)), t < 300 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 }
+        if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
         guard let big = Self.load(file, 4096), let cg = big.cgImage else { return nil }
         let (w, h) = outSize(cg.width, cg.height, 4096)
         guard let u = await uniAsync(P, w, h),
@@ -1042,7 +1066,7 @@ struct DemoView: View {
         case 0: return 186
         case 2: return 156
         case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 422 : 388) : model.adv != nil ? 214 : 156
-        default: return model.fxOpen == "depth" ? (model.depStr("mode", "bokeh") == "bokeh" ? 196 : model.depStr("mode", "bokeh") == "fog" ? 150 : 104) : 100
+        default: return model.fxOpen == "depth" ? (model.depStr("mode", "bokeh") == "bokeh" ? 196 : ["fog", "hal"].contains(model.depStr("mode", "bokeh")) ? 150 : 104) : 100
         }
     }
     /// Filmy · Úpravy · Ořez · Efekty jako stránky vedle sebe: přepnutí posune panel tím směrem, kde záložka leží
@@ -1887,7 +1911,7 @@ struct DepthPanel: View {
                 .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
             }
             .padding(.horizontal, 16)
-            seg([("bokeh", "BOKEH"), ("fog", "MLHA"), ("map", "MAPA")], mode) { model.setDep("mode", $0); model.commit(); model.scheduleThumbs() }
+            seg([("bokeh", "BOKEH"), ("fog", "MLHA"), ("hal", "HALATION"), ("map", "MAPA")], mode) { model.setDep("mode", $0); model.commit(); model.scheduleThumbs() }
             if mode == "bokeh" {
                 seg([("kruh", "KRUH"), ("helios", "HELIOS"), ("ana", "ANAMORF")], model.depStr("lens", "kruh")) { model.setDep("lens", $0); model.commit(); model.scheduleThumbs() }
                 let fi = Double(DemoModel.fstops.enumerated().min { abs($0.element - model.depNum("f", 2.8)) < abs($1.element - model.depNum("f", 2.8)) }?.offset ?? 3)
@@ -1896,7 +1920,7 @@ struct DepthPanel: View {
                           set: { let i = Int($0.rounded()); if abs(DemoModel.fstops[i] - model.depNum("f", 2.8)) > 0.01 { model.setDep("f", DemoModel.fstops[i]); UISelectionFeedbackGenerator().selectionChanged() } },
                           end: { model.commit(); model.scheduleThumbs() })
                     .padding(.horizontal, 16)
-            } else if mode == "fog" {
+            } else if mode == "fog" || mode == "hal" {
                 QRangeRow(label: "Síla", value: model.depNum("amt", 0.6), min: 0, max: 1, def: 0.6,
                           text: { "\(Int(($0 * 100).rounded()))" },
                           set: { model.setDep("amt", $0) }, end: { model.commit(); model.scheduleThumbs() })
