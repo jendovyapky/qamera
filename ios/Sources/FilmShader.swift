@@ -13,6 +13,7 @@ final class FilmGPU {
     let queue: MTLCommandQueue
     let filmPS: MTLRenderPipelineState
     let hiPS: MTLRenderPipelineState
+    let bkPS: MTLRenderPipelineState?   // hloubka (bokeh / mlha / mapa) v nativním editoru
     let ci: CIContext
     let ciFlip: Bool          // Core Image píše do textury zdola nahoru → obraz před zápisem převrátit
     let dummy3D: MTLTexture
@@ -32,6 +33,11 @@ final class FilmGPU {
             let hd = MTLRenderPipelineDescriptor()
             hd.vertexFunction = vf; hd.fragmentFunction = hf; hd.colorAttachments[0].pixelFormat = .rgba16Float
             hiPS = try d.makeRenderPipelineState(descriptor: hd)
+            if let bf = lib.makeFunction(name: "qbokeh") {
+                let bd = MTLRenderPipelineDescriptor()
+                bd.vertexFunction = vf; bd.fragmentFunction = bf; bd.colorAttachments[0].pixelFormat = .rgba16Float
+                bkPS = try? d.makeRenderPipelineState(descriptor: bd)
+            } else { bkPS = nil }
         } catch { Ladeni.log("filmový shader: \(error.localizedDescription)"); return nil }
         dev = d; queue = q
         let ctx = CIContext(mtlDevice: d, options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -96,6 +102,10 @@ final class FilmShader {
     private var zb: MTLTexture?
     private var mk: MTLTexture?
     private var md2: MTLTexture?
+    private var dpT: MTLTexture?, bkT: MTLTexture?
+    /// hloubka z nativního editoru: dfx = [režim, ostření, clona, sklo, síla mlhy], dimg = šedá hloubka (blízko = 1) ve stejném ořezu jako zdroj
+    private var dfx: [Float] = []
+    private var dimg: CIImage?
     private let cube: CIFilter
     private var base = [Float](repeating: 0, count: FilmShader.count)
     private var lutT: MTLTexture?
@@ -120,6 +130,7 @@ final class FilmShader {
             base = b; ready = true
         }
         lutT = (m["lut"] as? String).flatMap { gpu.lut($0) }
+        dfx = ((m["dfx"] as? [Double]) ?? []).map { Float($0) }; dimg = m["dimg"] as? CIImage
         if let s = m["curve"] as? String, let d = Data(base64Encoded: s), d.count == 1024 {
             if curveT == nil { curveT = gpu.dev.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 256, height: 1, mipmapped: false)) }
             d.withUnsafeBytes { curveT?.replace(region: MTLRegionMake2D(0, 0, 256, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 1024) }
@@ -196,12 +207,28 @@ final class FilmShader {
             if let mt = tex(mk, W, H) { mk = mt; let md = CIRenderDestination(mtlTexture: mt, commandBuffer: cb); md.colorSpace = nil
                 _ = try gpu.ci.startTask(toRender: m.cropped(to: r), from: r, to: md, at: .zero); mkT = mt }
         }
+        // hloubka (nativní editor): bokeh / mlha / mapa na zdroji před filmem
+        var sT: MTLTexture = st
+        if dfx.count >= 5, dfx[0] > 0.5, var dm = dimg, dm.extent.width > 0, let bps = gpu.bkPS {
+            dm = dm.transformed(by: CGAffineTransform(translationX: -dm.extent.minX, y: -dm.extent.minY))
+            dm = dm.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / dm.extent.width, y: CGFloat(H) / dm.extent.height)).clampedToExtent().cropped(to: r)
+            if mirror { dm = dm.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(W), ty: 0)) }
+            if gpu.ciFlip { dm = dm.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(H))) }
+            if let dt = tex(dpT, W, H), let bt = tex(bkT, W, H) {
+                dpT = dt; bkT = bt
+                let dd = CIRenderDestination(mtlTexture: dt, commandBuffer: cb); dd.colorSpace = nil
+                _ = try gpu.ci.startTask(toRender: dm.cropped(to: r), from: r, to: dd, at: .zero)
+                if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: st); b.endEncoding() }
+                pass(cb, bps, bt, [dfx[0], dfx[1], dfx[2], dfx[3], Float(W), Float(H), dfx[4]], [st, dt])
+                sT = bt
+            }
+        }
         // mapa světel ≤ 512 px
         let kh = min(1, 512 / Double(max(W, H))), hw = max(1, Int((Double(W) * kh).rounded())), hh = max(1, Int((Double(H) * kh).rounded()))
         guard let ht = tex(hl, hw, hh) else { throw QError(message: "není paměť na mapu světel") }
         hl = ht
-        if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: st); b.endEncoding() }
-        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), log ? 1 : (still ? 2 : 0)], [st])
+        if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: sT); b.endEncoding() }
+        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), log ? 1 : (still ? 2 : 0)], [sT])
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: ht); b.endEncoding() }
         // hlavní shader
         var u = base
@@ -216,6 +243,6 @@ final class FilmShader {
         set("uCover", dAR > sAR ? [1, sAR / dAR] : [dAR / sAR, 1])
         if let est { set("uEst", [est]) }
         set("uPeak", [peak > 0 ? max(1, peak * Float(k)) : 0]) // krok v texelech zdroje = zoom kamery × zmenšení zdroje
-        pass(cb, gpu.filmPS, out, u, [st, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve, mdT ?? gpu.identCurve])
+        pass(cb, gpu.filmPS, out, u, [sT, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve, mdT ?? gpu.identCurve])
     }
 }

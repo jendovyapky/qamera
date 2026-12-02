@@ -233,7 +233,8 @@ final class DemoModel: ObservableObject {
                 self.depthMap = d
                 self.chans = []; self.maskImage = nil   // kanály postavit znovu i s hloubkou
                 self.syncStrokes()
-                if self.maskOn { self.render(); self.scheduleThumbs() }
+                if var dd = self.dep, dd["focus"] == nil, d != nil { dd["focus"] = self.depthDefaultFocus(); self.P["depth"] = dd }
+                if self.maskOn || self.dep != nil { self.render(); self.scheduleThumbs() }
                 if self.maskSel == "depth", self.tab == 1, self.adv == "mask" { self.flashMask() }
             }
         }
@@ -274,7 +275,76 @@ final class DemoModel: ObservableObject {
     func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a
         if k == "edge" || k == "inv" || k == "cut" { syncStrokes() }; render() }
     /// maska Hloubka: hloubka 0 (dál) … 1 (blíž), hranice „cut“ −1…1 (+ = dál, maska zabere víc)
-    var depthMap: [Float]? { didSet { depthSorted = depthMap?.sorted() ?? [] } }
+    var depthMap: [Float]? { didSet { depthSorted = depthMap?.sorted() ?? []; depthRaw = makeDepthRaw() } }
+    /// hloubka jako šedý obrázek (blízko = bílá) pro Efekty → Hloubka
+    var depthRaw: CIImage?
+    private func makeDepthRaw() -> CIImage? {
+        guard let d = depthMap, let r = masks, d.count == r.w * r.h else { return nil }
+        var px = [UInt8](repeating: 0, count: d.count)
+        for i in 0..<d.count { px[i] = UInt8(max(0, min(255, (d[i] * 255).rounded()))) }
+        guard let pr = CGDataProvider(data: Data(px) as CFData),
+              let cg = CGImage(width: r.w, height: r.h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: r.w, space: CGColorSpaceCreateDeviceGray(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: pr, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
+    }
+
+    // MARK: Efekty → Hloubka (P.depth = {mode: bokeh|fog|map, bv: 3, f, focus, lens: kruh|helios|ana, amt} – stejné klíče jako web)
+    @Published var fxOpen: String?
+    @Published var focusPt: CGPoint?
+    static let fstops: [Double] = [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11]
+    var dep: [String: Any]? { P["depth"] as? [String: Any] }
+    func depNum(_ k: String, _ d: Double) -> Double { (dep?[k] as? Double) ?? (dep?[k] as? NSNumber)?.doubleValue ?? d }
+    func depStr(_ k: String, _ d: String) -> String { (dep?[k] as? String) ?? d }
+    /// výchozí rovina ostření: medián hloubky předmětu (Vision), jinak bližší část středu fotky
+    func depthDefaultFocus() -> Double {
+        guard let d = depthMap, let r = masks, d.count == r.w * r.h else { return 0.7 }
+        var v: [Float] = []
+        if r.subjA > 0.004, let c = CGContext(data: nil, width: r.w, height: r.h, bitsPerComponent: 8, bytesPerRow: r.w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) {
+            c.draw(r.subj, in: CGRect(x: 0, y: 0, width: r.w, height: r.h))
+            if let p = c.data?.assumingMemoryBound(to: UInt8.self) { for i in 0..<d.count where p[i] > 127 { v.append(d[i]) } }
+        }
+        if v.count < 20 { for y in Int(Double(r.h) * 0.35)..<Int(Double(r.h) * 0.65) { for x in Int(Double(r.w) * 0.35)..<Int(Double(r.w) * 0.65) { v.append(d[y * r.w + x]) } } }
+        guard !v.isEmpty else { return 0.7 }
+        v.sort(); return Double(v[v.count * (r.subjA > 0.004 ? 50 : 70) / 100])
+    }
+    func setDep(_ k: String, _ v: Any) {
+        var d = dep ?? ["mode": "bokeh", "bv": 3, "f": 2.8, "lens": "kruh", "amt": 0.6]
+        d[k] = v
+        if d["focus"] == nil, depthMap != nil { d["focus"] = depthDefaultFocus() }
+        P["depth"] = d; render()
+    }
+    func depthOn() {
+        if dep == nil { setDep("mode", "bokeh"); commit() }
+        if depthMap == nil { say("Počítám hloubku…") }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { fxOpen = "depth" }
+    }
+    func depthOff() {
+        P.removeValue(forKey: "depth"); render(); commit(); scheduleThumbs()
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { fxOpen = nil }
+    }
+    /// ťuknutí na fotku = zaostřit na to místo (hloubka v okolí bodu)
+    func focusAt(_ u: Double, _ v: Double, _ pt: CGPoint) {
+        guard let d = depthMap, let r = masks, d.count == r.w * r.h else { say("Počítám hloubku…"); return }
+        let (x, y) = CropMath.toSource(u, v, crop, Double(aspect))
+        let cx = Int(x * Double(r.w)), cy = Int(y * Double(r.h)); var s: [Float] = []
+        for yy in max(0, cy - 3)...min(r.h - 1, cy + 3) { for xx in max(0, cx - 3)...min(r.w - 1, cx + 3) { s.append(d[yy * r.w + xx]) } }
+        guard !s.isEmpty else { return }
+        s.sort(); setDep("focus", Double(s[s.count / 2])); commit(); scheduleThumbs()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.easeOut(duration: 0.15)) { focusPt = pt }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in withAnimation(.easeOut(duration: 0.4)) { self?.focusPt = nil } }
+    }
+    /// hodnoty shaderu + hloubka (dfx, dimg) pro FilmShader
+    func fx(_ m0: [String: Any]?, _ p: [String: Any]) -> [String: Any]? {
+        guard var m = m0 else { return nil }
+        guard let d = p["depth"] as? [String: Any], let di = depthRaw else { return m }
+        func n(_ k: String, _ v: Double) -> Double { (d[k] as? Double) ?? (d[k] as? NSNumber)?.doubleValue ?? v }
+        let mode = ["fog": 2.0, "map": 4.0][(d["mode"] as? String) ?? "bokeh"] ?? 1.0
+        let lens = ["helios": 1.0, "ana": 2.0][(d["lens"] as? String) ?? "kruh"] ?? 0.0
+        m["dfx"] = [mode, n("focus", 0.7), 1.25 * 1.4 / max(1, n("f", 2.8)), lens, n("amt", 0.6)]
+        let ar = Double(cropAR); m["dimg"] = CropMath.apply(di, crop, 1024, (1024 / max(ar, 0.1)).rounded())
+        return m
+    }
     private var depthSorted: [Float] = []
     private func dq(_ p: Double) -> Float { let n = depthSorted.count; guard n > 0 else { return 0.5 }; return depthSorted[max(0, min(n - 1, Int(p * Double(n))))] }
     var depthImage: CIImage?   // šedá maska podle hloubky (vlastní textura v shaderu)
@@ -450,6 +520,7 @@ final class DemoModel: ObservableObject {
                 p[q.id] = q.film ? NSNull() : q.def
                 return (p, "BEZ: " + q.label.uppercased())
             }
+        case 3: if p["depth"] != nil { p.removeValue(forKey: "depth"); return (p, "BEZ EFEKTŮ") }; return nil
         default: return nil
         }
     }
@@ -542,6 +613,7 @@ final class DemoModel: ObservableObject {
         else if tab == 0 { P["film"] = "NONE"; P["str"] = 1.0; what = "Film" }
         else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def } }; what = "Úpravy" }
         else if tab == 2 { P["crop"] = ["ar": 0.0, "s": 1, "x": 0, "y": 0, "rot": 0]; what = "Ořez" }
+        else if tab == 3, P["depth"] != nil { P.removeValue(forKey: "depth"); fxOpen = nil; what = "Efekty" }
         else { say("Tady zatím není co vracet"); return }
         render(); commit()
         say("\(what): vráceno na původní", undo: true)
@@ -582,7 +654,7 @@ final class DemoModel: ObservableObject {
         let sz = canvas.pixelSize
         syncStrokes()
         var p = beforeP ?? P; if let f = peek { p["film"] = f }
-        if let m = Self.swiftUni(p, Int(sz.width), Int(sz.height)) { // hodnoty shaderu ve Swiftu (bez webu)
+        if let m = fx(Self.swiftUni(p, Int(sz.width), Int(sz.height)), p) { // hodnoty shaderu ve Swiftu (bez webu)
             logMask(m)
             canvas.draw(m, crop: crop, mask: maskImage, mask2: depthImage); busy = false
             checkWeb(p, m, Int(sz.width), Int(sz.height))
@@ -593,7 +665,7 @@ final class DemoModel: ObservableObject {
         guard let uni else { busy = false; Ladeni.log("ukázka editoru: tohle nastavení Swift neumí a web není"); return }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
-            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop, mask: self.maskImage, mask2: self.depthImage) }
+            if let m = self.fx(Self.parse(s), p) { self.canvas?.draw(m, crop: self.crop, mask: self.maskImage, mask2: self.depthImage) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
             self.busy = false
             if self.dirty { self.dirty = false; self.render() }
@@ -625,9 +697,10 @@ final class DemoModel: ObservableObject {
         }
     }
     private func uniAsync(_ p: [String: Any], _ w: Int, _ h: Int) async -> [String: Any]? {
-        if let m = Self.swiftUni(p, w, h) { return m }
+        if let m = fx(Self.swiftUni(p, w, h), p) { return m }
         guard let uni else { return nil }
-        return await withCheckedContinuation { c in uni(Self.json(p), w, h) { c.resume(returning: Self.parse($0)) } }
+        let m: [String: Any]? = await withCheckedContinuation { c in uni(Self.json(p), w, h) { c.resume(returning: Self.parse($0)) } }
+        return fx(m, p)
     }
 
     /// náhledy filmů v pásku = aktuální úpravy s každým filmem (po změně s odstupem, starší výpočet se zahodí)
@@ -908,6 +981,7 @@ struct DemoView: View {
         .contentShape(Rectangle())
         .overlay { if model.tab == 2 { CropGestureLayer(model: model) } }
         .overlay { if model.tab == 1 && model.adv == "mask" && model.brush != nil { BrushLayer(model: model) } }
+        .overlay { if model.tab == 3 && model.fxOpen == "depth" && model.depStr("mode", "bokeh") != "map" { FocusLayer(model: model) } }
         .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 12, pressing: { p in
             if p, model.tab == 1 && model.adv == "mask" && model.brush != nil { return }   // při štětci žádné před
             let on = model.before || model.beforeP != nil
@@ -934,7 +1008,7 @@ struct DemoView: View {
         case 0: return 186
         case 2: return 156
         case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 422 : 388) : model.adv != nil ? 214 : 156
-        default: return 70
+        default: return model.fxOpen == "depth" ? (model.depStr("mode", "bokeh") == "bokeh" ? 196 : model.depStr("mode", "bokeh") == "fog" ? 150 : 104) : 100
         }
     }
     /// Filmy · Úpravy · Ořez · Efekty jako stránky vedle sebe: přepnutí posune panel tím směrem, kde záložka leží
@@ -944,7 +1018,7 @@ struct DemoView: View {
                 filmsPage.frame(width: g.size.width)
                 adjPage.frame(width: g.size.width)
                 cropPage.frame(width: g.size.width)
-                emptyPage("magic", "EFEKTY PŘIJDOU V DALŠÍ VERZI").frame(width: g.size.width)
+                fxPage.frame(width: g.size.width)
             }
             .offset(x: -CGFloat(model.tab) * g.size.width)
             .animation(.spring(response: 0.46, dampingFraction: 0.88), value: model.tab)
@@ -997,6 +1071,40 @@ struct DemoView: View {
                     .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
             }
             .padding(.horizontal, 12).padding(.vertical, 2)
+        }
+    }
+
+    /// Efekty: dlaždice (zatím Hloubka), ťuknutí = nastavení, křížek = vypnout
+    private var fxPage: some View {
+        ZStack(alignment: .top) {
+            if model.fxOpen == "depth" { DepthPanel(model: model).transition(.move(edge: .trailing).combined(with: .opacity)) }
+            else {
+                HStack(spacing: 10) {
+                    fxTile("depth", "HLOUBKA", on: model.dep != nil, open: { model.depthOn() }, off: { model.depthOff() })
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
+                .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+    }
+    private func fxTile(_ ic: String, _ t: String, on: Bool, open: @escaping () -> Void, off: @escaping () -> Void) -> some View {
+        Button { tick.selectionChanged(); open() } label: {
+            VStack(spacing: 7) {
+                PixelIcon(ic, px: 2, color: on ? QC.amber : QC.fg.opacity(0.85)).qGlow(on, 5)
+                Text(t).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.8))
+            }
+            .frame(width: 86, height: 70).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .qGlass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+        .overlay(alignment: .topTrailing) {
+            if on {
+                Button { tick.selectionChanged(); off() } label: {
+                    PixelIcon("x", px: 1, color: QC.fg).frame(width: 22, height: 22).background(Circle().fill(Color.black.opacity(0.55))).padding(6).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).offset(x: 8, y: -8)
+            }
         }
     }
 
@@ -1711,6 +1819,78 @@ struct CropGestureLayer: View {
                     var c = model.crop; c["s"] = min(5, max(1, (b["s"] ?? 1) * Double(m))); model.setCrop(c)
                 }.onEnded { _ in base = nil; model.commit() })
                 .onTapGesture(count: 2) { var c = model.crop; c["s"] = 1; c["x"] = 0; c["y"] = 0; model.setCrop(c); model.commit() }
+        }
+    }
+}
+
+
+/// Efekty → Hloubka: Bokeh (sklo, clona) / Mlha (síla) / Mapa; ťuknutí na fotku = rovina ostření
+struct DepthPanel: View {
+    @ObservedObject var model: DemoModel
+    var body: some View {
+        let mode = model.depStr("mode", "bokeh")
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.fxOpen = nil } } label: {
+                    PixelIcon("back", px: 1.5, color: QC.fg.opacity(0.8)).frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                Text("HLOUBKA").font(QFont.pixel(11)).foregroundStyle(QC.fg)
+                Spacer()
+                Button { model.depthOff(); UISelectionFeedbackGenerator().selectionChanged() } label: {
+                    Text("VYPNOUT").font(QFont.pixel(9)).foregroundStyle(QC.fg.opacity(0.8)).padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+            }
+            .padding(.horizontal, 16)
+            seg([("bokeh", "BOKEH"), ("fog", "MLHA"), ("map", "MAPA")], mode) { model.setDep("mode", $0); model.commit(); model.scheduleThumbs() }
+            if mode == "bokeh" {
+                seg([("kruh", "KRUH"), ("helios", "HELIOS"), ("ana", "ANAMORF")], model.depStr("lens", "kruh")) { model.setDep("lens", $0); model.commit(); model.scheduleThumbs() }
+                let fi = Double(DemoModel.fstops.enumerated().min { abs($0.element - model.depNum("f", 2.8)) < abs($1.element - model.depNum("f", 2.8)) }?.offset ?? 3)
+                QRangeRow(label: "Clona", value: fi, min: 0, max: Double(DemoModel.fstops.count - 1), def: 3,
+                          text: { "f/" + String(format: DemoModel.fstops[Int($0.rounded())] < 10 ? "%.1f" : "%.0f", DemoModel.fstops[Int($0.rounded())]).replacingOccurrences(of: ".", with: ",") },
+                          set: { let i = Int($0.rounded()); if abs(DemoModel.fstops[i] - model.depNum("f", 2.8)) > 0.01 { model.setDep("f", DemoModel.fstops[i]); UISelectionFeedbackGenerator().selectionChanged() } },
+                          end: { model.commit(); model.scheduleThumbs() })
+                    .padding(.horizontal, 16)
+            } else if mode == "fog" {
+                QRangeRow(label: "Síla", value: model.depNum("amt", 0.6), min: 0, max: 1, def: 0.6,
+                          text: { "\(Int(($0 * 100).rounded()))" },
+                          set: { model.setDep("amt", $0) }, end: { model.commit(); model.scheduleThumbs() })
+                    .padding(.horizontal, 16)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+    private func seg(_ items: [(String, String)], _ cur: String, _ pick: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 6) {
+            ForEach(items, id: \.0) { it in
+                let on = it.0 == cur
+                Button { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { pick(it.0) }; UISelectionFeedbackGenerator().selectionChanged() } label: {
+                    Text(it.1).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.75)).lineLimit(1).fixedSize()
+                        .frame(maxWidth: .infinity).frame(height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(Capsule().strokeBorder(on ? QC.amber : QC.line, lineWidth: on ? 1.5 : 1))
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+/// ťuknutí na fotku = zaostřit (kroužek na chvíli ukáže místo)
+struct FocusLayer: View {
+    @ObservedObject var model: DemoModel
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color.clear.contentShape(Rectangle())
+                if let p = model.focusPt {
+                    Circle().strokeBorder(QC.amber, lineWidth: 1.5).frame(width: 46, height: 46).position(p).allowsHitTesting(false).transition(.opacity)
+                }
+            }
+            .gesture(SpatialTapGesture().onEnded { e in
+                model.focusAt(Double(e.location.x / max(1, g.size.width)), Double(e.location.y / max(1, g.size.height)), e.location)
+            })
         }
     }
 }

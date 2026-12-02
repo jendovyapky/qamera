@@ -316,3 +316,71 @@ fragment float4 qhi(VO in [[stage_in]], constant float* H [[buffer(0)]], texture
         acc += c * e; ea += e; }
     return float4(acc / 16.0, ea / 16.0);
 }
+
+/* Hloubka v nativním editoru (Efekty → Hloubka), průchod PŘED filmem na zdroji (sRGB → lineárně → zpět):
+   B[0] režim (1 bokeh, 2 mlha, 4 mapa), B[1] rovina ostření (hloubka 0 dál … 1 blíž), B[2] clona (kotouček = |d − ostření| · B[2] · 5 % výšky),
+   B[3] sklo (0 kruh, 1 Helios, 2 anamorf), B[4] šířka, B[5] výška (px), B[6] síla mlhy.
+   Bokeh = „scatter as gather“: každý vzorek okolí přispěje jen tam, kam sahá jeho vlastní kotouček (ve tvaru skla) → ostré popředí
+   zakryje rozmazané pozadí, rozostřené popředí přeteče přes ostré okraje, bodová světla se rozlijí do koleček. Váha 1 / plocha kotoučku
+   (energie zachovaná), jasná místa v tmavém okolí dostanou energii navíc (8bit světlo je ořezané). */
+fragment float4 qbokeh(VO in [[stage_in]], constant float* B [[buffer(0)]], texture2d<float> src [[texture(0)]], texture2d<float> dep [[texture(1)]]) {
+    float2 uv = in.uv;
+    float W = B[4], H = B[5];
+    float4 c0 = src.sample(SM, uv, level(0.0));
+    float d = dep.sample(S0, uv).r;
+    int mode = int(B[0] + 0.5);
+    if (mode == 4) return float4(float3(d), 1.0);
+    float3 lin0 = pow(max(c0.rgb, float3(0.0)), float3(2.2));
+    if (mode == 2) {
+        float fg = pow(clamp((B[1] - d) / max(B[1], 0.05), 0.0, 1.0), 1.15) * B[6];
+        float3 l = mix(lin0, float3(0.74, 0.76, 0.8) * 0.85, fg);
+        return float4(pow(max(l, float3(0.0)), float3(1.0 / 2.2)), 1.0);
+    }
+    float focus = B[1], amt = B[2], lens = B[3], kpx = 0.05 * H;
+    float2 px = float2(1.0 / W, 1.0 / H);
+    float cOwn = min(abs(d - focus) * amt, 1.3) * kpx;
+    /* nejbližší popředí v okolí (jeho kotouček může sahat sem) */
+    float cF = min(max(1.0 - focus, 0.0) * amt, 1.3) * kpx, dm = d;
+    for (int i = 0; i < 12; i++) { float a = float(i) * 2.39996, rr = sqrt((float(i) + 0.5) / 12.0);
+        dm = max(dm, dep.sample(S0, uv + float2(cos(a), sin(a)) * rr * cF * px).r); }
+    float R = max(cOwn, min(max(dm - focus, 0.0) * amt, 1.3) * kpx);
+    if (R < 0.5) return c0;
+    const int N = 120;
+    float lod = max(0.0, log2(R * 1.8 / sqrt(float(N))));
+    float ar = W / H;
+    float2 fq = (uv - 0.5) * float2(ar, 1.0);
+    float rdn = length(fq) / length(float2(ar, 1.0) * 0.5);
+    float2 rh = rdn > 0.001 ? normalize(fq) : float2(1.0, 0.0), th = float2(-rh.y, rh.x);
+    float hk = lens > 0.5 && lens < 1.5 ? ss(0.12, 0.95, rdn) : (lens < 0.5 ? ss(0.35, 1.0, rdn) * 0.3 : 0.0); // Helios silné kočičí oko, kruh jen lehce u rohů
+    float jit = fract(sin(dot(in.pos.xy, float2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+    float3 acc = float3(0.0); float ws = 0.0;
+    { float w = 1.0 / max(cOwn * cOwn, 0.25); acc += lin0 * w; ws += w; } // vlastní pixel
+    for (int i = 0; i < N; i++) {
+        float fi = float(i), rr = sqrt((fi + 0.5) / float(N)), a = fi * 2.39996 + jit;
+        float2 o = float2(cos(a), sin(a)) * rr * R;            // posun vzorku v px
+        float2 sp = uv + o * px;
+        float sd = dep.sample(S0, sp).r;
+        float cs = min(abs(sd - focus) * amt, 1.3) * kpx;
+        float2 dv = -o / max(cs, 0.5);                          // tento pixel vůči středu kotoučku vzorku (1 = okraj)
+        float sh;
+        if (lens > 1.5) sh = length(float2(dv.x * 1.6, dv.y / 1.12)); // anamorf: svislý ovál
+        else {
+            float2 lp = float2(dot(dv, rh), dot(dv, th));
+            lp.y /= 1.0 + (lens > 0.5 ? 0.7 : 0.15) * hk;       // Helios: protažené po kružnici kolem středu → víření
+            sh = max(length(lp), length(lp + float2(0.95 * hk, 0.0))); // průnik s vinětací objímky = kočičí oko
+        }
+        float cov = ss(1.06, 0.94, sh);
+        if (cov <= 0.0) continue;
+        if (lens > 0.5 && lens < 1.5) cov *= 0.7 + 0.6 * min(dot(dv, dv), 1.0); // Helios: světlejší okraj koleček
+        float3 sc = src.sample(SM, sp, level(lod)).rgb;
+        float3 sl = pow(max(sc, float3(0.0)), float3(2.2));
+        float mx = max(sc.r, max(sc.g, sc.b));
+        float sur = luma(pow(max(src.sample(SM, sp, level(lod + 4.0)).rgb, float3(0.0)), float3(2.2)));
+        float boost = 1.0 + 9.0 * sq(ss(0.8, 1.0, mx)) * (1.0 - ss(0.1, 0.42, sur));
+        float w = cov / max(cs * cs, 0.25);
+        acc += sl * boost * w; ws += w;
+    }
+    float3 bc = acc / max(ws, 1e-6);
+    float3 l = mix(lin0, bc, ss(0.5, 1.6, R));
+    return float4(pow(max(l, float3(0.0)), float3(1.0 / 2.2)), 1.0);
+}

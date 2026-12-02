@@ -3752,7 +3752,7 @@ function filterGallery() {
   $$('.gitem').forEach(b => { const ph = S.photos.find(p => p.id === +b.dataset.id); if (ph.clip && !S.sel) { longPress(b, () => photoActs(ph, b)); b.onclick = () => openClip(ph); return; }
     if (ph.kind === 'arch' && !S.sel) { longPress(b, () => photoActs(ph, b)); b.onclick = async () => { await ensureFull(ph); viewImage(ph.src, ph); }; return; }
     if (S.sel) { b.onclick = () => { S.sel.has(ph.id) ? S.sel.delete(ph.id) : S.sel.add(ph.id); b.classList.toggle('sel'); updSel(); buzz(4); }; return; }
-    longPress(b, () => photoActs(ph, b)); b.onclick = () => openEditor(ph, b.querySelector('img')); });
+    longPress(b, () => photoActs(ph, b)); b.onclick = () => editPhoto(ph, b.querySelector('img')); });
 }
 /* ---------- hledání podle barvy ----------
    každá fotka má barevný otisk z miniatury: 36 přihrádek odstínu (po 10°, jen syté pixely) + černá / šedá / bílá.
@@ -3841,9 +3841,10 @@ const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${i
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });
-  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Pokus A / B / C z DNG') : ''}${window.QNATIVE && QNATIVE.demo ? actBtn('ndemo', 'sliders', 'Nativní editor (ukázka)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+  openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('edit', 'sliders', 'Upravit')}${ndemoOk(ph) ? actBtn('oldedit', 'sliders', 'Starý editor') : ''}${actBtn('blob', 'blob', 'Blob karta')}${actBtn('dx', 'double', 'Double s jinou fotkou')}${actBtn('pick', 'gallery', 'Vybrat víc fotek')}${actBtn('exp', 'share', 'Export')}${actBtn('copy', 'recipe', 'Kopírovat úpravy')}${CLIP ? actBtn('paste', 'sliders', 'Vložit úpravy') : ''}${ph.dng ? actBtn('dng', 'disk', 'Uložit DNG do Fotek') + actBtn('dngdel', 'trash', 'Smazat DNG (fotka zůstane)') : ''}${dngOk(ph) ? actBtn('dngpz', 'sliders', 'Pokus A / B / C z DNG') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a;
-      if (a === 'edit') openEditor(ph, el.querySelector('img'));
+      if (a === 'edit') editPhoto(ph, el.querySelector('img'));
+      if (a === 'oldedit') openEditor(ph, el.querySelector('img'));
       if (a === 'blob') { S.blobFrom = ph; go('blob'); }
       if (a === 'dx') { openEditor(ph, el.querySelector('img')); setTimeout(() => { setTab('fx', true); openFx('double'); }, 450); }
       if (a === 'pick') { startSelect('pick'); S.sel.add(ph.id); updSel(); filterGallery(); }
@@ -3853,7 +3854,6 @@ function photoActs(ph, el) {
       if (a === 'dng' && ph.dng) natPost({ kind: 'saveDng', name: ph.dng.__n, title: ph.date.toISOString().slice(0, 19).replace(/[:T]/g, '-') });
       if (a === 'dngdel') dropDng([ph]);
       if (a === 'dngpz') dngAbc(ph);
-      if (a === 'ndemo') nativeDemo(ph);
       if (a === 'del') deletePhoto(ph, el); });
   });
 }
@@ -4319,6 +4319,10 @@ const capName = u => String(u).replace(/^\/__cap\//, '');
 /* Ukázka nativního editoru (iOS, SwiftUI + Metal): appka otevře fotku z galerie appky, posuvníky jsou nativní; hodnoty shaderu zatím
    počítá web (__qDemoUni, jako u hledáčku v Metalu), Hotovo vrátí úpravy (__qDemoSave). */
 const NDEMO = { ph: null };
+/* v appce se fotka otevírá v nativním editoru (SwiftUI + Metal); co umí jen webový editor (Double, LiDAR, Dither / Pixel art, Rám, infra, Film scan), jde do starého */
+function ndemoOk(ph) { const P = ph.P || {}, f = FILM[P.film] || {}; return !!(window.QNATIVE && QNATIVE.demo && !ph.clip && ph.kind !== 'arch' && isRef(ph.blob)
+  && !(P.dx && P.dx.other) && !P.lidar && !(P.style && P.style.type) && !P.frame && !f.ir && !f.scan && !P.tr && !P.vflash && !(P.tf > 0) && (P.gv || 2) >= 1.5 && !(P.depth && !['bokeh', 'fog', 'map'].includes(P.depth.mode))); } // co Metal neumí (Fusion, stará záře, hloubková Halation)
+function editPhoto(ph, img) { if (ndemoOk(ph)) nativeDemo(ph); else openEditor(ph, img); }
 function nativeDemo(ph) { const f = ph.blob; if (!isRef(f)) { toast('Fotka se ještě ukládá, zkus to za chvilku'); return; }
   NDEMO.ph = ph; try { if (!util.e || util.e.dead) utilReset(); util.e.setSource(ph.src); } catch {}
   const films = filmsOrdered().map(x => ({ code: x.code, sub: x.sub || '', c: x.c || [], v2: !!x.v2, gl: x.gl || 0 }));
