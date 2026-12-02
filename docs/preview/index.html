@@ -1299,7 +1299,7 @@ const outBack = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + 
 const store = { get(k, d) { try { const v = localStorage.getItem('qamera.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('qamera.' + k, JSON.stringify(v)); } catch {} storeMirror(k, v); } };
 /* zrcadlo nastavení foťáku do appky (QNATIVE.qstore, QStore.swift) – krok k foťáku bez webu: appka zná filmy, oblíbené, nastavení filmů… */
-const QMIRROR = ['film', 'fav', 'hiddenFilms', 'camSet', 'myDef', 'scans', 'recipes', 'nraw', 'nclip', 'nmic', 'og', 'ogf', 'uhd', 'quality', 'keepDng', 'clen', 'ffull', 'sunOn', 'lowmo', 'cam'];
+const QMIRROR = ['film', 'fav', 'hiddenFilms', 'camSet', 'myDef', 'scans', 'recipes', 'nraw', 'nclip', 'nmic', 'og', 'ogf', 'uhd', 'quality', 'keepDng', 'clen', 'ffull', 'sunOn', 'lowmo', 'cam', 'geo'];
 function storeMirror(k, v) { try { if (window.QNATIVE && QNATIVE.qstore && QMIRROR.includes(k)) window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', k, v: v === undefined ? null : v }); } catch {} }
 function storeMirrorAll() { try { if (!(window.QNATIVE && QNATIVE.qstore)) return; const all = {}; for (const k of QMIRROR) { const v = localStorage.getItem('qamera.' + k); if (v != null) all[k] = JSON.parse(v); }
   window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', all }); } catch {} }
@@ -2932,7 +2932,7 @@ function sunSvg(D) { const W = 340, H = 150, y0 = 92, k = 1.15, X = i => i / 144
     <line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="#3d3731" stroke-dasharray="2 4"/>${dots}
     <line x1="${X(now)}" x2="${X(now)}" y1="4" y2="${H - 18}" stroke="#f3eee6" stroke-opacity=".25"/>
     <circle cx="${X(now)}" cy="${Y(na)}" r="9" fill="${na > -4 ? '#ffc43d' : '#7fb2ff'}" opacity=".25"/><circle cx="${X(now)}" cy="${Y(na)}" r="4.5" fill="${na > -4 ? '#ffc43d' : '#7fb2ff'}"/>${ticks}</svg>`; }
-function openSun() { const pos = sunPos(), D = sunDay(new Date(), pos), r = a => a[0] && a[1] ? `${hm(a[0])}–${hm(a[1])}` : '–';
+function openSun() { if (nwinOk() && NCUI.vis) { NCUI.sheet = 'sun'; return; } const pos = sunPos(), D = sunDay(new Date(), pos), r = a => a[0] && a[1] ? `${hm(a[0])}–${hm(a[1])}` : '–';
   openActs(`<h4>Světlo dnes</h4>${sunSvg(D)}
     <div class="sunlist"><span class="bl">Modrá hodina ráno</span><b>${r(D.blueAm)}</b><span class="g">Zlatá hodina ráno</span><b>${r(D.goldAm)}</b><span>Východ · západ</span><b>${hm(D.rise)} · ${hm(D.set)}</b>
       <span class="g">Zlatá hodina večer</span><b>${r(D.goldPm)}</b><span class="bl">Modrá hodina večer</span><b>${r(D.bluePm)}</b></div>
@@ -3227,6 +3227,7 @@ function cPop(st, rt, x) { const m = cMode(st, rt), path = cPath(st, rt), og = m
   if (m !== 'KLIP' && m !== 'HALF') { out.push({ t: 'h', s: og && !rt.front ? 'FORMÁT · Z OPEN GATE' : 'FORMÁT' });
     G('popFmt', ['full', 'tall', '35', '66', '67'].map(f => [f, FORMATS[f].l, f === st.fmt])); }
   return out; }
+const nwinOk = () => !!(window.QNATIVE && QNATIVE.nwin) && ncOk(); // okna (menu, Světlo dnes) kreslí appka
 const npopOk = () => !!(window.QNATIVE && QNATIVE.npop) && ncoreOk();
 function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
   for (const el of pop.children) { if (el.hidden) continue;
@@ -3268,7 +3269,7 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
     cq: ncoreOk() ? { st: coreSt(), rt: coreRt(), lit: SHU && SHU.lit || 0 } : null,
-    pop: npopOk() ? null : ncPop(), px: npopOk() ? popX() : null, rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' ? ncMenu() : null }; }
+    pop: npopOk() ? null : ncPop(), px: npopOk() ? popX() : null, rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' && !nwinOk() ? ncMenu() : null }; }
 function ncLoop(ts) { requestAnimationFrame(ncLoop);
   if (ts && ts - (NCUI.t || 0) < 45) return; NCUI.t = ts || 0;
   if (window.NGALO && NCUI.vis) return;
@@ -3294,6 +3295,8 @@ window.__qNc = (op, a, b) => { try {
   else if (op === 'click') { const el = document.querySelector(a); if (el) el.click(); updPop(); }
   else if (op === 'toast') { const fn = NCUI.act; NCUI.act = null; if (fn) fn(); }
   else if (op === 'sheet') NCUI.sheet = a || '';
+  else if (op === 'sset') { store.set(a, b); updSun(); }
+  else if (op === 'say') toast(a);
   else if (op === 'setFilm') { if (FILM[a] && a !== S.film) { S.camRecipe = null; setFilm(a); buzz(4); } }
   else if (op === 'fav') toggleFav();
   else if (op === 'fsWeb') { NCUI.fsWeb = true; NCUI.key = ''; qlog('výběr filmu ve Swiftu neumí', String(a || '')); }

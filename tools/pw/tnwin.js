@@ -1,0 +1,31 @@
+// Okna v appce (QNATIVE.nwin): menu a Světlo dnes kreslí appka – web pošle jen sh:'sun' / 'menu' bez dat, sset uloží nastavení. Podvržený most.
+const { chromium } = require('playwright-core');
+(async () => {
+  const b = await chromium.launch({ channel: 'chrome', args: ['--use-gl=angle'] });
+  const p = await b.newPage({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const errs = []; p.on('pageerror', e => errs.push(String(e)));
+  await p.addInitScript(() => { window.__msgs = []; window.QNATIVE = { raw: 1, clip: 1, crec: 1, og: 1, uhd: 1, ncui: 1, ncore: 1, npop: 1, nwin: 1, qstore: 1 };
+    window.webkit = { messageHandlers: { qamera: { postMessage(m) { window.__msgs.push(m); } } } }; });
+  await p.goto('http://localhost:8765/docs/preview/#nahled'); await p.waitForTimeout(4500);
+  await p.evaluate(() => document.querySelectorAll('#intro, .intro').forEach(e => e.remove()));
+  await p.evaluate(() => { CAM.nat = true; CAM.live = true; CAM.nlog = true; __qNc('shown'); });
+  await p.waitForTimeout(300);
+  const ok = [], bad = []; const chk = (c, t) => (c ? ok : bad).push(t);
+  const last = () => p.evaluate(() => { const a = window.__msgs.filter(m => m.kind === 'ncui' && m.s); return a.length ? a[a.length - 1].s : null; });
+  await p.evaluate(() => $('#menuBtn').click()); await p.waitForTimeout(250);
+  let s = await last(); chk(s.sh === 'menu' && s.menu == null, 'menu: sh=menu bez dat (' + s.sh + ', ' + JSON.stringify(s.menu) + ')');
+  chk(await p.evaluate(() => !$('#menuSheet').classList.contains('on')), 'webové menu zavřené');
+  await p.evaluate(() => __qNc('sheet', '')); await p.evaluate(() => openSun()); await p.waitForTimeout(250);
+  s = await last(); chk(s.sh === 'sun', 'Světlo dnes → sh=sun');
+  chk(await p.evaluate(() => !document.querySelector('#actSheet.on')), 'webové okno Světlo dnes neotevřené');
+  await p.evaluate(() => __qNc('sset', 'sunOn', false)); await p.waitForTimeout(100);
+  chk(await p.evaluate(() => store.get('sunOn', true) === false && $('#sunWrap').hidden), 'sset sunOn → ikona slunce schovaná');
+  chk(await p.evaluate(() => window.__msgs.some(m => m.kind === 'store' && m.k === 'sunOn' && m.v === false)), 'sunOn zrcadlený do appky');
+  await p.evaluate(() => __qNc('sset', 'geo', [50.1, 14.4])); chk(await p.evaluate(() => sunPos().gps === true && window.__msgs.some(m => m.kind === 'store' && m.k === 'geo')), 'geo uložené a zrcadlené');
+  await p.evaluate(() => { __qNc('sset', 'geo', null); __qNc('sset', 'sunOn', true); });
+  await p.evaluate(() => __qNc('say', 'ahoj')); await p.waitForTimeout(150);
+  chk(await p.evaluate(() => window.__msgs.some(m => m.kind === 'ncui' && m.toast && m.toast.t === 'ahoj')), 'say → toast přes appku');
+  console.log('OK', ok.length, 'CHYBY', bad.length); bad.forEach(t => console.log('  ✗', t)); ok.forEach(t => console.log('  ✓', t));
+  console.log(errs.length ? 'JS chyby ' + errs.join(' | ') : 'bez JS chyb');
+  await b.close();
+})();

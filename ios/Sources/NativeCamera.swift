@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 import UIKit
 
@@ -70,7 +71,7 @@ final class NcModel: ObservableObject {
     @Published var rot: Double = 0
     @Published var sheet = ""                 // nativní okno: "film" | "menu" | ""
     @Published var fs = NcFilmSheet()
-    @Published var menu: [NcMenuItem] = []
+    @Published var menu: [NcMenuItem] = CamMenu.items
     private var shClosed = Date.distantPast
     private var fq: SheetIn?                  // stav výběru filmu z webu – data okna počítá CamSheet (QNATIVE.nsheet)
     /* jádro foťáku (QNATIVE.ncore): web posílá jen stav a co kamera umí (cq), režim, pásek a spoušť počítá CamCore;
@@ -253,6 +254,11 @@ final class NcModel: ObservableObject {
         }
         return r
     }
+    /// otevřít jiné okno rovnou v appce (web ho dostane taky, ať ho při dalším stavu nezavře)
+    func openSheet(_ s: String) {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = s; popOpen = false; pk = nil }
+        call("sheet", s)
+    }
     func closeSheet() {
         shClosed = Date()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { sheet = "" }
@@ -346,7 +352,7 @@ struct NcView: View {
                     .transition(.opacity)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if m.sheet == "film" { NcFilmPanel(m: m) } else { NcMenuPanel(m: m) }
+                    if m.sheet == "film" { NcFilmPanel(m: m) } else if m.sheet == "sun" { NcSunPanel(m: m) } else { NcMenuPanel(m: m) }
                 }
                 .transition(.move(edge: .bottom))
             }
@@ -1030,8 +1036,7 @@ struct NcMenuPanel: View {
                 ForEach(m.menu, id: \.k) { it in
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
-                        m.call("menuK", it.k)
-                        m.closeSheet()
+                        if it.k == "sun" { m.openSheet("sun") } else { m.call("menuK", it.k); m.closeSheet() }
                     } label: {
                         VStack(spacing: 9) {
                             PixelIcon(it.ic, px: 2, color: NcC.icon)
@@ -1045,5 +1050,135 @@ struct NcMenuPanel: View {
             }
             .padding(.top, 4)
         }
+    }
+}
+
+/// Světlo dnes (krok 5): graf dráhy Slunce s pásy zlaté a modré hodiny, časy, poloha z iOS – jako webové openSun
+struct NcSunPanel: View {
+    @ObservedObject var m: NcModel
+    @State private var pos = SunCalc.pos()
+    @State private var busy = false
+    var body: some View {
+        NcPanel(m: m) {
+            TimelineView(.periodic(from: .now, by: 30)) { tl in
+                let D = SunCalc.day(tl.date, pos)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Světlo dnes").font(QFont.text(17, .semibold)).foregroundStyle(QC.fg)
+                    graph(D, now: tl.date.timeIntervalSince1970 * 1000).aspectRatio(340 / 150, contentMode: .fit)
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                        row("Modrá hodina ráno", SunCalc.range(D.blueAm), NcSun.blue)
+                        row("Zlatá hodina ráno", SunCalc.range(D.goldAm), QC.amber)
+                        row("Východ · západ", "\(SunCalc.hm(D.rise)) · \(SunCalc.hm(D.set))", QC.mute)
+                        row("Zlatá hodina večer", SunCalc.range(D.goldPm), QC.amber)
+                        row("Modrá hodina večer", SunCalc.range(D.bluePm), NcSun.blue)
+                    }
+                    Text(pos.gps ? "Podle tvé polohy" : "Odhad podle časového pásma: \(pos.name)").font(QFont.text(12)).foregroundStyle(QC.dim)
+                    HStack(spacing: 10) {
+                        btn(busy ? "Zjišťuju polohu…" : pos.gps ? "Zapomenout polohu" : "Upřesnit polohou") { geo() }
+                        btn((QStore.shared.get("sunOn") as? Bool) ?? true ? "Skrýt ve foťáku" : "Ukázat ve foťáku") {
+                            let on = !((QStore.shared.get("sunOn") as? Bool) ?? true)
+                            QStore.shared.set("sunOn", on); m.call("sset", "sunOn", on); m.closeSheet()
+                        }
+                    }
+                }
+                .padding(.horizontal, 4).padding(.bottom, 4)
+            }
+        }
+    }
+    private func row(_ l: String, _ v: String, _ c: Color) -> some View {
+        GridRow {
+            Text(l).font(QFont.text(13)).foregroundStyle(c)
+            Text(v).font(QFont.mono(13, .medium)).foregroundStyle(QC.fg).monospacedDigit()
+        }
+    }
+    private func btn(_ t: String, _ f: @escaping () -> Void) -> some View {
+        Button { UISelectionFeedbackGenerator().selectionChanged(); f() } label: {
+            Text(t).font(QFont.text(13, .medium)).foregroundStyle(QC.fg).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).frame(height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true)
+    }
+    private func geo() {
+        if pos.gps { QStore.shared.set("geo", nil); m.call("sset", "geo", NSNull()); pos = SunCalc.pos(); return }
+        guard !busy else { return }
+        busy = true
+        SunLocator.shared.locate { l in
+            busy = false
+            guard let l else { m.call("say", "Poloha nepovolená, zůstává odhad podle časového pásma"); return }
+            let g = [(l.coordinate.latitude * 100).rounded() / 100, (l.coordinate.longitude * 100).rounded() / 100]
+            QStore.shared.set("geo", g); m.call("sset", "geo", g); pos = SunCalc.pos()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+    /// stejný graf jako webové sunSvg (souřadnice 340 × 150, noc stlačená)
+    private func graph(_ D: SunDay, now: Double) -> some View {
+        Canvas { ctx, size in
+            let W = 340.0, H = 150.0, sx = size.width / W, sy = size.height / H, y0 = 92.0, k = 1.15
+            func X(_ i: Double) -> Double { i / 1440 * W * sx }
+            func Y(_ a: Double) -> Double { (y0 - (a > 0 ? a * k : 32 * tanh(a / 30))) * sy }
+            func band(_ r: [Double?], _ c: Color) {
+                guard let a = r[0], let b = r[1] else { return }
+                ctx.fill(Path(CGRect(x: X((a - D.t0) / 6e4), y: 0, width: max(1, X((b - a) / 6e4)), height: (H - 18) * sy)), with: .color(c))
+            }
+            band(D.blueAm, NcSun.blue.opacity(0.24)); band(D.goldAm, QC.amber.opacity(0.16))
+            band(D.goldPm, QC.amber.opacity(0.16)); band(D.bluePm, NcSun.blue.opacity(0.24))
+            var hz = Path(); hz.move(to: CGPoint(x: 0, y: y0 * sy)); hz.addLine(to: CGPoint(x: W * sx, y: y0 * sy))
+            ctx.stroke(hz, with: .color(Color(hex: "#3d3731")), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+            for i in stride(from: 0, through: 1440, by: 12) {
+                let a = D.alt[i], r = (a > 0 ? 1.7 : 1.1) * sx
+                let c = a > 6 ? QC.fg : a > -4 ? QC.amber : a > -6 ? NcSun.blue : Color(hex: "#4a443d")
+                ctx.fill(Path(ellipseIn: CGRect(x: X(Double(i)) - r, y: Y(a) - r, width: 2 * r, height: 2 * r)), with: .color(c))
+            }
+            let n = (now - D.t0) / 6e4, na = D.alt[Int(min(1440, max(0, n)).rounded())], nc = na > -4 ? QC.amber : NcSun.blue
+            var nl = Path(); nl.move(to: CGPoint(x: X(n), y: 4 * sy)); nl.addLine(to: CGPoint(x: X(n), y: (H - 18) * sy))
+            ctx.stroke(nl, with: .color(QC.fg.opacity(0.25)), lineWidth: 1)
+            for (r, o) in [(9.0, 0.25), (4.5, 1.0)] {
+                let rr = r * sx
+                ctx.fill(Path(ellipseIn: CGRect(x: X(n) - rr, y: Y(na) - rr, width: 2 * rr, height: 2 * rr)), with: .color(nc.opacity(o)))
+            }
+            for h in [0, 6, 12, 18, 24] {
+                let x = min(W - 10, max(8, Double(h) * 60 / 1440 * W)) * sx
+                ctx.draw(Text("\(h)").font(QFont.mono(10)).foregroundColor(Color(hex: "#7d756b")), at: CGPoint(x: x, y: (H - 8) * sy))
+            }
+        }
+    }
+}
+private enum NcSun { static let blue = Color(hex: "#7fb2ff") }
+
+/// menu foťáku (dřív z DOM #menuGrid) – ťuknutí = stejné tlačítko webu, Světlo dnes nativně
+enum CamMenu {
+    static let items: [NcMenuItem] = [("gallery", "Galerie", "gallery"), ("films", "Moje filmy", "film"), ("scan", "Film scan", "ref"),
+        ("dbl", "Double ve foťáku", "double"), ("dispo", "Jednorázovka", "clock"), ("sun", "Světlo dnes", "sun"),
+        ("demo", "DEMO scéna", "camera"), ("store", "Úložiště", "disk"), ("about", "O appce", "info")].map { NcMenuItem(k: $0.0, ic: $0.2, l: $0.1) }
+}
+
+/// jednorázové zjištění polohy pro Světlo dnes (zaokrouhlené na 0,01°, nic se neodesílá)
+final class SunLocator: NSObject, CLLocationManagerDelegate {
+    static let shared = SunLocator()
+    private let lm = CLLocationManager()
+    private var done: ((CLLocation?) -> Void)?
+    func locate(_ cb: @escaping (CLLocation?) -> Void) {
+        done = cb
+        lm.delegate = self
+        lm.desiredAccuracy = kCLLocationAccuracyKilometer
+        switch lm.authorizationStatus {
+        case .notDetermined: lm.requestWhenInUseAuthorization()
+        case .denied, .restricted: finish(nil)
+        default: lm.requestLocation()
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+        guard done != nil else { return }
+        switch m.authorizationStatus {
+        case .notDetermined: break
+        case .denied, .restricted: finish(nil)
+        default: m.requestLocation()
+        }
+    }
+    func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) { finish(l.last) }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { Ladeni.log("poloha: \(e.localizedDescription)"); finish(nil) }
+    private func finish(_ l: CLLocation?) {
+        let cb = done; done = nil
+        DispatchQueue.main.async { cb?(l) }
     }
 }

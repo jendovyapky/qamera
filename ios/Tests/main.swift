@@ -151,4 +151,21 @@ if args.count > 7, let cd = FileManager.default.contents(atPath: args[7]), let p
     }
     print("Pomůcky případy \(poN), chybné \(poBad)")
 }
-exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 && clBad == 0 && poBad == 0 ? 0 : 1)
+// Světlo dnes (SunCalc) × web sunDay (suncases.json z tools/pw/tsunc.js); časy v ms, tolerance 1 ms
+var suBad = 0, suN = 0
+if args.count > 8, let sd = FileManager.default.contents(atPath: args[8]), let sc = (try? JSONSerialization.jsonObject(with: sd)) as? [[String: Any]] {
+    func t(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+    func eq(_ a: Double?, _ b: Any?) -> Bool { let e = t(b); return a == nil ? e == nil : (e != nil && abs(a! - e!) <= 1) }
+    for (i, c) in sc.enumerated() {
+        let D = SunCalc.day(t0: t(c["t0"]) ?? 0, lat: t(c["lat"]) ?? 0, lng: t(c["lng"]) ?? 0)
+        var ok = eq(D.rise, c["rise"]) && eq(D.set, c["set"])
+        for (k, r) in [("blueAm", D.blueAm), ("goldAm", D.goldAm), ("goldPm", D.goldPm), ("bluePm", D.bluePm)] {
+            let e = c[k] as? [Any] ?? []; ok = ok && e.count == 2 && eq(r[0], e[0]) && eq(r[1], e[1])
+        }
+        for p in c["alt"] as? [[Any]] ?? [] { if let j = t(p[0]), let v = t(p[1]), abs(D.alt[Int(j)] - v) > 1e-9 { ok = false } }
+        suN += 1
+        if !ok { suBad += 1; print("✗ Slunce #\(i) lat \(c["lat"] ?? "") východ swift \(D.rise ?? -1) web \(c["rise"] ?? "nil")") }
+    }
+    print("Slunce případy \(suN), chybné \(suBad)")
+}
+exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 && clBad == 0 && poBad == 0 && suBad == 0 ? 0 : 1)

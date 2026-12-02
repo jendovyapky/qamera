@@ -24,8 +24,8 @@ jobs:
       - name: Hodnoty shaderu Swift × web
         continue-on-error: true
         run: |
-          swiftc -O ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Sources/CamParams.swift ios/Sources/CamSheet.swift ios/Sources/CamCore.swift ios/Sources/ClipParams.swift ios/Sources/CamPop.swift ios/Tests/main.swift -o /tmp/unitest
-          /tmp/unitest ios/Tests/unicases.json . ios/Tests/camcases.json ios/Tests/sheetcases.json ios/Tests/corecases.json ios/Tests/clipcases.json ios/Tests/popcases.json
+          swiftc -O ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Sources/CamParams.swift ios/Sources/CamSheet.swift ios/Sources/CamCore.swift ios/Sources/ClipParams.swift ios/Sources/CamPop.swift ios/Sources/SunCalc.swift ios/Sources/QStore.swift ios/Tests/main.swift -o /tmp/unitest
+          /tmp/unitest ios/Tests/unicases.json . ios/Tests/camcases.json ios/Tests/sheetcases.json ios/Tests/corecases.json ios/Tests/clipcases.json ios/Tests/popcases.json ios/Tests/suncases.json
 
       - name: Webová Qamera do balíčku appky
         run: |
