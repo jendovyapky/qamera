@@ -1,0 +1,22 @@
+# Jednorázová zkouška: jaké Xcode / SDK jsou na runnerech a jestli SDK zná Apple Log 2 a ProRes RAW
+name: probe
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/probe.yml']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: |
+          ls -d /Applications/Xcode*.app || true
+          for x in $(ls -d /Applications/Xcode_*.app | sort -V | tail -3); do
+            echo "== $x"; S=$("$x/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | head -1); echo "$S"
+            H="$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks"
+            ls "$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/" || true
+            grep -rhoiE "appleLog2|AppleLog2[A-Za-z]*|proResRAW[A-Za-z]*|ProResRAW[A-Za-z]*" "$H/AVFoundation.framework" "$H/CoreVideo.framework" "$H/AVFAudio.framework" 2>/dev/null | sort | uniq -c | head -30
+          done
