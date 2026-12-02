@@ -3269,7 +3269,7 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
     cq: ncoreOk() ? { st: coreSt(), rt: coreRt(), lit: SHU && SHU.lit || 0 } : null,
-    pop: npopOk() ? null : ncPop(), px: npopOk() ? popX() : null, rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' && !nwinOk() ? ncMenu() : null }; }
+    pop: npopOk() ? null : ncPop(), px: npopOk() ? popX() : null, rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' && !nwinOk() ? ncMenu() : null, acts: NCUI.sheet === 'acts' && NACTS ? { n: NACTN, it: NACTS } : null }; }
 function ncLoop(ts) { requestAnimationFrame(ncLoop);
   if (ts && ts - (NCUI.t || 0) < 45) return; NCUI.t = ts || 0;
   if (window.NGALO && NCUI.vis) return;
@@ -3294,9 +3294,12 @@ window.__qNc = (op, a, b) => { try {
   else if (op === 'pop') updPop();
   else if (op === 'click') { const el = document.querySelector(a); if (el) el.click(); updPop(); }
   else if (op === 'toast') { const fn = NCUI.act; NCUI.act = null; if (fn) fn(); }
-  else if (op === 'sheet') NCUI.sheet = a || '';
+  else if (op === 'sheet') { NCUI.sheet = a || ''; if (NCUI.sheet !== 'acts') NACTS = null; }
   else if (op === 'sset') { store.set(a, b); updSun(); }
   else if (op === 'say') toast(a);
+  else if (op === 'actB' || op === 'actIn') { const el = $('#acts [data-ni="' + a + '"]'); NCUI.sheet = ''; NACTS = null;
+    if (el && op === 'actIn') { const inp = el.parentElement.querySelector('input'); if (inp) inp.value = String(b == null ? '' : b); }
+    if (el) el.click(); }
   else if (op === 'setFilm') { if (FILM[a] && a !== S.film) { S.camRecipe = null; setFilm(a); buzz(4); } }
   else if (op === 'fav') toggleFav();
   else if (op === 'fsWeb') { NCUI.fsWeb = true; NCUI.key = ''; qlog('výběr filmu ve Swiftu neumí', String(a || '')); }
@@ -4129,9 +4132,24 @@ function longPress(el, fn, ms = 430) {
   el.addEventListener('click', e => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); fired = false; } }, true);
   el.addEventListener('contextmenu', e => { e.preventDefault(); stop(); fn(); });
 }
-function openActs(html, bind) { const a = $('#acts'); a.style.maxHeight = Math.round($('#phone').clientHeight * .74) + 'px'; a.style.overflowY = 'auto'; a.scrollTop = 0; a.innerHTML = html; hydrateIcons($('#acts')); bind && bind($('#acts')); $('#scrim').classList.add('on'); sheet($('#actSheet'), true); }
-function closeActs() { $('#scrim').classList.remove('on'); if ($('#actSheet')._open) sheet($('#actSheet'), false); }
-const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" class="${cls}">${iconSVG(ic)}${l}</button>`;
+/* dialog v appce (QNATIVE.nwin): jednoduché okno (nadpis, text, tlačítka data-a, pole + tlačítko .rsave) se nakreslí nativně,
+   webový obsah zůstane neviditelně v #acts s navázanými handlery – ťuknutí v appce = klik na stejný prvek (__qNc actB / actIn) */
+let NACTS = null, NACTN = 0;
+function actsSpec(root) { const out = []; let ni = 0;
+  for (const e of root.children) {
+    if (e.tagName === 'H4') { if (e.querySelector('input,button,svg')) return null; out.push({ t: 'h', s: e.textContent.trim() }); }
+    else if (e.tagName === 'P') out.push({ t: 'p', s: e.textContent.trim() });
+    else if (e.tagName === 'BUTTON' && e.dataset.a != null) { e.dataset.ni = ni; out.push({ t: 'b', i: ni++, ic: e.dataset.ic || '', l: e.textContent.trim(), d: e.classList.contains('danger') }); }
+    else if (e.classList.contains('rsave') && e.children.length === 2 && e.children[0].tagName === 'INPUT' && e.children[1].tagName === 'BUTTON' && !e.children[0].type.match(/time|file|color/)) {
+      const inp = e.children[0], bt = e.children[1]; bt.dataset.ni = ni;
+      out.push({ t: 'in', i: ni++, v: inp.value, max: inp.maxLength > 0 ? inp.maxLength : 0, ph: inp.placeholder || '', bl: bt.textContent.trim() }); }
+    else return null; }
+  return out.some(x => x.t === 'b' || x.t === 'in') ? out : null; }
+function openActs(html, bind) { const a = $('#acts'); a.style.maxHeight = Math.round($('#phone').clientHeight * .74) + 'px'; a.style.overflowY = 'auto'; a.scrollTop = 0; a.innerHTML = html; hydrateIcons($('#acts')); bind && bind($('#acts'));
+  if (nwinOk() && NCUI.vis) { const sp = actsSpec(a); if (sp) { NACTS = sp; NACTN++; NCUI.sheet = 'acts'; return; } }
+  $('#scrim').classList.add('on'); sheet($('#actSheet'), true); }
+function closeActs() { if (NCUI.sheet === 'acts') { NCUI.sheet = ''; NACTS = null; } $('#scrim').classList.remove('on'); if ($('#actSheet')._open) sheet($('#actSheet'), false); }
+const actBtn = (k, ic, l, cls = '') => `<button data-a="${k}" data-ic="${ic}" class="${cls}">${iconSVG(ic)}${l}</button>`;
 function photoActs(ph, el) {
   if (ph.clip) return openActs(`<h4><img src="${ph.thumb}" alt="">${ph.film} · klip · ${ph.date.toLocaleDateString('cs-CZ')}</h4>${actBtn('play', 'clip', 'Přehrát')}${actBtn('exp', 'share', 'Export')}${ph.csrc ? actBtn('orig', 'film', 'Zahodit originál (už nepůjde změnit film)') : ''}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
     $$('[data-a]', root).forEach(b => b.onclick = () => { closeActs(); const a = b.dataset.a; if (a === 'play') openClip(ph); if (a === 'exp') exportClip(ph); if (a === 'del') deletePhoto(ph, el); if (a === 'orig') dropClipSrc(ph); }); });

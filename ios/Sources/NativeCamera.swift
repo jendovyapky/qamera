@@ -72,6 +72,8 @@ final class NcModel: ObservableObject {
     @Published var sheet = ""                 // nativní okno: "film" | "menu" | ""
     @Published var fs = NcFilmSheet()
     @Published var menu: [NcMenuItem] = CamMenu.items
+    @Published var acts: [NcAct] = []
+    @Published var actsN = 0
     private var shClosed = Date.distantPast
     private var fq: SheetIn?                  // stav výběru filmu z webu – data okna počítá CamSheet (QNATIVE.nsheet)
     /* jádro foťáku (QNATIVE.ncore): web posílá jen stav a co kamera umí (cq), režim, pásek a spoušť počítá CamCore;
@@ -161,7 +163,17 @@ final class NcModel: ObservableObject {
         if let mn = s["menu"] as? [[String: Any]] {
             set(\.menu, mn.map { NcMenuItem(k: ($0["k"] as? String) ?? "", ic: ($0["ic"] as? String) ?? "", l: ($0["l"] as? String) ?? "") })
         }
-        let sh = (s["sh"] as? String) ?? ""
+        var sh = (s["sh"] as? String) ?? ""
+        if let ac = s["acts"] as? [String: Any], let n = (ac["n"] as? NSNumber)?.intValue, n != actsN {
+            // nové okno z webu se ukáže vždy (i hned po zavření předchozího ťuknutím)
+            actsN = n
+            acts = ((ac["it"] as? [[String: Any]]) ?? []).map {
+                NcAct(t: ($0["t"] as? String) ?? "", s: ($0["s"] as? String) ?? "", i: Int(Self.num($0["i"])), ic: ($0["ic"] as? String) ?? "",
+                      l: ($0["l"] as? String) ?? "", d: ($0["d"] as? Bool) ?? false, v: ($0["v"] as? String) ?? "", max: Int(Self.num($0["max"])),
+                      ph: ($0["ph"] as? String) ?? "", bl: ($0["bl"] as? String) ?? "")
+            }
+            shClosed = .distantPast; sh = "acts"
+        }
         // po zavření v appce může ještě dorazit starší stav s otevřeným oknem
         if sh != sheet, sh.isEmpty || Date().timeIntervalSince(shClosed) > 0.5 {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = sh; if !sh.isEmpty { popOpen = false; pk = nil } }
@@ -352,7 +364,7 @@ struct NcView: View {
                     .transition(.opacity)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if m.sheet == "film" { NcFilmPanel(m: m) } else if m.sheet == "sun" { NcSunPanel(m: m) } else { NcMenuPanel(m: m) }
+                    if m.sheet == "film" { NcFilmPanel(m: m) } else if m.sheet == "sun" { NcSunPanel(m: m) } else if m.sheet == "acts" { NcActsPanel(m: m) } else { NcMenuPanel(m: m) }
                 }
                 .transition(.move(edge: .bottom))
             }
@@ -1180,5 +1192,74 @@ final class SunLocator: NSObject, CLLocationManagerDelegate {
     private func finish(_ l: CLLocation?) {
         let cb = done; done = nil
         DispatchQueue.main.async { cb?(l) }
+    }
+}
+
+/// řádek dialogu z webu (nadpis, text, tlačítko, pole + tlačítko)
+struct NcAct: Equatable { var t = "", s = "", i = 0, ic = "", l = "", d = false, v = "", max = 0, ph = "", bl = "" }
+
+/// dialog (openActs z webu): nativní skleněný panel, ťuknutí = klik na stejný prvek ve webu
+struct NcActsPanel: View {
+    @ObservedObject var m: NcModel
+    @State private var text: [Int: String] = [:]
+    @State private var kb: CGFloat = 0
+    var body: some View {
+        NcPanel(m: m) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(m.acts.enumerated()), id: \.offset) { _, a in row(a) }
+                }
+                .padding(.horizontal, 4).padding(.bottom, 4)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: UIScreen.main.bounds.height * 0.62)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, kb)
+        .onChange(of: m.actsN) { _, _ in text = [:] }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+            // panel nad klávesnici (vrstva foťáku ignoruje bezpečné okraje i klávesnici)
+            guard let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { kb = max(0, UIScreen.main.bounds.height - f.minY - 30) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { kb = 0 }
+        }
+    }
+    @ViewBuilder private func row(_ a: NcAct) -> some View {
+        switch a.t {
+        case "h": Text(a.s).font(QFont.text(17, .semibold)).foregroundStyle(QC.fg).padding(.bottom, 4)
+        case "p": Text(a.s).font(QFont.text(13)).foregroundStyle(QC.mute).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
+        case "in":
+            HStack(spacing: 8) {
+                TextField(a.ph, text: Binding(get: { text[a.i] ?? a.v }, set: { v in text[a.i] = a.max > 0 ? String(v.prefix(a.max)) : v }))
+                    .font(QFont.mono(15, .medium)).foregroundStyle(QC.fg).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .padding(.horizontal, 14).frame(height: 44)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
+                Button { tap { m.call("actIn", a.i, text[a.i] ?? a.v) } } label: {
+                    Text(a.bl).font(QFont.text(14, .semibold)).foregroundStyle(NcC.ink).padding(.horizontal, 16).frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(QC.amber))
+                }
+                .buttonStyle(NcPress())
+            }
+            .padding(.bottom, 4)
+        default:
+            Button { tap { m.call("actB", a.i) } } label: {
+                HStack(spacing: 12) {
+                    PixelIcon(a.ic, px: 1.75, color: a.d ? NcC.red : NcC.icon).frame(width: 24, height: 24)
+                    Text(a.l).font(QFont.text(15, .medium)).foregroundStyle(a.d ? NcC.red : QC.fg).lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).frame(minHeight: 50).contentShape(Rectangle())
+            }
+            .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+        }
+    }
+    /// zavřít v appce a provést akci ve webu (ten si okno zavře sám, případné další okno pošle s novým číslem)
+    private func tap(_ f: () -> Void) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { m.sheet = "" }
+        f()
     }
 }

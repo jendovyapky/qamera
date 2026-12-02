@@ -25,6 +25,26 @@ const { chromium } = require('playwright-core');
   await p.evaluate(() => { __qNc('sset', 'geo', null); __qNc('sset', 'sunOn', true); });
   await p.evaluate(() => __qNc('say', 'ahoj')); await p.waitForTimeout(150);
   chk(await p.evaluate(() => window.__msgs.some(m => m.kind === 'ncui' && m.toast && m.toast.t === 'ahoj')), 'say → toast přes appku');
+  // dialogy: jednoduché okno nativně, ťuknutí = klik na prvek ve webu, další okno s novým číslem, složité okno zůstane ve webu
+  await p.evaluate(() => { window.__got = []; openActs(`<h4>Zkouška</h4><p class="actnote">Poznámka</p><div class="rsave"><input id="zIn" value="P400" maxlength="8"><button class="go" id="zGo">Přejmenovat</button></div>${actBtn('a', 'share', 'Akce A')}${actBtn('del', 'trash', 'Smazat', 'danger')}`, root => {
+    $('[data-a=a]', root).onclick = () => { closeActs(); __got.push('a'); openActs(`<h4>Druhé</h4>${actBtn('b', 'film', 'Akce B')}`, r2 => { $('[data-a=b]', r2).onclick = () => { closeActs(); __got.push('b'); }; }); };
+    $('#zGo', root).onclick = () => { __got.push('in:' + $('#zIn', root).value); closeActs(); }; }); });
+  await p.waitForTimeout(200);
+  s = await last(); const it = s.acts && s.acts.it || [];
+  chk(s.sh === 'acts' && it.map(x => x.t).join(',') === 'h,p,in,b,b', 'dialog → acts ' + it.map(x => x.t).join(','));
+  chk(it[2] && it[2].v === 'P400' && it[2].max === 8 && it[2].bl === 'Přejmenovat' && it[3].ic === 'share' && it[4].d === true, 'pole, ikona, danger');
+  chk(await p.evaluate(() => !$('#scrim').classList.contains('on') && !$('#actSheet')._open), 'webové okno neotevřené');
+  const n1 = s.acts.n;
+  await p.evaluate(i => __qNc('actB', i), it[3].i); await p.waitForTimeout(200);
+  s = await last(); chk(await p.evaluate(() => __got.join() === 'a') && s.sh === 'acts' && s.acts.n === n1 + 1 && s.acts.it[1].l === 'Akce B', 'actB → handler + další okno s novým číslem');
+  await p.evaluate(() => __qNc('actB', 0)); await p.waitForTimeout(200);
+  s = await last(); chk(await p.evaluate(() => __got.join() === 'a,b') && s.sh === '' && s.acts == null, 'druhé okno zavřené');
+  await p.evaluate(() => { openActs(`<h4>Pole</h4><div class="rsave"><input id="zIn" value="X"><button class="go" id="zGo">OK</button></div>`, root => { $('#zGo', root).onclick = () => { __got.push('in:' + $('#zIn', root).value); closeActs(); }; }); });
+  await p.waitForTimeout(150); await p.evaluate(() => __qNc('actIn', 0, 'NOVY')); await p.waitForTimeout(150);
+  chk(await p.evaluate(() => __got.includes('in:NOVY')), 'actIn přenese text');
+  await p.evaluate(() => dispoPick()); await p.waitForTimeout(250);
+  s = await last(); chk(await p.evaluate(() => $('#scrim').classList.contains('on')) && (s.v === false || s.sh !== 'acts'), 'složité okno (jednorázovka) zůstane ve webu');
+  await p.evaluate(() => closeActs());
   console.log('OK', ok.length, 'CHYBY', bad.length); bad.forEach(t => console.log('  ✗', t)); ok.forEach(t => console.log('  ✓', t));
   console.log(errs.length ? 'JS chyby ' + errs.join(' | ') : 'bez JS chyb');
   await b.close();
