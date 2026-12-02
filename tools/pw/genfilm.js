@@ -16,7 +16,21 @@ const ROOT = path.join(__dirname, '..', '..');
     const data = { films: Object.fromEntries(Object.entries(FILM).map(([k, f]) => [k, strip(f)])), grains: GRAINS, ffmt: FFMT, lfs: LFS, scanOk: [...SCAN_OK], labk: LABK, slides: SLIDES, def: DEF(),
       // pro nativní foťák: popisy filmů (pořadí = FILMS), formáty, sada filmů v DEV, ISO, řádky nastavení filmu, tovární hodnoty
       meta: FILMS.map(f => ({ code: f.code, c: f.c || [], sub: f.sub || '', desc: f.desc || '', chem: f.chem || '' })), formats: FORMATS, fmtOrder: FMT_ORDER, devset: DEVSET,
-      isoStops: ISO_STOPS, frows: FROWS, aplk: APLK };
+      isoStops: ISO_STOPS, frows: FROWS, aplk: APLK, metaX: [FILM.NONE].map(f => ({ code: f.code, c: f.c || [], sub: f.sub || '', desc: f.desc || '', chem: f.chem || '' })) };
+    // testovací případy výběru filmu ve foťáku (ncFilmOf v appce = DEV sada): stav + uložené nastavení → data okna
+    const own1 = Object.assign(JSON.parse(JSON.stringify(FILM.P400)), { code: 'P400-JEM', own: 1, base: 'P400', sub: 'portrait 400 · jemná', desc: 'Tvoje varianta filmu P400 (jemná).', chr: .4, gl: .2, fsoft: .3 });
+    const own2 = Object.assign(JSON.parse(JSON.stringify(FILM.TX400)), { code: 'TX400-TV', own: 1, base: 'TX400', sub: 'tri-x 400 · tvrdá', desc: 'Tvoje varianta filmu TX400.', chr: .9 });
+    const SH = [{ film: 'P400' }, { film: 'G200', iso: '800', fmt: '66', fav: ['C200', 'G200'] }, { film: 'TX400', iso: '100', klip: true, hidden: ['P800P'] },
+      { film: 'C200', camSet: { C200: { grain: 1.2, str: .7, scan: 'frontier' } }, myDef: { C200: { hal: .5, lf: '85' } } }, { film: 'V3-500T', iso: '3200', fmt: 'half' },
+      { film: 'E100', hidden: ['P400'] }, { film: 'KC64', iso: '25' }, { film: 'IR' }, { film: 'NONE' }, { film: 'P400-JEM', scans: [own1, own2], fav: ['TX400-TV'] },
+      { film: 'ULICE', camSet: { ULICE: { nexp: -1.5, gsize: 2.6 } }, myDef: { ULICE: { str: .8 } } }, { film: 'AC100', camSet: { AC100: { lf: 'R', grain: 3 } } }, { film: 'P800C', iso: '1600', camSet: { P800C: {} } }];
+    const keepS = { fav: FAV, hidden: HIDDEN, cs: CAMSET, md: MYDEF };
+    const sheetcases = SH.map(c0 => { const c = Object.assign({ iso: 'A', fmt: 'full', klip: false, fav: [], hidden: [], camSet: {}, myDef: {}, scans: [] }, c0);
+      FAV = c.fav; HIDDEN = c.hidden; CAMSET = JSON.parse(JSON.stringify(c.camSet)); MYDEF = JSON.parse(JSON.stringify(c.myDef)); c.scans.forEach(addFilm);
+      const out = JSON.parse(JSON.stringify(ncFilmOf({ film: c.film, iso: c.iso, fmt: c.fmt, klip: c.klip }, true)));
+      for (const f of c.scans) { const i = FILMS.indexOf(FILM[f.code]); if (i >= 0) FILMS.splice(i, 1); delete FILM[f.code]; }
+      return { in: c, out }; });
+    FAV = keepS.fav; HIDDEN = keepS.hidden; CAMSET = keepS.cs; MYDEF = keepS.md;
     // testovací případy nastavení foťáku (camParams / liveP): stav foťáku → úpravy fotky
     const ST = [{ film: 'P400' }, { film: 'P800C', ev: 1.3, bias: .7, awb: [3200, 4, 9] }, { film: 'G200', iso: '800' }, { film: 'TX400', iso: '100', fmt: 'half' },
       { film: 'C200', fmt: '66', camSet: { grain: 1.2, str: .7 } }, { film: 'V3-500T', myDef: { hal: .5, lf: '85' }, iso: '3200', fmt: '67' },
@@ -52,7 +66,7 @@ const ROOT = path.join(__dirname, '..', '..');
     const VF = [[{ film: 'P400' }, 1080, 1920, 2, 1600], [{ film: 'C200C', grain: .8 }, 720, 1280, 1.5, 200], [{ film: 'TX400' }, 1080, 1440, 3, 400], [{ film: 'V3-500T', awb: [3200, 2] }, 1080, 1920, 1, 500]];
     const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; })
       .concat(VF.map(([P0, w, h, zoom, iso]) => { const P = Object.assign(JSON.parse(JSON.stringify(base)), P0); util.e.hasE = true; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso, seed: 7, zoom }); util.e.hasE = false; return { P, w, h, zoom, iso, hasE: true, out: U }; }));
-    return { data, cases, camcases };
+    return { data, cases, camcases, sheetcases };
   });
   const js = JSON.stringify(r.data);
   fs.writeFileSync(path.join(ROOT, 'ios/Sources/FilmData.swift'),
@@ -61,6 +75,8 @@ const ROOT = path.join(__dirname, '..', '..');
   fs.mkdirSync(path.join(ROOT, 'ios/Tests'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/unicases.json'), JSON.stringify(r.cases));
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/camcases.json'), JSON.stringify(r.camcases));
+  fs.writeFileSync(path.join(ROOT, 'ios/Tests/sheetcases.json'), JSON.stringify(r.sheetcases));
+  console.log('výběr filmu případy', r.sheetcases.length);
   console.log('foťák případy', r.camcases.length);
   console.log('filmy', Object.keys(r.data.films).length, 'případy', r.cases.length, 'null', r.cases.filter(x => !x.out).length, errs.length ? errs : 'chyby žádné');
   await b.close();

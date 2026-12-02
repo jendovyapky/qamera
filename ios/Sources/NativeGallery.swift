@@ -159,9 +159,21 @@ final class GalleryModel: ObservableObject {
 }
 
 struct GalleryView: View {
+    /// dojet doprava a zavřít až po doběhnutí animace (bez druhé animace zavření)
+    private func finish(_ w: CGFloat) {
+        closing = true
+        if !peeking { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
+        withAnimation(.easeOut(duration: 0.22)) { dragX = w + 24 } completion: { model.noAnim = true; model.onClose?(nil) }
+    }
+    private func back() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { dragX = 0 }
+        if peeking { peeking = false; model.onWeb?("window.__qGalPeek && __qGalPeek(0)") }
+    }
     @ObservedObject var model: GalleryModel
     @State private var dragX: CGFloat = 0
     @State private var peeking = false
+    @State private var closing = false
+    @GestureState private var dragging = false   // false i po zrušeném tahu (systém si dotyk vzal) → galerie se vrátí, nezasekne se
     var body: some View {
         ZStack(alignment: .bottom) {
             QC.bg.ignoresSafeArea()
@@ -188,24 +200,25 @@ struct GalleryView: View {
         .overlay(alignment: .leading) {
             GeometryReader { g in
                 Color.clear.frame(width: 22).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { v in
-                        if !peeking { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
-                        dragX = max(0, v.translation.width)
-                    }.onEnded { v in
-                        let w = g.size.width
-                        if v.translation.width > w / 3 || v.predictedEndTranslation.width - v.translation.width > 220 {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 1)) { dragX = w + 20 }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { model.noAnim = true; model.onClose?(nil) }
-                        } else {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragX = 0 }
-                            peeking = false; model.onWeb?("window.__qGalPeek && __qGalPeek(0)")
-                        }
-                    })
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                        .updating($dragging) { _, st, _ in st = true }
+                        .onChanged { v in
+                            guard !closing else { return }
+                            // foťák pod galerií se rozjede až po kousku tahu (ne při každém dotyku kraje)
+                            if !peeking, v.translation.width > 24 { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
+                            dragX = max(0, v.translation.width)
+                        }.onEnded { v in
+                            guard !closing else { return }
+                            let w = g.size.width
+                            if v.translation.width > w / 3 || v.predictedEndTranslation.width - v.translation.width > 220 { finish(w) } else { back() }
+                        })
+                    .onChange(of: dragging) { _, d in if !d, !closing, dragX > 0 { back() } }
             }
             .frame(width: 22)
         }
         .offset(x: dragX)
         .shadow(color: .black.opacity(dragX > 0 ? 0.5 : 0), radius: 18)
+        .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
     }

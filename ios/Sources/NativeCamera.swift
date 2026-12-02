@@ -72,6 +72,7 @@ final class NcModel: ObservableObject {
     @Published var fs = NcFilmSheet()
     @Published var menu: [NcMenuItem] = []
     private var shClosed = Date.distantPast
+    private var fq: SheetIn?                  // stav výběru filmu z webu – data okna počítá CamSheet (QNATIVE.nsheet)
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
     var onVis: ((Bool) -> Void)?
@@ -141,6 +142,11 @@ final class NcModel: ObservableObject {
         let r = Self.num(s["rot"])
         if r != rot { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { rot = r } }
         if let f = s["fs"] as? [String: Any] { set(\.fs, Self.filmSheet(f)) }
+        if let q = s["fq"] as? [String: Any] {
+            var i = SheetIn()
+            i.film = (q["film"] as? String) ?? "P400"; i.iso = (q["iso"] as? String) ?? "A"; i.fmt = (q["fmt"] as? String) ?? "full"; i.klip = (q["klip"] as? Bool) ?? false
+            fq = i; sheetSwift()
+        }
         if let mn = s["menu"] as? [[String: Any]] {
             set(\.menu, mn.map { NcMenuItem(k: ($0["k"] as? String) ?? "", ic: ($0["ic"] as? String) ?? "", l: ($0["l"] as? String) ?? "") })
         }
@@ -149,6 +155,13 @@ final class NcModel: ObservableObject {
         if sh != sheet, sh.isEmpty || Date().timeIntervalSince(shClosed) > 0.5 {
             withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = sh; if !sh.isEmpty { popOpen = false; pk = nil } }
         }
+    }
+    /// data okna filmu ze Swiftu (stav z webu + zrcadlo nastavení); když film nezná, web je pošle sám
+    func sheetSwift() {
+        guard let q = fq else { return }
+        guard let d = CamSheet.sheet(QStore.shared.sheetIn(q)) else { fq = nil; Ladeni.log("výběr filmu ve Swiftu: \(q.film) neumí → web"); call("fsWeb", q.film); return }
+        let r = Self.filmSheet(d)
+        if r != fs { fs = r }
     }
     static func filmSheet(_ f: [String: Any]) -> NcFilmSheet {
         func opts(_ v: Any?, _ key: String) -> [NcOpt] {
@@ -272,7 +285,7 @@ struct NcView: View {
             if m.bot.width > 0 { bottom.at(m.bot) }
             if m.popOpen { popView.transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity)) }
             if !m.sheet.isEmpty {
-                Color.black.opacity(0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
+                Color.black.opacity(m.sheet == "film" ? 0.001 : 0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
                     .transition(.opacity)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -756,7 +769,7 @@ private struct NcPanel<Content: View>: View {
                 Capsule().fill(Color.white.opacity(0.28)).frame(width: 38, height: 5).padding(.top, 9).padding(.bottom, 10)
             }
             .frame(maxWidth: .infinity).contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 4)
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { v in drag = max(0, v.translation.height) }
                 .onEnded { v in
                     if v.translation.height > 90 || v.predictedEndTranslation.height > 260 { m.closeSheet(); drag = 0 }
@@ -781,15 +794,16 @@ struct NcFilmPanel: View {
     @State private var tune = false
     @State private var userAt = Date.distantPast
     @State private var live: [String: Double] = [:]
+    @AppStorage("nc.tuneK") private var tk = "str"
     private let iw: CGFloat = 66
     var body: some View {
         let fs = m.fs
         NcPanel(m: m) {
             VStack(spacing: 12) {
                 header(fs)
-                carousel(fs)
-                if tune { tunePanel(fs).transition(.opacity.combined(with: .move(edge: .bottom))) }
+                if tune { tunePanel(fs).transition(.opacity) }
                 else {
+                    carousel(fs)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(fs.desc).font(QFont.text(13.5)).foregroundStyle(QC.fg.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
                         Text("Číslo v kódu je citlivost ISO: vyšší = víc grainu a lepší do tmy.").font(QFont.text(11.5)).foregroundStyle(QC.mute)
@@ -797,12 +811,12 @@ struct NcFilmPanel: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     .transition(.opacity)
-                }
-                if !fs.fmt.isEmpty { NcSeg(items: fs.fmt) { i in m.call("fmt", fs.fmt[i].v) } }
-                HStack(spacing: 10) {
-                    Text("PUSH / PULL").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(QC.mute).fixedSize()
-                    NcSeg(items: fs.pp) { i in m.call("pp", Int(fs.pp[i].v) ?? 0) }
-                    Text(fs.iso).font(QFont.pixel(10)).foregroundStyle(QC.amber).lineLimit(1).fixedSize().frame(width: 66, alignment: .trailing)
+                    if !fs.fmt.isEmpty { NcSeg(items: fs.fmt) { i in m.call("fmt", fs.fmt[i].v) } }
+                    HStack(spacing: 10) {
+                        Text("PUSH / PULL").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(QC.mute).fixedSize()
+                        NcSeg(items: fs.pp) { i in m.call("pp", Int(fs.pp[i].v) ?? 0) }
+                        Text(fs.iso).font(QFont.pixel(10)).foregroundStyle(QC.amber).lineLimit(1).fixedSize().frame(width: 66, alignment: .trailing)
+                    }
                 }
             }
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: tune)
@@ -894,35 +908,60 @@ struct NcFilmPanel: View {
         if r.n { return (i > 0 ? "+" : i < 0 ? "−" : "") + String(format: "%.1f", abs(Double(i)) / 10) }
         return "\(i)"
     }
+    /// nastavení filmu jako v editoru: řada čipů (Filtr, Sken, Síla…) a pod ní pravítko / přepínač – panel nízký, hledáček zůstane vidět
     private func tunePanel(_ fs: NcFilmSheet) -> some View {
-        let H = UIScreen.main.bounds.height
-        return ScrollView {
-            VStack(spacing: 6) {
-                ForEach(fs.segs, id: \.k) { sg in
-                    HStack(spacing: 12) {
-                        Text(sg.l).font(QFont.text(13)).foregroundStyle(QC.mute).frame(width: 96, alignment: .leading).lineLimit(1)
-                        NcSeg(items: sg.b, h: 28) { i in m.call("tuneSeg", sg.k, sg.b[i].v) }
+        let segK = fs.segs.map { $0.k }, rowK = fs.rows.map { $0.k }
+        let k = (segK + rowK).contains(tk) ? tk : (rowK.first ?? segK.first ?? "")
+        return VStack(spacing: 10) {
+            ScrollViewReader { sp in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(fs.segs, id: \.k) { sg in
+                            let cur = sg.b.first(where: { $0.on })
+                            chip(sg.l, val: (cur?.v ?? "").isEmpty ? nil : cur?.t, on: k == sg.k, changed: !(cur?.v ?? "").isEmpty) { tk = sg.k }.id(sg.k)
+                        }
+                        ForEach(fs.rows, id: \.k) { r in
+                            let v = live[r.k] ?? r.v
+                            chip(r.l, val: nil, on: k == r.k, changed: abs(v - r.d) > 0.5) { tk = r.k }.id(r.k)
+                        }
+                        Button { UISelectionFeedbackGenerator().selectionChanged(); live = [:]; m.call("tuneDef") } label: {
+                            Text("VÝCHOZÍ").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(fs.set ? QC.fg : QC.dim)
+                                .padding(.horizontal, 12).frame(height: 32).contentShape(Capsule())
+                        }
+                        .buttonStyle(NcPress()).disabled(!fs.set)
                     }
+                    .padding(.horizontal, 4)
                 }
-                ForEach(fs.rows, id: \.k) { r in
-                    QRangeRow(label: r.l, value: live[r.k] ?? r.v, min: r.a, max: r.b, def: r.d, text: { rowText(r, $0) },
-                              set: { v in
-                                  let iv = Double(Int(v.rounded()))
-                                  if live[r.k] != iv { live[r.k] = iv; m.call("tune", r.k, Int(iv)) }
-                              },
-                              end: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { live[r.k] = nil } })
-                }
-                Button { UISelectionFeedbackGenerator().selectionChanged(); live = [:]; m.call("tuneDef") } label: {
-                    Text("Výchozí").font(QFont.text(13, .semibold)).foregroundStyle(fs.set ? QC.fg : QC.mute)
-                        .padding(.horizontal, 22).frame(height: 36).contentShape(Capsule())
-                }
-                .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true).padding(.top, 6)
-                .disabled(!fs.set)
+                .onAppear { sp.scrollTo(k, anchor: .center) }
             }
-            .padding(.horizontal, 4)
+            .frame(height: 34)
+            if let sg = fs.segs.first(where: { $0.k == k }) {
+                NcSeg(items: sg.b, h: 34) { i in m.call("tuneSeg", sg.k, sg.b[i].v) }.frame(height: 82)
+            } else if let r = fs.rows.first(where: { $0.k == k }) {
+                let p = DemoParam(id: r.n ? "nexp" : "nc." + r.k, label: r.l, icon: "", min: r.a / 100, max: r.b / 100, step: 0.01, def: r.d / 100)
+                QRuler(value: (live[r.k] ?? r.v) / 100, p: p, def: r.d / 100, label: r.l.uppercased(),
+                       set: { v in
+                           let iv = Double(Int((v * 100).rounded()))
+                           if live[r.k] != iv { live[r.k] = iv; m.call("tune", r.k, Int(iv)) }
+                       },
+                       end: { let kk = r.k; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { live[kk] = nil } },
+                       reset: { live[r.k] = r.d; m.call("tune", r.k, Int(r.d)); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { live[r.k] = nil } })
+                    .frame(height: 82)
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: min(360, H * 0.4))
+    }
+    private func chip(_ t: String, val: String?, on: Bool, changed: Bool, _ act: @escaping () -> Void) -> some View {
+        Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { act() } } label: {
+            HStack(spacing: 5) {
+                Text(t).font(QFont.text(12.5, on ? .semibold : .regular)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.8)).lineLimit(1).fixedSize()
+                if let val { Text(val).font(QFont.pixel(8)).foregroundStyle(QC.amber).fixedSize() }
+                else if changed { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3) }
+            }
+            .padding(.horizontal, 12).frame(height: 32).contentShape(Capsule())
+        }
+        .buttonStyle(NcPress())
+        .background(Capsule().fill(on ? QC.amber.opacity(0.14) : Color.white.opacity(0.05)))
+        .overlay(Capsule().strokeBorder(on ? QC.amber.opacity(0.55) : Color.clear, lineWidth: 1))
     }
 }
 

@@ -75,4 +75,28 @@ if args.count > 3, let cd = FileManager.default.contents(atPath: args[3]), let c
     }
     print("foťák případy \(camN), chybné \(camBad), formáty \(CamParams.data.formats.count), filmy \(CamParams.data.meta.count)")
 }
-exit(bad == 0 && camBad == 0 ? 0 : 1)
+// výběr filmu ve foťáku (CamSheet.sheet) × web ncFilmOf (sheetcases.json)
+var shBad = 0, shN = 0
+if args.count > 4, let sd = FileManager.default.contents(atPath: args[4]), let sc = (try? JSONSerialization.jsonObject(with: sd)) as? [[String: Any]] {
+    for (i, c) in sc.enumerated() {
+        let inp = c["in"] as? [String: Any] ?? [:]
+        var s = SheetIn()
+        s.film = inp["film"] as? String ?? "P400"; s.iso = inp["iso"] as? String ?? "A"; s.fmt = inp["fmt"] as? String ?? "full"; s.klip = inp["klip"] as? Bool ?? false
+        s.fav = inp["fav"] as? [String] ?? []; s.hidden = inp["hidden"] as? [String] ?? []
+        s.camSet = inp["camSet"] as? [String: [String: Any]] ?? [:]; s.myDef = inp["myDef"] as? [String: [String: Any]] ?? [:]
+        s.scans = inp["scans"] as? [[String: Any]] ?? []
+        FilmParams.addFilms(s.scans)
+        shN += 1
+        let got = CamSheet.sheet(s) ?? [:], exp = c["out"] as? [String: Any] ?? [:]
+        var msg: [String] = []
+        for k in Set(got.keys).union(exp.keys).sorted() where !same(got[k], exp[k]) {
+            if let a = got[k] as? [Any], let b = exp[k] as? [Any] {
+                if a.count != b.count { msg.append("\(k) délka swift \(a.count) web \(b.count)"); continue }
+                for j in 0..<a.count where !same(a[j], b[j]) { msg.append("\(k)[\(j)] web \(b[j]) swift \(a[j])"); break }
+            } else { msg.append("\(k) web \(exp[k] ?? "–") swift \(got[k] ?? "–")") }
+        }
+        if !msg.isEmpty { shBad += 1; print("✗ výběr filmu #\(i) \(s.film): " + msg.prefix(6).joined(separator: "; ")) }
+    }
+    print("výběr filmu případy \(shN), chybné \(shBad)")
+}
+exit(bad == 0 && camBad == 0 && shBad == 0 ? 0 : 1)

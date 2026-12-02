@@ -199,7 +199,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let m = message.body as? [String: Any], let kind = m["kind"] as? String else { return }
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
-        if kind != "vibrate", kind != "ncui", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy", "vf", "uni", "look"].contains((m["op"] as? String) ?? "")) {
+        if kind != "vibrate", kind != "ncui", kind != "store", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy", "vf", "uni", "look", "cst"].contains((m["op"] as? String) ?? "")) {
             let skip: Set<String> = ["kind", "op", "films", "files", "data", "datas", "items", "lut", "ids"]
             let args: [String] = m.filter { !skip.contains($0.key) }.map { $0.key + "=" + String(describing: $0.value) }.sorted()
             Ladeni.log("most " + kind + " " + ((m["op"] as? String) ?? "") + " " + String(args.joined(separator: " ").prefix(300)))
@@ -475,6 +475,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             topVC().present(hc, animated: true) // nad nativní galerií, když je otevřená
         case "ncui": // nativní ovládání foťáku: stav z webu, náhled galerie, toast
             nc.apply(m)
+        case "store": // zrcadlo nastavení z webu (QStore)
+            if QStore.shared.onChange == nil { QStore.shared.onChange = { [weak self] _ in self?.nc.sheetSwift() } }
+            if let all = m["all"] as? [String: Any] { QStore.shared.setAll(all); Ladeni.log("nastavení z webu: \(all.count) klíčů") }
+            else if let k = m["k"] as? String { QStore.shared.set(k, m["v"]) }
         case "gallery": // nativní galerie (krok 3 k appce bez webu)
             if gal != nil { return }
             FilmParams.addFilms((m["defs"] as? [[String: Any]]) ?? [])
@@ -729,7 +733,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

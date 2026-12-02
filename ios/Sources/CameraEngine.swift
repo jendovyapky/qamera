@@ -619,15 +619,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             Ladeni.log("snímky \(sent) max kód \(String(format: "%.3f/%.3f/%.3f", mx[0], mx[1], mx[2])) iso=\(Int(d.iso)) čas=1/\(Int((1 / max(d.exposureDuration.seconds, 0.0001)).rounded())) zoom=\(String(format: "%.2f", Double(d.videoZoomFactor))) posláno=\(framesOut) převod=\(String(format: "%.1f", pktMs)) ms awb=\(Int(awbLast))K ochrana=\(String(format: "%.2f", mtProt)) cíl=\(String(format: "%+.2f", ebTo)) offset=\(String(format: "%+.2f", d.exposureTargetOffset)) jas=\(String(format: "%+.2f", ebNow)) strop=\(String(format: "%.3f", mtCeil))")
         }
         if sent == 90 { CameraEngine.markOk() } // ~3 s snímků bez pádu = kamera appky v pořádku
-        // hledáček v Metalu kreslí každý snímek sám; web pak dostává JPEG jen ~8/s (měření jasu, RAW na hledáček, hlídač)
+        // hledáček v Metalu kreslí každý snímek sám; web pak dostává jen malé JPEG ~4/s (měření jasu, hlídač) – méně tepla
         if let d = device { _ = effBias(d) }
         let mv = MetalViewfinder.current
         mv?.frame(img, log: log, peak: peakNow > 0 ? Float(min(4, max(1, device?.videoZoomFactor ?? 1))) : 0, eb: ebNow) // krok peakingu = zoom kamery
-        let now = CACurrentMediaTime(), minDt = (mv?.live ?? false) ? 1.0 / 8 : 1.0 / 31
+        let now = CACurrentMediaTime(), mvLive = mv?.live ?? false, minDt = mvLive ? 1.0 / 4 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
         var pkt: Data?
-        if QCatch.run({ pkt = self.packet(img) }) != nil { return }
+        if QCatch.run({ pkt = self.packet(img, side: mvLive ? 720 : 1600) }) != nil { return }
         guard let pkt else { return }
         pktMs = pktMs * 0.9 + (CACurrentMediaTime() - now) * 100
         framesOut += 1
@@ -721,8 +721,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         return off
     }
 
-    private func packet(_ img: CIImage) -> Data? {
-        let e = img.extent, k = min(1, 1600 / max(e.width, e.height))
+    private func packet(_ img: CIImage, side: CGFloat = 1600) -> Data? {
+        let e = img.extent, k = min(1, side / max(e.width, e.height))
         var v = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
         if log { viewCube.setValue(v, forKey: kCIInputImageKey); v = viewCube.outputImage ?? v }
         let W = Int((e.width * k).rounded(.down)), H = Int((e.height * k).rounded(.down))

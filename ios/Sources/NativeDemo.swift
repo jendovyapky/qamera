@@ -119,6 +119,7 @@ struct DemoParam: Identifiable {
     let id: String, label: String, icon: String, min: Double, max: Double, step: Double, def: Double
     var film = false   // výchozí hodnota podle filmu (glow)
     func text(_ v: Double) -> String {
+        if id == "nexp" { let r = (v * 10 * 10).rounded() / 10; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.1f", abs(r)).replacingOccurrences(of: ".", with: ",") }
         if id == "rot" { let r = (v * 10).rounded() / 10; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.1f°", abs(r)).replacingOccurrences(of: ".", with: ",") }
         if id == "exp" { let r = (v * 100).rounded() / 100; return (r > 0 ? "+" : r < 0 ? "−" : "") + String(format: "%.2f", abs(r)).replacingOccurrences(of: ".", with: ",") }
         let r = Int((v * 100).rounded())

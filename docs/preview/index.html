@@ -1297,7 +1297,12 @@ const outC = t => 1 - Math.pow(1 - t, 3);
 const outQ = t => 1 - Math.pow(1 - t, 5);
 const outBack = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const store = { get(k, d) { try { const v = localStorage.getItem('qamera.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('qamera.' + k, JSON.stringify(v)); } catch {} } };
+  set(k, v) { try { localStorage.setItem('qamera.' + k, JSON.stringify(v)); } catch {} storeMirror(k, v); } };
+/* zrcadlo nastavení foťáku do appky (QNATIVE.qstore, QStore.swift) – krok k foťáku bez webu: appka zná filmy, oblíbené, nastavení filmů… */
+const QMIRROR = ['film', 'fav', 'hiddenFilms', 'camSet', 'myDef', 'scans', 'recipes', 'nraw', 'nclip', 'nmic', 'og', 'ogf', 'uhd', 'quality', 'keepDng', 'clen', 'ffull', 'sunOn', 'lowmo', 'cam'];
+function storeMirror(k, v) { try { if (window.QNATIVE && QNATIVE.qstore && QMIRROR.includes(k)) window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', k, v: v === undefined ? null : v }); } catch {} }
+function storeMirrorAll() { try { if (!(window.QNATIVE && QNATIVE.qstore)) return; const all = {}; for (const k of QMIRROR) { const v = localStorage.getItem('qamera.' + k); if (v != null) all[k] = JSON.parse(v); }
+  window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', all }); } catch {} }
 let LOWMO = store.get('lowmo', false);
 const buzz = (ms = 6) => { try { navigator.vibrate && navigator.vibrate(ms); } catch {} };
 
@@ -1490,9 +1495,10 @@ let HIDDEN = store.get('hiddenFilms', []);
 /* DEV (dev.qamera.pages.dev a appka): ve výběru jen sada, kterou Honza vybral 15. 11. – z každé skupiny skoro stejných filmů jeden
    (změřená ΔE mezi všemi filmy, nic v sadě není blíž než 2,4) + 4 nové černobílé. Ostatní filmy mají definice dál (uložené fotky se vykreslí) */
 const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
-const devOut = f => DEVHIDE && !f.own && !f.scan && f.code !== 'NONE' && !DEVSET.includes(f.code);
-const filmsOrdered = () => { let vis = FILMS.filter(f => (!HIDDEN.includes(f.code) && !devOut(f)) || f.code === S.film || (S.P && f.code === S.P.film));
-  if (DEVHIDE) { const ix = f => { const i = DEVSET.indexOf(f.code); return i < 0 ? (f.code === 'NONE' ? 999 : -1) : i; }; vis = vis.slice().sort((a, b) => ix(a) - ix(b)); return [...vis.filter(f => FAV.includes(f.code)), ...vis.filter(f => !FAV.includes(f.code))]; }
+const devOut = (f, dev = DEVHIDE) => dev && !f.own && !f.scan && f.code !== 'NONE' && !DEVSET.includes(f.code);
+const filmsOrdered = () => filmsOrd([S.film, S.P && S.P.film]);
+const filmsOrd = (cur, dev = DEVHIDE) => { let vis = FILMS.filter(f => (!HIDDEN.includes(f.code) && !devOut(f, dev)) || cur.includes(f.code));
+  if (dev) { const ix = f => { const i = DEVSET.indexOf(f.code); return i < 0 ? (f.code === 'NONE' ? 999 : -1) : i; }; vis = vis.slice().sort((a, b) => ix(a) - ix(b)); return [...vis.filter(f => FAV.includes(f.code)), ...vis.filter(f => !FAV.includes(f.code))]; }
   const fav = f => FAV.includes(f.code); return [...vis.filter(fav), ...vis.filter(f => !fav(f) && f.v2), ...vis.filter(f => !fav(f) && !f.v2)]; };
 function addFilm(f) { if (FILM[f.code]) return; FILMS.unshift(f); FILM[f.code] = f; }
 /* Typy grainu: f = hustota zrn, sh = ostrost/„krystaličnost“, ch = barevnost (oblaka barviv), cl = shlukování, a = síla, mot = skvrnitost (prošlý film) */
@@ -3169,16 +3175,21 @@ function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
       out.push({ t: 'r', id: '#' + el.id, ic: (sp[0] && sp[0].dataset.ic) || '', l: sp[1] ? sp[1].textContent : '', v: em ? em.textContent : '', on: el.classList.contains('on'), on2: el.classList.contains('on2'), dis: el.classList.contains('dis') }); }
     else if (el.classList.contains('seg')) out.push({ t: 's', b: [...el.children].map((b, i) => ({ q: '#' + el.id + ' > :nth-child(' + (i + 1) + ')', s: b.textContent, on: b.classList.contains('on') })) }); }
   return out; }
-function ncFilm() { const f = FILM[S.film] || FILM.P400, B = filmBase(S.film), cs = camSetOf(S.film) || {};
+/* data výběru filmu spočítá appka sama (QNATIVE.nsheet, CamSheet.swift); když neumí, pošle __qNc('fsWeb') a web je posílá dál sám */
+const nsheetOk = () => !!(window.QNATIVE && QNATIVE.nsheet && QNATIVE.qstore) && !NCUI.fsWeb;
+function ncFilm() { return ncFilmOf({ film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' }); }
+/* data výběru filmu ve foťáku jen ze stavu (bez DOM) – stejně počítá CamSheet.swift, CI porovnává (ios/Tests/sheetcases.json) */
+function ncFilmOf(st, dev = DEVHIDE) { const code = st.film, f = FILM[code] || FILM.P400, F = factBase(code), B = filmBase(code), cs = camSetOf(code) || {}, P = Object.assign({}, B, cs);
   const kind = /E-6|K-14/.test(f.chem || '') ? 'diapozitiv' : /ECN/.test(f.chem || '') ? 'kinofilm' : 'barevný negativ';
-  const d = document.createElement('div'); d.innerHTML = filmCtlHtml(Object.assign({}, B, cs), S.film, 'ck');
-  const cur = k => String((cs[k] ?? B[k]) || '');
-  return { films: filmsOrdered().map(x => ({ c: x.code, fc: x.c || [], v2: !!x.v2, fav: FAV.includes(x.code), own: isOwn(x) })),
-    code: S.film, sub: `${f.sub} · ${isOwn(f) ? 'vlastní film' : f.ir ? 'infračervený' : kind} · ISO ${f.iso}`, desc: f.desc || '', fav: FAV.includes(S.film), set: !!camSetOf(S.film),
-    pp: $$('#ppSeg button').map(b => ({ k: +b.dataset.k, t: b.textContent, on: b.classList.contains('on') })), iso: ($('#ppIso') || {}).textContent || '',
-    fmt: $('#fmtRow').hidden ? [] : $$('#fmtSeg button').map(b => ({ f: b.dataset.f, t: b.textContent, on: b.classList.contains('on') })),
-    segs: $$('[data-ckseg]', d).map(sg => ({ k: sg.dataset.ckseg, l: sg.previousElementSibling.textContent, cur: cur(sg.dataset.ckseg), b: $$('button', sg).map(b => ({ v: b.dataset.v, t: b.textContent })) })),
-    rows: $$('input[data-ck]', d).map(i => ({ k: i.dataset.ck, l: i.previousElementSibling.textContent, a: +i.min, b: +i.max, v: +i.value, d: +i.dataset.def, n: i.dataset.ck === 'nexp' })) }; }
+  const cur = k => String((cs[k] ?? B[k]) || ''), segs = [];
+  if (scanOk(code) && (P.fv || 2) > 1) segs.push({ k: 'scan', l: 'Sken', cur: cur('scan'), b: [{ v: '', t: 'TISK' }, ...Object.entries(SCANS).map(([k, l]) => ({ v: k, t: l.toUpperCase() }))] });
+  if (!f.ir) segs.push({ k: 'lf', l: 'Filtr', cur: cur('lf'), b: [{ v: '', t: 'BEZ' }, ...lfList(f).map(x => ({ v: x, t: x }))] });
+  const iso = st.iso || 'A', pk = iso === 'A' ? 0 : clamp(Math.log2(+iso / f.iso), -3, 3), rk = Math.round(pk);
+  return { films: filmsOrd([code], dev).map(x => ({ c: x.code, fc: x.c || [], v2: !!x.v2, fav: FAV.includes(x.code), own: isOwn(x) })),
+    code, sub: `${f.sub} · ${isOwn(f) ? 'vlastní film' : f.ir ? 'infračervený' : kind} · ISO ${f.iso}`, desc: f.desc || '', fav: FAV.includes(code), set: !!camSetOf(code),
+    pp: [-1, 0, 1, 2, 3].map(k => ({ k, t: k < 0 ? '−' + -k : k > 0 ? '+' + k : '0', on: rk === k && Math.abs(pk - rk) < .2 })), iso: 'ISO ' + (iso === 'A' ? f.iso : iso),
+    fmt: st.klip ? [] : FMT_ORDER.map(x => ({ f: x, t: FORMATS[x].l, on: x === st.fmt })), segs,
+    rows: FROWS.map(([k, l, a, b, sc]) => ({ k, l, a, b, v: clamp(Math.round((P[k] ?? F[k]) * sc), a, b), d: Math.round(B[k] * sc), n: k === 'nexp' })) }; }
 function ncMenu() { return $$('#menuGrid button').map(b => ({ k: b.dataset.k, ic: b.dataset.ic || '', l: b.textContent.trim() })); }
 function ncTuneSet(k, v) { const B = filmBase(S.film), o = CAMSET[S.film] || (CAMSET[S.film] = {});
   if (v == null || v === B[k] || (typeof v === 'number' && Math.abs(v - B[k]) < .005)) delete o[k]; else o[k] = v;
@@ -3194,9 +3205,10 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
     ev: ep && getComputedStyle(ep).display !== 'none' ? ep.textContent : null, evOn: !!(ep && ep.classList.contains('on')), evCmp: !!(ep && ep.classList.contains('cmp')),
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
-    pop: ncPop(), rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' ? ncFilm() : null, menu: NCUI.sheet === 'menu' ? ncMenu() : null }; }
+    pop: ncPop(), rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' && !nsheetOk() ? ncFilm() : null, fq: NCUI.sheet === 'film' && nsheetOk() ? { film: S.film, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, klip: camMode() === 'KLIP' } : null, menu: NCUI.sheet === 'menu' ? ncMenu() : null }; }
 function ncLoop(ts) { requestAnimationFrame(ncLoop);
-  if (ts && ts - (NCUI.t || 0) < 30) return; NCUI.t = ts || 0;
+  if (ts && ts - (NCUI.t || 0) < 45) return; NCUI.t = ts || 0;
+  if (window.NGALO && NCUI.vis) return;
   if (!ncWant()) { if (S.screen !== 'camera' || window.NGALO) NCUI.sheet = ''; if (NCUI.vis) { NCUI.vis = false; NCUI.key = ''; document.documentElement.classList.remove('ncui'); natPost({ kind: 'ncui', s: { v: false } }); } return; }
   let s; try { s = ncState(); } catch (e) { if (!NCUI.err) { NCUI.err = 1; qlog('nativní foťák: stav', String(e.message || e)); } return; }
   const k = JSON.stringify(s); if (k !== NCUI.key) { NCUI.key = k; natPost({ kind: 'ncui', s }); } NCUI.vis = true;
@@ -3221,6 +3233,7 @@ window.__qNc = (op, a, b) => { try {
   else if (op === 'sheet') NCUI.sheet = a || '';
   else if (op === 'setFilm') { if (FILM[a] && a !== S.film) { S.camRecipe = null; setFilm(a); buzz(4); } }
   else if (op === 'fav') toggleFav();
+  else if (op === 'fsWeb') { NCUI.fsWeb = true; NCUI.key = ''; qlog('výběr filmu ve Swiftu neumí', String(a || '')); }
   else if (op === 'pp') { const bt = $$('#ppSeg button').find(x => +x.dataset.k === +a); if (bt) bt.click(); }
   else if (op === 'fmt') { const bt = $$('#fmtSeg button').find(x => x.dataset.f === a); if (bt) bt.click(); }
   else if (op === 'tune') { const r = FROWS.find(x => x[0] === a); if (r) ncTuneSet(a, +b / r[4]); }
@@ -3278,14 +3291,17 @@ function startCam() {
   const loop = (now) => {
     camRaf = requestAnimationFrame(loop);
     if ((window.NGALO && !capturing) || document.hidden) return;
+    if (NCAM.mvf && !capturing && now - (LIVE.mt || 0) < 32) return; // hledáček kreslí Metal → web jen 30× za s (poloha hledáčku, hlídač)
+    LIVE.mt = now;
     const t = (now - camT0) / 1000, fresh = drawLive(t) !== false;
     if (CAM.nat && CAM.live && NCAM.last && performance.now() - NCAM.last > 2500) natRevive(); // snímky z kamery appky nechodí → znovu spustit
-    if (CAM.nat && camN % 45 === 0) natCtl(); // boční tlačítko: pořadí filmů se mohlo změnit (oblíbené)
-    if (camN % 15 === 0) { updModes(); placeModes(); } // přední kamera, ztráta kamery… → tlačítka RAW / KLIP podle skutečné cesty
+    const ln = LIVE.n = (LIVE.n || 0) + 1;
+    if (CAM.nat && ln % 45 === 0) natCtl(); // boční tlačítko: pořadí filmů se mohlo změnit (oblíbené)
+    if (ln % 15 === 0) { updModes(); placeModes(); } // přední kamera, ztráta kamery… → tlačítka RAW / KLIP podle skutečné cesty
     if (capturing) capturing.step(now);
     const vf = $('#vf'), dpr = Math.min(2, devicePixelRatio || 1);
     camE.size(Math.round(vf.clientWidth * dpr), Math.round(vf.clientHeight * dpr));
-    if (fresh) { const st = camE.st; camE.setSource(LIVE.canvas); if (++camN % 30) camE.st = st; } // statistiky pro vlastní filmy jen občas
+    if (fresh && !(NCAM.mvf && now - (LIVE.ms || 0) < 1000)) { LIVE.ms = now; const st = camE.st; camE.setSource(LIVE.canvas); if (++camN % 30) camE.st = st; } // statistiky pro vlastní filmy jen občas; pod Metalem jen 1× za s (snímek pro přechod z foťáku)
     const mv = window.QNATIVE && QNATIVE.mvf ? natVf() : false; // hledáček kreslí appka v Metalu → web nekreslí
     if (!mv) camE.render(liveP(), { time: LOWMO ? null : t, zoom: S.zoom, iso: camIso(), zebra: S.zebra });
     tickMascots(now);
@@ -3475,7 +3491,7 @@ function orientUi() {
 const rotOk = () => S.fmt !== 'half' && !S.dbl && !S.dispo;
 function rotCanvas(c, deg) { if (!c || !deg) return c; const sw = deg % 180 !== 0, o = mk(sw ? c.height : c.width, sw ? c.width : c.height), g = o.getContext('2d');
   g.translate(o.width / 2, o.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(c, -c.width / 2, -c.height / 2); return o; }
-setTimeout(() => { natCam(); if (NST()) heicOk(); }, 600);
+setTimeout(() => { natCam(); if (NST()) heicOk(); storeMirrorAll(); }, 600);
 const SHQ = { until: 0, last: 0 }; const shQuiet = ms => { SHQ.until = Math.max(SHQ.until, performance.now() + ms); };
 window.__qShutter = () => { const t = performance.now(); if (t < SHQ.until || t - SHQ.last < 400) { qlog('spoušť z tlačítka ignorovaná', t < SHQ.until ? 'hned po startu / přepnutí' : 'dvakrát'); return; } SHQ.last = t;
   if (S.screen === 'camera' && (!S.busy || S.busy === 'clip')) shoot(); }; // boční tlačítko / hlasitost (i konec klipu)
