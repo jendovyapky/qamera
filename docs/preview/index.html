@@ -3163,6 +3163,20 @@ function ncPop() { const out = [], pop = $('#qPop'); if (!pop) return out;
       out.push({ t: 'r', id: '#' + el.id, ic: (sp[0] && sp[0].dataset.ic) || '', l: sp[1] ? sp[1].textContent : '', v: em ? em.textContent : '', on: el.classList.contains('on'), on2: el.classList.contains('on2'), dis: el.classList.contains('dis') }); }
     else if (el.classList.contains('seg')) out.push({ t: 's', b: [...el.children].map((b, i) => ({ q: '#' + el.id + ' > :nth-child(' + (i + 1) + ')', s: b.textContent, on: b.classList.contains('on') })) }); }
   return out; }
+function ncFilm() { const f = FILM[S.film] || FILM.P400, B = filmBase(S.film), cs = camSetOf(S.film) || {};
+  const kind = /E-6|K-14/.test(f.chem || '') ? 'diapozitiv' : /ECN/.test(f.chem || '') ? 'kinofilm' : 'barevný negativ';
+  const d = document.createElement('div'); d.innerHTML = filmCtlHtml(Object.assign({}, B, cs), S.film, 'ck');
+  const cur = k => String((cs[k] ?? B[k]) || '');
+  return { films: filmsOrdered().map(x => ({ c: x.code, fc: x.c || [], v2: !!x.v2, fav: FAV.includes(x.code), own: isOwn(x) })),
+    code: S.film, sub: `${f.sub} · ${isOwn(f) ? 'vlastní film' : f.ir ? 'infračervený' : kind} · ISO ${f.iso}`, desc: f.desc || '', fav: FAV.includes(S.film), set: !!camSetOf(S.film),
+    pp: $$('#ppSeg button').map(b => ({ k: +b.dataset.k, t: b.textContent, on: b.classList.contains('on') })), iso: ($('#ppIso') || {}).textContent || '',
+    fmt: $('#fmtRow').hidden ? [] : $$('#fmtSeg button').map(b => ({ f: b.dataset.f, t: b.textContent, on: b.classList.contains('on') })),
+    segs: $$('[data-ckseg]', d).map(sg => ({ k: sg.dataset.ckseg, l: sg.previousElementSibling.textContent, cur: cur(sg.dataset.ckseg), b: $$('button', sg).map(b => ({ v: b.dataset.v, t: b.textContent })) })),
+    rows: $$('input[data-ck]', d).map(i => ({ k: i.dataset.ck, l: i.previousElementSibling.textContent, a: +i.min, b: +i.max, v: +i.value, d: +i.dataset.def, n: i.dataset.ck === 'nexp' })) }; }
+function ncMenu() { return $$('#menuGrid button').map(b => ({ k: b.dataset.k, ic: b.dataset.ic || '', l: b.textContent.trim() })); }
+function ncTuneSet(k, v) { const B = filmBase(S.film), o = CAMSET[S.film] || (CAMSET[S.film] = {});
+  if (v == null || v === B[k] || (typeof v === 'number' && Math.abs(v - B[k]) < .005)) delete o[k]; else o[k] = v;
+  if (!Object.keys(o).length) delete CAMSET[S.film]; store.set('camSet', CAMSET); updTune(); updLcd(); }
 function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv'), zg = $('#zoomGrp');
   const pk = pushK(), pt = Math.abs(pk) > .05 ? (pk > 0 ? '+' : '−') + Math.abs(Math.round(pk * 3) / 3).toFixed(1).replace('.', ',').replace(',0', '') : '';
   const clip = capPath() === 'clip', rec = S.busy === 'clip';
@@ -3174,10 +3188,10 @@ function ncState() { const vf = $('#vf'), f = FILM[S.film] || {}, ep = $('#pEv')
     ev: ep && getComputedStyle(ep).display !== 'none' ? ep.textContent : null, evOn: !!(ep && ep.classList.contains('on')), evCmp: !!(ep && ep.classList.contains('cmp')),
     modes: camModes(), mode: camMode(), strip: ncStrip(),
     shut: { clip, rec, long: S.timeIdx > 0 && !clip, busy: !!S.busy, hold: S.busy === 'timer' || S.busy === 'raw', lit: SHU && SHU.lit || 0 },
-    pop: ncPop(), rot: S.orot || 0 }; }
+    pop: ncPop(), rot: S.orot || 0, sh: NCUI.sheet || '', fs: NCUI.sheet === 'film' ? ncFilm() : null, menu: NCUI.sheet === 'menu' ? ncMenu() : null }; }
 function ncLoop(ts) { requestAnimationFrame(ncLoop);
   if (ts && ts - (NCUI.t || 0) < 30) return; NCUI.t = ts || 0;
-  if (!ncWant()) { if (NCUI.vis) { NCUI.vis = false; NCUI.key = ''; document.documentElement.classList.remove('ncui'); natPost({ kind: 'ncui', s: { v: false } }); } return; }
+  if (!ncWant()) { if (S.screen !== 'camera' || window.NGALO) NCUI.sheet = ''; if (NCUI.vis) { NCUI.vis = false; NCUI.key = ''; document.documentElement.classList.remove('ncui'); natPost({ kind: 'ncui', s: { v: false } }); } return; }
   let s; try { s = ncState(); } catch (e) { if (!NCUI.err) { NCUI.err = 1; qlog('nativní foťák: stav', String(e.message || e)); } return; }
   const k = JSON.stringify(s); if (k !== NCUI.key) { NCUI.key = k; natPost({ kind: 'ncui', s }); } NCUI.vis = true;
   const g = $('#galThumb'), src = (g && g.getAttribute('src')) || '';
@@ -3198,6 +3212,17 @@ window.__qNc = (op, a, b) => { try {
   else if (op === 'pop') updPop();
   else if (op === 'click') { const el = document.querySelector(a); if (el) el.click(); updPop(); }
   else if (op === 'toast') { const fn = NCUI.act; NCUI.act = null; if (fn) fn(); }
+  else if (op === 'sheet') NCUI.sheet = a || '';
+  else if (op === 'setFilm') { if (FILM[a] && a !== S.film) { S.camRecipe = null; setFilm(a); buzz(4); } }
+  else if (op === 'fav') toggleFav();
+  else if (op === 'pp') { const bt = $$('#ppSeg button').find(x => +x.dataset.k === +a); if (bt) bt.click(); }
+  else if (op === 'fmt') { const bt = $$('#fmtSeg button').find(x => x.dataset.f === a); if (bt) bt.click(); }
+  else if (op === 'tune') { const r = FROWS.find(x => x[0] === a); if (r) ncTuneSet(a, +b / r[4]); }
+  else if (op === 'tuneSeg') { ncTuneSet(a, b || null); buzz(4); const L = a === 'lf' ? LFD : a === 'scan' ? SCD : null; if (L) toast(L[b || ''] || (b || (a === 'lf' ? 'BEZ' : 'TISK'))); if (a === 'scan' && b) ensureScan(b); }
+  else if (op === 'tuneDef') { delete CAMSET[S.film]; store.set('camSet', CAMSET); updTune(); updLcd(); buzz(6); }
+  else if (op === 'newFilm') { NCUI.sheet = ''; setTimeout(() => go('scan'), 120); }
+  else if (op === 'fact') { if (FILM[a] && isOwn(FILM[a])) filmActs(a); }
+  else if (op === 'menuK') { NCUI.sheet = ''; const bt = $$('#menuGrid button').find(x => x.dataset.k === a); if (bt) bt.click(); }
 } catch (e) { qlog('nativní foťák', op, String(e.message || e)); } };
 function camUiInit() {
   if (ncOk()) requestAnimationFrame(ncLoop);
@@ -3359,7 +3384,7 @@ function buildCarousel() {
   c.addEventListener('click', e => { const it = e.target.closest('.citem'); if (it && it.dataset.c === S.film && it.classList.contains('on')) { toggleTune(); return; } if (it) c.scrollTo({ left: it.offsetLeft + it.offsetWidth / 2 - c.clientWidth / 2, behavior: LOWMO ? 'auto' : 'smooth' }); });
   hscroll(c);
 }
-function openFilmSheet() { if (S.dispo) { toast('Jednorázovka má pevný film ' + S.dispo.film, { label: 'Ukončit', fn: endDispo }); return; } sheet($('#filmSheet'), true); requestAnimationFrame(() => $('#carousel')._sync()); }
+function openFilmSheet() { if (S.dispo) { toast('Jednorázovka má pevný film ' + S.dispo.film, { label: 'Ukončit', fn: endDispo }); return; } if (ncOk() && NCUI.vis) { NCUI.sheet = 'film'; return; } sheet($('#filmSheet'), true); requestAnimationFrame(() => $('#carousel')._sync()); }
 
 /* mřížka: třetiny */
 function drawGrid() {
@@ -6070,7 +6095,7 @@ function boot2(h) {
       if (CAM.nat && CAM.video && CAM.video.videoWidth) { const [x, y] = vfPt(e); natFocus(x, y); } });
     vf.addEventListener('wheel', e => { e.preventDefault(); S.zoom = clamp(S.zoom * (1 - e.deltaY * .0015), 1, 5); zoomApi.sync(); syncZoomBtns(); }, { passive: false }); })();
   // menu
-  $('#menuGrid').innerHTML = [['gallery', 'Galerie', 'gallery'], ['films', 'Moje filmy', 'film'], ['scan', 'Film scan', 'ref'], ['dbl', 'Double ve foťáku', 'double'], ['dispo', 'Jednorázovka', 'clock'], ['sun', 'Světlo dnes', 'sun'], ['demo', 'DEMO scéna', 'camera'], ['store', 'Úložiště', 'disk'], ['about', 'O appce', 'info']].map(([k, l, ic]) => `<button data-k="${k}">${iconSVG(ic)}${l}</button>`).join('');
+  $('#menuGrid').innerHTML = [['gallery', 'Galerie', 'gallery'], ['films', 'Moje filmy', 'film'], ['scan', 'Film scan', 'ref'], ['dbl', 'Double ve foťáku', 'double'], ['dispo', 'Jednorázovka', 'clock'], ['sun', 'Světlo dnes', 'sun'], ['demo', 'DEMO scéna', 'camera'], ['store', 'Úložiště', 'disk'], ['about', 'O appce', 'info']].map(([k, l, ic]) => `<button data-k="${k}" data-ic="${ic}">${iconSVG(ic)}${l}</button>`).join('');
   $$('#menuGrid button').forEach(b => b.onclick = () => { sheet($('#menuSheet'), false); const k = b.dataset.k;
     if (k === 'reset') { S.isoIdx = 0; S.timeIdx = 0; iso.set(0); tim.set(0); ev.reset(); updLcd(); toast('Kolečka na výchozích hodnotách'); return; }
     if (k === 'dbl') { setMode(S.dbl ? 'FOTO' : 'DOUBLE'); if (!S.busy) toast(S.dbl ? 'Double: první snímek zůstane v hledáčku, druhý se přes něj prolne' : 'Double vypnutý'); return; }
@@ -6081,7 +6106,7 @@ function boot2(h) {
     if (k === 'scan') { setTimeout(() => go('scan'), 120); return; }
     if (k === 'demo') { if (CAM.live) { liveOff(); store.set('cam', false); toast('DEMO scéna, kameru zapneš ikonou v hledáčku'); } else toast('Už běží DEMO scéna'); return; }
     setTimeout(() => navTo(k), 120); });
-  $('#menuBtn').onclick = () => sheet($('#menuSheet'), true);
+  $('#menuBtn').onclick = () => { if (ncOk() && NCUI.vis) { NCUI.sheet = 'menu'; return; } sheet($('#menuSheet'), true); };
   camUiInit();
   $('#tSun').onclick = openSun; $('#sunCard').onclick = foldSun; updSun(); setInterval(updSun, 30000); addEventListener('resize', () => requestAnimationFrame(updSun));
   $('#mClose').onclick = () => sheet($('#menuSheet'), false);

@@ -23,6 +23,20 @@ struct NcPopItem: Equatable {
 }
 struct NcShut: Equatable { var clip = false, rec = false, long = false, busy = false, hold = false, lit = 0.0 }
 struct NcToast: Equatable { let id: Int; let t: String; let a: String? }
+struct NcFilmItem: Equatable { let c: String; let fc: [String]; let v2: Bool; let fav: Bool; let own: Bool }
+struct NcOpt: Equatable { let v: String; let t: String; let on: Bool }
+struct NcTSeg: Equatable { let k: String; let l: String; let b: [NcOpt] }
+struct NcTRow: Equatable { let k: String; let l: String; let a: Double; let b: Double; let v: Double; let d: Double; let n: Bool }
+struct NcFilmSheet: Equatable {
+    var films: [NcFilmItem] = []
+    var code = "", sub = "", desc = "", iso = ""
+    var fav = false, set = false
+    var pp: [NcOpt] = []
+    var fmt: [NcOpt] = []
+    var segs: [NcTSeg] = []
+    var rows: [NcTRow] = []
+}
+struct NcMenuItem: Equatable { let k: String; let ic: String; let l: String }
 
 final class NcModel: ObservableObject {
     @Published var vis = false
@@ -54,6 +68,10 @@ final class NcModel: ObservableObject {
     @Published var thumb: UIImage?
     @Published var toast: NcToast?
     @Published var rot: Double = 0
+    @Published var sheet = ""                 // nativní okno: "film" | "menu" | ""
+    @Published var fs = NcFilmSheet()
+    @Published var menu: [NcMenuItem] = []
+    private var shClosed = Date.distantPast
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
     var onVis: ((Bool) -> Void)?
@@ -122,6 +140,53 @@ final class NcModel: ObservableObject {
         })
         let r = Self.num(s["rot"])
         if r != rot { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { rot = r } }
+        if let f = s["fs"] as? [String: Any] { set(\.fs, Self.filmSheet(f)) }
+        if let mn = s["menu"] as? [[String: Any]] {
+            set(\.menu, mn.map { NcMenuItem(k: ($0["k"] as? String) ?? "", ic: ($0["ic"] as? String) ?? "", l: ($0["l"] as? String) ?? "") })
+        }
+        let sh = (s["sh"] as? String) ?? ""
+        // po zavření v appce může ještě dorazit starší stav s otevřeným oknem
+        if sh != sheet, sh.isEmpty || Date().timeIntervalSince(shClosed) > 0.5 {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { sheet = sh; if !sh.isEmpty { popOpen = false; pk = nil } }
+        }
+    }
+    static func filmSheet(_ f: [String: Any]) -> NcFilmSheet {
+        func opts(_ v: Any?, _ key: String) -> [NcOpt] {
+            ((v as? [[String: Any]]) ?? []).map { o in
+                let val = o[key].map { "\($0)" } ?? ""
+                return NcOpt(v: val, t: (o["t"] as? String) ?? "", on: (o["on"] as? Bool) ?? false)
+            }
+        }
+        var r = NcFilmSheet()
+        r.films = ((f["films"] as? [[String: Any]]) ?? []).map {
+            NcFilmItem(c: ($0["c"] as? String) ?? "", fc: ($0["fc"] as? [String]) ?? [], v2: ($0["v2"] as? Bool) ?? false,
+                       fav: ($0["fav"] as? Bool) ?? false, own: ($0["own"] as? Bool) ?? false)
+        }
+        r.code = (f["code"] as? String) ?? ""
+        r.sub = (f["sub"] as? String) ?? ""
+        r.desc = (f["desc"] as? String) ?? ""
+        r.iso = (f["iso"] as? String) ?? ""
+        r.fav = (f["fav"] as? Bool) ?? false
+        r.set = (f["set"] as? Bool) ?? false
+        r.pp = opts(f["pp"], "k")
+        r.fmt = opts(f["fmt"], "f")
+        r.segs = ((f["segs"] as? [[String: Any]]) ?? []).map { sg in
+            let cur = (sg["cur"] as? String) ?? ""
+            let b = ((sg["b"] as? [[String: Any]]) ?? []).map { o -> NcOpt in
+                let v = (o["v"] as? String) ?? ""
+                return NcOpt(v: v, t: (o["t"] as? String) ?? "", on: v == cur)
+            }
+            return NcTSeg(k: (sg["k"] as? String) ?? "", l: (sg["l"] as? String) ?? "", b: b)
+        }
+        r.rows = ((f["rows"] as? [[String: Any]]) ?? []).map {
+            NcTRow(k: ($0["k"] as? String) ?? "", l: ($0["l"] as? String) ?? "", a: num($0["a"]), b: num($0["b"]), v: num($0["v"]), d: num($0["d"]), n: ($0["n"] as? Bool) ?? false)
+        }
+        return r
+    }
+    func closeSheet() {
+        shClosed = Date()
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { sheet = "" }
+        call("sheet", "")
     }
 
     func openPk(_ k: String) { withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { pk = k }; pkIdle() }
@@ -146,7 +211,7 @@ final class NcHost: UIView {
     override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? {
         guard let m = model, m.vis, !isHidden, alpha > 0.01 else { return nil }
         let hot = m.hot.filter { !(m.lensHide && ($0.key == "lens" || $0.key == "ev")) }   // otevřené EV pravítko webu
-        if !m.popOpen, m.vf.contains(p), !hot.values.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(p) }) { return nil }
+        if !m.popOpen, m.sheet.isEmpty, m.vf.contains(p), !hot.values.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(p) }) { return nil }
         return super.hitTest(p, with: e)
     }
 }
@@ -206,6 +271,15 @@ struct NcView: View {
             if m.modesR.width > 0 { NcModes(m: m).at(m.modesR) }
             if m.bot.width > 0 { bottom.at(m.bot) }
             if m.popOpen { popView.transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity)) }
+            if !m.sheet.isEmpty {
+                Color.black.opacity(0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
+                    .transition(.opacity)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    if m.sheet == "film" { NcFilmPanel(m: m) } else { NcMenuPanel(m: m) }
+                }
+                .transition(.move(edge: .bottom))
+            }
             toastView
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -642,5 +716,238 @@ struct NcShutter: View {
             .animation(.spring(response: 0.5, dampingFraction: 0.62).delay(Double(d.d) * 0.005), value: s.rec)
             .animation(.easeOut(duration: 0.25), value: s.clip)
             .animation(.easeOut(duration: 0.25), value: s.long)
+    }
+}
+
+
+// MARK: - okna: výběr filmu a menu (nativní náhrada webových #filmSheet / #menuSheet)
+
+/// přepínač po tlačítkách (jako .seg na webu)
+private struct NcSeg: View {
+    let items: [NcOpt]
+    var h: CGFloat = 32
+    let tap: (Int) -> Void
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, b in
+                Button { UISelectionFeedbackGenerator().selectionChanged(); tap(i) } label: {
+                    Text(b.t).font(QFont.pixel(items.count > 4 || b.t.count > 6 ? 9 : 11)).lineLimit(1).minimumScaleFactor(0.6)
+                        .foregroundStyle(b.on ? NcC.ink : QC.mute)
+                        .frame(maxWidth: .infinity).frame(height: h)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(b.on ? NcC.lcd : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NcC.panel2))
+    }
+}
+
+/// spodní skleněný panel s úchytem; stažení dolů = zavřít
+private struct NcPanel<Content: View>: View {
+    @ObservedObject var m: NcModel
+    @ViewBuilder let content: () -> Content
+    @State private var drag: CGFloat = 0
+    var body: some View {
+        let bottom = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.bottom ?? 20
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                Capsule().fill(Color.white.opacity(0.28)).frame(width: 38, height: 5).padding(.top, 9).padding(.bottom, 10)
+            }
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 4)
+                .onChanged { v in drag = max(0, v.translation.height) }
+                .onEnded { v in
+                    if v.translation.height > 90 || v.predictedEndTranslation.height > 260 { m.closeSheet(); drag = 0 }
+                    else { withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { drag = 0 } }
+                })
+            content()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, bottom + 14 + 30)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(NcC.panel.opacity(0.86)))
+        .qGlass(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 30, y: -6)
+        .offset(y: 30 + drag)
+    }
+}
+
+struct NcFilmPanel: View {
+    @ObservedObject var m: NcModel
+    @State private var sel: String?
+    @State private var tune = false
+    @State private var userAt = Date.distantPast
+    @State private var live: [String: Double] = [:]
+    private let iw: CGFloat = 66
+    var body: some View {
+        let fs = m.fs
+        NcPanel(m: m) {
+            VStack(spacing: 12) {
+                header(fs)
+                carousel(fs)
+                if tune { tunePanel(fs).transition(.opacity.combined(with: .move(edge: .bottom))) }
+                else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(fs.desc).font(QFont.text(13.5)).foregroundStyle(QC.fg.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+                        Text("Číslo v kódu je citlivost ISO: vyšší = víc grainu a lepší do tmy.").font(QFont.text(11.5)).foregroundStyle(QC.mute)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    .transition(.opacity)
+                }
+                if !fs.fmt.isEmpty { NcSeg(items: fs.fmt) { i in m.call("fmt", fs.fmt[i].v) } }
+                HStack(spacing: 10) {
+                    Text("PUSH / PULL").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(QC.mute).fixedSize()
+                    NcSeg(items: fs.pp) { i in m.call("pp", Int(fs.pp[i].v) ?? 0) }
+                    Text(fs.iso).font(QFont.pixel(10)).foregroundStyle(QC.amber).lineLimit(1).fixedSize().frame(width: 66, alignment: .trailing)
+                }
+            }
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: tune)
+        }
+    }
+
+    private func header(_ fs: NcFilmSheet) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(fs.code).font(QFont.pixel(20)).foregroundStyle(QC.fg).lineLimit(1)
+                Text(fs.sub).font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 4)
+            roundBtn(fs.fav ? "heart" : "heartO", on: fs.fav) { m.call("fav") }
+            roundBtn("sliders", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
+            roundBtn("plus") { m.call("newFilm"); m.closeSheet() }
+        }
+        .padding(.horizontal, 4)
+    }
+    private func roundBtn(_ ic: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button { UISelectionFeedbackGenerator().selectionChanged(); act() } label: {
+            PixelIcon(ic, px: 2, color: on ? QC.amber : NcC.icon)
+                .shadow(color: on ? QC.amber.opacity(0.6) : .clear, radius: 4)
+                .frame(width: 40, height: 40).contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    if dot { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(8) }
+                }
+        }
+        .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 13, style: .continuous), interactive: true)
+    }
+
+    private func carousel(_ fs: NcFilmSheet) -> some View {
+        let W = UIScreen.main.bounds.width - 32
+        let cur = sel ?? fs.code
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 4) {
+                ForEach(fs.films, id: \.c) { f in
+                    let on = f.c == cur
+                    VStack(spacing: 7) {
+                        NcCass(colors: f.fc.map { Color(hex: $0) }, w: 42, h: 30)
+                            .overlay(alignment: .topTrailing) {
+                                if f.v2 {
+                                    Text("V2").font(QFont.pixel(7)).foregroundStyle(NcC.ink).padding(.horizontal, 2)
+                                        .background(Rectangle().fill(QC.amber)).offset(x: 5, y: -5)
+                                }
+                            }
+                        HStack(spacing: 3) {
+                            if f.fav { PixelIcon("heart", px: 1, color: QC.amber) }
+                            Text(f.c).font(QFont.pixel(10)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1).fixedSize()
+                        }
+                    }
+                    .frame(width: iw, height: 84)
+                    .scaleEffect(on ? 1.16 : 0.9)
+                    .opacity(on ? 1 : 0.55)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.8), value: on)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if on { tune.toggle(); live = [:] }
+                        else { userAt = Date(); withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { sel = f.c } }
+                    }
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in if f.own { m.call("fact", f.c) } })
+                    .id(f.c)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .contentMargins(.horizontal, max(0, (W - iw) / 2), for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $sel, anchor: .center)
+        .frame(height: 96)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        .onAppear { sel = fs.code }
+        .onChange(of: sel) { _, v in
+            guard let v, v != m.fs.code else { return }
+            userAt = Date()
+            UISelectionFeedbackGenerator().selectionChanged()
+            m.call("setFilm", v)
+        }
+        .onChange(of: fs.code) { _, c in
+            // film změněný jinde (boční tlačítko); během vlastního posouvání starší stav z webu ignorovat
+            if sel != c, Date().timeIntervalSince(userAt) > 0.9 { withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { sel = c } }
+            live = [:]
+        }
+    }
+
+    private func rowText(_ r: NcTRow, _ v: Double) -> String {
+        let i = Int(v.rounded())
+        if r.n { return (i > 0 ? "+" : i < 0 ? "−" : "") + String(format: "%.1f", abs(Double(i)) / 10) }
+        return "\(i)"
+    }
+    private func tunePanel(_ fs: NcFilmSheet) -> some View {
+        let H = UIScreen.main.bounds.height
+        return ScrollView {
+            VStack(spacing: 6) {
+                ForEach(fs.segs, id: \.k) { sg in
+                    HStack(spacing: 12) {
+                        Text(sg.l).font(QFont.text(13)).foregroundStyle(QC.mute).frame(width: 96, alignment: .leading).lineLimit(1)
+                        NcSeg(items: sg.b, h: 28) { i in m.call("tuneSeg", sg.k, sg.b[i].v) }
+                    }
+                }
+                ForEach(fs.rows, id: \.k) { r in
+                    QRangeRow(label: r.l, value: live[r.k] ?? r.v, min: r.a, max: r.b, def: r.d, text: { rowText(r, $0) },
+                              set: { v in
+                                  let iv = Double(Int(v.rounded()))
+                                  if live[r.k] != iv { live[r.k] = iv; m.call("tune", r.k, Int(iv)) }
+                              },
+                              end: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { live[r.k] = nil } })
+                }
+                Button { UISelectionFeedbackGenerator().selectionChanged(); live = [:]; m.call("tuneDef") } label: {
+                    Text("Výchozí").font(QFont.text(13, .semibold)).foregroundStyle(fs.set ? QC.fg : QC.mute)
+                        .padding(.horizontal, 22).frame(height: 36).contentShape(Capsule())
+                }
+                .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true).padding(.top, 6)
+                .disabled(!fs.set)
+            }
+            .padding(.horizontal, 4)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: min(360, H * 0.4))
+    }
+}
+
+struct NcMenuPanel: View {
+    @ObservedObject var m: NcModel
+    var body: some View {
+        NcPanel(m: m) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(m.menu, id: \.k) { it in
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        m.call("menuK", it.k)
+                        m.closeSheet()
+                    } label: {
+                        VStack(spacing: 9) {
+                            PixelIcon(it.ic, px: 2, color: NcC.icon)
+                            Text(it.l).font(QFont.text(12)).foregroundStyle(QC.fg).lineLimit(2).multilineTextAlignment(.center)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 84).contentShape(Rectangle())
+                    }
+                    .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+                }
+            }
+            .padding(.top, 4)
+        }
     }
 }

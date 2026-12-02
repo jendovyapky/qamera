@@ -49,8 +49,30 @@ const { chromium } = require('playwright-core');
   const tm = await p.evaluate(() => window.__msgs.find(m => m.toast));
   chk(tm && tm.toast.t === 'Ahoj' && tm.toast.a === 'Vrátit', 'toast jde do appky');
   await p.evaluate(() => __qNc('toast')); chk(await p.evaluate(() => window.__done) === 1, 'akce toastu');
-  // okno filmu → nativní vrstva pryč, webové ovládání zpět
-  await p.evaluate(() => { window.__msgs = []; __qNc('film'); }); await p.waitForTimeout(200);
+  // nativní okno filmu: data, výběr filmu, push/pull, nastavení
+  await p.evaluate(() => __qNc('film')); await p.waitForTimeout(150); s = await last();
+  chk(s.v === true && s.sh === 'film' && s.fs && s.fs.films.length > 3 && s.fs.rows.length >= 8 && s.fs.pp.length === 5, 'nativní okno filmu: ' + (s.fs && s.fs.films.length) + ' filmů, ' + (s.fs && s.fs.rows.length) + ' řádků, segmenty ' + (s.fs && s.fs.segs.map(x => x.k).join(',')));
+  chk(!(await p.evaluate(() => $('#filmSheet')._open)), 'webové okno filmu se neotevřelo');
+  const other = s.fs.films.find(x => x.c !== s.film).c; await p.evaluate(c => __qNc('setFilm', c), other); await p.waitForTimeout(150); s = await last();
+  chk(s.film === other && s.fs.code === other, 'výběr filmu ' + other);
+  await p.evaluate(() => __qNc('pp', 2)); await p.waitForTimeout(150); s = await last();
+  chk(s.fs.pp.find(x => x.k === 2).on && /ISO/.test(s.fs.iso) && s.push, 'push +2 ' + s.fs.iso + ' ' + s.push);
+  await p.evaluate(() => __qNc('pp', 0));
+  await p.evaluate(() => __qNc('tune', 'grain', 140)); await p.waitForTimeout(150); s = await last();
+  chk(s.fs.set && s.fs.rows.find(r => r.k === 'grain').v === 140, 'nastavení: grain 140, film má vlastní');
+  if (s.fs.segs.some(x => x.k === 'lf')) { const lf = s.fs.segs.find(x => x.k === 'lf').b[1].v; await p.evaluate(v => __qNc('tuneSeg', 'lf', v), lf); await p.waitForTimeout(150); s = await last();
+    chk(s.fs.segs.find(x => x.k === 'lf').cur === lf, 'filtr ' + lf); }
+  await p.evaluate(() => __qNc('tuneDef')); await p.waitForTimeout(150); s = await last(); chk(!s.fs.set, 'Výchozí smaže nastavení');
+  await p.evaluate(() => __qNc('sheet', '')); await p.waitForTimeout(150); s = await last(); chk(s.sh === '' && !s.fs, 'zavření okna');
+  await p.evaluate(() => __qNc('menu')); await p.waitForTimeout(150); s = await last();
+  chk(s.sh === 'menu' && s.menu.length >= 8 && s.menu.every(x => x.ic), 'menu: ' + s.menu.map(x => x.k).join(','));
+  await p.evaluate(() => __qNc('menuK', 'sun')); await p.waitForTimeout(600); s = await last();
+  chk(await p.evaluate(() => NCUI.sheet === ''), 'menu → Světlo dnes');
+  console.log('po Světle:', await p.evaluate(() => ({ open: [...document.querySelectorAll('.sheet')].filter(e => e._open).map(e => e.id), scrim: $('#scrim').className })));
+  await p.evaluate(() => { [...document.querySelectorAll('.sheet')].filter(e => e._open).forEach(x => sheet(x, false)); if (typeof closeActs === 'function') try { closeActs(); } catch {} }); await p.waitForTimeout(700);
+  console.log('zavřeno:', await p.evaluate(() => ({ want: ncWant(), scrim: $('#scrim').className })));
+  // okno filmu webu (mimo appku) → nativní vrstva pryč, webové ovládání zpět
+  await p.evaluate(() => { window.__msgs = []; sheet($('#filmSheet'), true); }); await p.waitForTimeout(200);
   const hid = await p.evaluate(() => ({ off: window.__msgs.some(m => m.s && m.s.v === false), c: document.documentElement.classList.contains('ncui') }));
   chk(hid.off && !hid.c, 'okno filmu: nativní vrstva schovaná');
   await p.screenshot({ path: 'ncui_sheet.png' });
