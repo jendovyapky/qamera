@@ -54,7 +54,7 @@ const ROOT = path.join(__dirname, '..', '..');
   const js = JSON.stringify(r.data);
   fs.writeFileSync(path.join(ROOT, 'ios/Sources/FilmData.swift'),
     '// Vygenerováno z webu (tools/pw/genfilm.js) – filmy, typy zrna, formáty, filtry a výchozí úpravy. Ručně neupravovat.\n' +
-    'enum FilmData {\n    static let json = #"' + js + '"#\n}\n');
+    'enum FilmData {\n    static let json = ##"' + js + '"##\n}\n');
   fs.mkdirSync(path.join(ROOT, 'ios/Tests'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/unicases.json'), JSON.stringify(r.cases));
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/camcases.json'), JSON.stringify(r.camcases));
