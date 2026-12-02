@@ -26,7 +26,7 @@ const { chromium } = require('playwright-core');
   chk(/PRORAW 48 8064×6048 → 3:4 4536×6048 · galerie 4096/.test(st), 'P48 info');
   await p.click('#popQ button[data-q="raw"]'); await p.waitForTimeout(200);
   // spoušť RAW → zpráva mostu
-  await p.mouse.click(195, 500);
+  await p.evaluate(() => $('#toolsBtn').click());
   await p.evaluate(() => { window.__msgs = []; try { captureNativeRaw && captureNativeRaw(); } catch (e) { window.__e = String(e); } });
   await p.waitForTimeout(500);
   const rm = await p.evaluate(() => (window.__msgs.find(m => m.kind === 'raw') || null));
@@ -39,8 +39,8 @@ const { chromium } = require('playwright-core');
   console.log('KLIP', JSON.stringify(st));
   chk(st.qh && !st.k4 && /VIDEO 3840×2160 → KLIP 1080×1920/.test(st.info), 'KLIP 1080');
   await p.evaluate(() => $('#t4k').click()); await p.waitForTimeout(200);
-  st = await p.evaluate(() => ({ info: $('#qInfo').textContent, k4t: $('#t4k em').textContent }));
-  chk(/KLIP 2160×3840/.test(st.info) && st.k4t === '4K', 'KLIP 4K ' + st.info);
+  st = await p.evaluate(() => ({ info: $('#qInfo').textContent, k4t: $('#t4k em').textContent, og: ogEff() + '/' + S.og + '/' + camMode() }));
+  chk(/KLIP 2160×3840/.test(st.info) && st.k4t === '4K', 'KLIP 4K ' + st.info + ' ' + st.k4t + ' og=' + st.og);
   await p.screenshot({ path: out + '_klip.png' });
   // open gate zapnout → 4K neplatí
   await p.evaluate(() => { S.og = true; NCAM.info = Object.assign(NCAM.info, { fw: 1920, fh: 1440, og: true }); updPop(); });
