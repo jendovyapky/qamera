@@ -78,6 +78,8 @@ using namespace metal;
 #define uMK float4(U[127], U[128], U[129], U[130])
 #define uMB float4(U[131], U[132], U[133], U[134])
 #define uMD float4(U[135], U[136], U[137], U[138])
+#define uMH float4(U[139], U[140], U[141], U[142])
+#define uMW float4(U[143], U[144], U[145], U[146])
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -184,8 +186,14 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     lin *= float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22);
     /* masky (jen nativní editor): lokální expozice / teplota / sytost / kontrast na světle scény před filmem – jako upravit scénu před focením.
        R = předmět, G = obloha, B = pozadí (1 − předmět + štětec); masky se sčítají (jako Lightroom) */
-    if (uMk > 0.5) { float4 mk = mkT.sample(SM, uv); float ws = mk.r, wk = mk.g, wb = mk.b;
-        float4 a = uMS * ws + uMK * wk + uMB * wb + uMD * mdT.sample(SM, uv).r; /* hloubka = vlastní textura (blízko = 1) */
+    if (uMk > 0.5) { float4 mk = mkT.sample(SM, uv); float ws = mk.r, wk = mk.g, wb = mk.b, wd = mdT.sample(SM, uv).r;
+        float4 a = uMS * ws + uMK * wk + uMB * wb + uMD * wd; /* hloubka = vlastní textura (blízko = 1) */
+        float4 mw4 = float4(ws, wk, wb, wd); float mh = dot(uMH, mw4), msd = dot(uMW, mw4);
+        if (mh != 0.0 || msd != 0.0) { /* světla / stíny v masce: jako shTone, váha z jasu okolí */
+            float3 bc = pow(max(tex.sample(SM, uv, level(max(0.0, log2(tsz0.y * 0.012)))).rgb, float3(0.0)), float3(2.2));
+            if (uFV > 1.5) bc = unShoulder(bc);
+            float lg = mix(log2(max(luma(lin), 1e-5) / 0.18), log2(max(luma(bc * exp2(uExp)), 1e-5) / 0.18), 0.7);
+            lin *= exp2(msd * (1.0 - ss(-4.5, 0.3, lg)) * 1.6 + mh * ss(0.0, 3.2, lg) * 1.8); }
         lin *= exp2(a.x) * float3(1.0 + a.y * 0.22, 1.0, 1.0 - a.y * 0.22);
         float ml = luma(lin); lin = max(float3(ml) + (lin - float3(ml)) * (1.0 + a.z), float3(0.0));
         if (a.w != 0.0) { float pv = 0.18 * exp2(uExp); lin = pv * pow(max(lin, float3(1e-6)) / pv, float3(1.0 + a.w * 0.5)); } }

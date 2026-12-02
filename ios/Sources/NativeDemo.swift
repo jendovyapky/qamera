@@ -168,9 +168,10 @@ final class DemoModel: ObservableObject {
     let aspect: CGFloat
     @Published var P: [String: Any]
     private static let ud = UserDefaults.standard
-    @Published var tab = DemoModel.ud.object(forKey: "demo.tab") as? Int ?? 0 { didSet { Self.ud.set(tab, forKey: "demo.tab"); if tab == 1, oldValue != 1, adv == "mask" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.flashMask() } } } }   // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
+    @Published var tab = DemoModel.ud.object(forKey: "demo.tab") as? Int ?? 0 { didSet { Self.ud.set(tab, forKey: "demo.tab"); if tab == 1, oldValue != 1, adv == "mask" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.flashMask() } }
+        if tab != 1, oldValue == 1 { hideMask() } } }   // 0 filmy, 1 úpravy, 2 ořez, 3 efekty
     @Published var param = DemoModel.ud.string(forKey: "demo.param") ?? "exp" { didSet { Self.ud.set(param, forKey: "demo.param"); lastChip = param } }
-    @Published var adv: String? { didSet { if let a = adv { lastChip = a } } }       // "curve" / "hsl" / "grade"
+    @Published var adv: String? { didSet { if let a = adv { lastChip = a }; if adv != "mask", oldValue == "mask" { hideMask() } } }       // "curve" / "hsl" / "grade"
     @Published var curveCh = DemoModel.ud.string(forKey: "demo.curveCh") ?? "rgb" { didSet { Self.ud.set(curveCh, forKey: "demo.curveCh") } }
     @Published var hslSel = DemoModel.ud.object(forKey: "demo.hslSel") as? Int ?? 0 { didSet { Self.ud.set(hslSel, forKey: "demo.hslSel") } }
     /// naposledy použitý čip v Úpravách (parametr nebo křivka / hsl / grade) – po návratu z Advanced se na něj řada čipů posune
@@ -273,16 +274,19 @@ final class DemoModel: ObservableObject {
     func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a
         if k == "edge" || k == "inv" || k == "cut" { syncStrokes() }; render() }
     /// maska Hloubka: hloubka 0 (dál) … 1 (blíž), hranice „cut“ −1…1 (+ = dál, maska zabere víc)
-    var depthMap: [Float]?
+    var depthMap: [Float]? { didSet { depthSorted = depthMap?.sorted() ?? [] } }
+    private var depthSorted: [Float] = []
+    private func dq(_ p: Double) -> Float { let n = depthSorted.count; guard n > 0 else { return 0.5 }; return depthSorted[max(0, min(n - 1, Int(p * Double(n))))] }
     var depthImage: CIImage?   // šedá maska podle hloubky (vlastní textura v shaderu)
     private var lastCut: Double?
     private func depthBase(_ w: Int, _ h: Int) -> CGContext? {
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
               let p = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         guard let d = depthMap, d.count == w * h else { memset(p, 0, w * h); return c }
-        let t = Float(0.5 - 0.42 * maskVal("depth", "cut")), s: Float = 0.07
+        // hranice = podíl fotky: cut −1 … +1 → maska zabere 3 … 97 % pixelů (nejbližších), přechod podle rozložení hloubky kolem hranice
+        let p = 1 - (0.5 + 0.47 * maskVal("depth", "cut")), t = dq(p), s = max(0.012, min(0.08, (dq(p + 0.04) - dq(p - 0.04)) / 2))
         for y in 0..<h { for x in 0..<w {
-            let v = max(0, min(1, (d[y * w + x] - (t - s)) / (2 * s))), e = v * v * (3 - 2 * v)
+            let v = max(0, min(1, (d[y * w + x] - (t - s)) / (2 * s))), e = v * v * (3 - 2 * v)  // blízko = 1
             p[y * w + x] = UInt8((e * 255).rounded())
         } }
         return c
@@ -415,10 +419,17 @@ final class DemoModel: ObservableObject {
         guard let cg = bctx.createCGImage(im, from: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) else { return }
         if keep { maskOverlay = UIImage(cgImage: cg); return }
         withAnimation(.easeOut(duration: 0.15)) { maskOverlay = UIImage(cgImage: cg) }
+        if tab == 1 && adv == "mask" { return }   // v maskách zůstane, schová ho až úprava (hideMask)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
             guard let self, g == self.overlayGen else { return }
             withAnimation(.easeOut(duration: 0.5)) { self.maskOverlay = nil }
         }
+    }
+
+    func hideMask() {
+        overlayGen += 1
+        guard maskOverlay != nil else { return }
+        withAnimation(.easeOut(duration: 0.35)) { maskOverlay = nil }
     }
 
     // MARK: před podle sekce (podržení fotky: jen to, co se v aktuální sekci upravuje, vrátí na výchozí)
@@ -520,8 +531,9 @@ final class DemoModel: ObservableObject {
         fut = []; last = P
         scheduleThumbs(); refreshBefore()
     }
-    func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs(); refreshBefore() }
-    func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs(); refreshBefore() }
+    func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs(); refreshBefore(); afterHist() }
+    func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs(); refreshBefore(); afterHist() }
+    private func afterHist() { if tab == 1 && adv == "mask" { flashMask() } else { syncStrokes() } }
     /// reset jen aktuální sekce (jako web), vratné přes Zpět
     func resetSection() {
         let what: String
@@ -890,10 +902,6 @@ struct DemoView: View {
                     .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).allowsHitTesting(false)
                     .transition(.opacity)
             }
-            Button { model.openFull() } label: { PixelIcon("expand", px: 1.5, color: QC.fg).frame(width: 38, height: 38).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
-                .padding(10)
         }
         .aspectRatio(model.cropAR, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -901,12 +909,22 @@ struct DemoView: View {
         .overlay { if model.tab == 2 { CropGestureLayer(model: model) } }
         .overlay { if model.tab == 1 && model.adv == "mask" && model.brush != nil { BrushLayer(model: model) } }
         .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 12, pressing: { p in
+            if p, model.tab == 1 && model.adv == "mask" && model.brush != nil { return }   // při štětci žádné před
             let on = model.before || model.beforeP != nil
             if p != on { UIImpactFeedbackGenerator(style: p ? .light : .soft).impactOccurred() }
             if p, let sb = model.sectionBefore() { model.beforeLabel = sb.1; withAnimation(.easeOut(duration: 0.1)) { model.beforeP = sb.0 }; return }
             if !p, model.beforeP != nil { withAnimation(.easeOut(duration: 0.1)) { model.beforeP = nil }; return }
             withAnimation(.easeOut(duration: 0.1)) { model.before = p }
         }, perform: {})
+        // tlačítko celá obrazovka až nad gesty fotky (štětec ani před/po ho nechytí), kolem něj mrtvá zóna
+        .overlay(alignment: .topTrailing) {
+            Button { model.openFull() } label: {
+                PixelIcon("expand", px: 1.5, color: QC.fg).frame(width: 38, height: 38)
+                    .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
+                    .padding(10).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -915,7 +933,7 @@ struct DemoView: View {
         switch model.tab {
         case 0: return 186
         case 2: return 156
-        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 350 : 316) : model.adv != nil ? 214 : 156
+        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 422 : 388) : model.adv != nil ? 214 : 156
         default: return 70
         }
     }
@@ -1025,7 +1043,7 @@ struct DemoView: View {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
                             tick.selectionChanged()
                         }
-                        .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
+                        .onLongPressGesture(minimumDuration: 0.07, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
                                             perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
                     }
                 }
@@ -1298,7 +1316,7 @@ struct AdvPanel: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         if kind == "curve" { model.setCurve([[0, 0], [1, 1]]) }
                         else if kind == "hsl" { for j in 0..<3 { model.setHsl(model.hslSel, j, 0) } }
-                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con", "edge", "inv", "cut"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
+                        else if kind == "mask" { for k in ["exp", "hil", "shad", "temp", "sat", "con", "edge", "inv", "cut"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
                         else { for k in ["sh", "mid", "hi"] { model.setGrade(k, [0, 0]) } }
                     }
                     model.commit()
@@ -1318,7 +1336,7 @@ struct AdvPanel: View {
             Spacer(minLength: 0)
         }
     }
-    static let maskRows: [(String, String, Double)] = [("exp", "Expozice", 2), ("temp", "Teplota", 1), ("sat", "Sytost", 1), ("con", "Kontrast", 1)]
+    static let maskRows: [(String, String, Double)] = [("exp", "Expozice", 2), ("hil", "Světla", 1), ("shad", "Stíny", 1), ("temp", "Teplota", 1), ("sat", "Sytost", 1), ("con", "Kontrast", 1)]
     static func maskText(_ k: String, _ v: Double) -> String {
         if k == "exp" { return (v > 0.004 ? "+" : v < -0.004 ? "−" : "") + String(format: "%.2f", abs(v)).replacingOccurrences(of: ".", with: ",") }
         let i = Int((v * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0"
@@ -1345,13 +1363,13 @@ struct AdvPanel: View {
             }
             QRangeRow(label: "Okraj", value: model.maskVal(model.maskSel, "edge"), min: -1, max: 1, def: 0,
                       text: { let i = Int(($0 * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0" },
-                      set: { model.setMask(model.maskSel, "edge", $0) }, end: { model.commit(); model.flashMask() })
+                      set: { model.setMask(model.maskSel, "edge", $0); model.flashMask(keep: true) }, end: { model.commit(); model.flashMask() })
                 .padding(.horizontal, 16)
             ForEach(Self.maskRows, id: \.0) { row in
                 let k = row.0
                 QRangeRow(label: row.1, value: model.maskVal(model.maskSel, k), min: -row.2, max: row.2, def: 0,
                           text: { Self.maskText(k, $0) },
-                          set: { model.setMask(model.maskSel, k, $0) }, end: { model.commit() })
+                          set: { model.setMask(model.maskSel, k, $0); model.hideMask() }, end: { model.commit() })
             }
             .padding(.horizontal, 16)
         }
@@ -1605,6 +1623,7 @@ struct FullView: View {
 
 /// štětec masky: tah po fotce přidá / ubere (měkký okraj), kroužek ukazuje velikost
 struct BrushLayer: View {
+    static let lift: CGFloat = 64
     @ObservedObject var model: DemoModel
     @State private var pt: CGPoint?
     var body: some View {
@@ -1612,14 +1631,19 @@ struct BrushLayer: View {
             let rv = model.brushSize * g.size.width
             ZStack {
                 Color.clear.contentShape(Rectangle())
-                if let p = pt {
+                if let f = pt {
+                    // kreslí se kousek nad prstem (prst nezakryje, kam se kreslí); od prstu vede čárka ke kroužku
+                    let p = CGPoint(x: f.x, y: f.y - Self.lift)
+                    Path { q in q.move(to: CGPoint(x: f.x, y: f.y - 6)); q.addLine(to: CGPoint(x: p.x, y: p.y + rv)) }
+                        .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1.2, lineCap: .round)).allowsHitTesting(false)
+                    Circle().fill(Color.white.opacity(0.85)).frame(width: 5, height: 5).position(x: f.x, y: f.y - 6).allowsHitTesting(false)
                     Circle().strokeBorder(Color.white.opacity(0.9), lineWidth: 1.2).background(Circle().fill(Color.white.opacity(model.brush == 1 ? 0.1 : 0.02)))
                         .frame(width: rv * 2, height: rv * 2).position(p).allowsHitTesting(false)
                 }
             }
             .gesture(DragGesture(minimumDistance: 0).onChanged { d in
                 pt = d.location
-                model.brushAt(Double(d.location.x / max(1, g.size.width)), Double(d.location.y / max(1, g.size.height)))
+                model.brushAt(Double(d.location.x / max(1, g.size.width)), Double((d.location.y - Self.lift) / max(1, g.size.height)))
             }.onEnded { _ in pt = nil; model.brushEnd() })
         }
     }
