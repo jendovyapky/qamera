@@ -1,7 +1,7 @@
 import Foundation
 
 // Porovná FilmParams.uniforms (Swift) s hodnotami z webu (unicases.json, tools/pw/genfilm.js).
-//   swiftc ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Tests/main.swift -o unitest && ./unitest ios/Tests/unicases.json .
+//   swiftc ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Sources/CamParams.swift ios/Tests/main.swift -o unitest && ./unitest ios/Tests/unicases.json . ios/Tests/camcases.json
 let args = CommandLine.arguments
 let casesPath = args.count > 1 ? args[1] : "ios/Tests/unicases.json"
 let repo = args.count > 2 ? args[2] : "."
@@ -42,4 +42,37 @@ for (i, c) in cases.enumerated() {
     if !msgs.isEmpty { bad += 1; print("✗ #\(i) \(film) \(w)×\(h): " + msgs.prefix(8).joined(separator: "; ")) }
 }
 print("případy \(cases.count), chybné \(bad), největší relativní rozdíl \(worst)")
-exit(bad == 0 ? 0 : 1)
+
+// nastavení foťáku (CamParams.camParams / liveP) × web camParams / liveP (camcases.json)
+func same(_ a: Any?, _ b: Any?) -> Bool {
+    let na = a == nil || a is NSNull, nb = b == nil || b is NSNull
+    if na || nb { return na && nb }
+    if let x = a as? String { return x == (b as? String) }
+    if let x = a as? [String: Any] { guard let y = b as? [String: Any] else { return false }; return Set(x.keys).union(y.keys).allSatisfy { same(x[$0], y[$0]) } }
+    if let x = a as? [Any] { guard let y = b as? [Any], x.count == y.count else { return false }; return zip(x, y).allSatisfy { same($0, $1) } }
+    if let x = FilmParams.num(a), let y = FilmParams.num(b) { return abs(x - y) <= 1e-9 * max(1, abs(x)) }
+    if let x = a as? Bool { return x == (b as? Bool) }
+    return false
+}
+var camBad = 0, camN = 0
+if args.count > 3, let cd = FileManager.default.contents(atPath: args[3]), let cc = (try? JSONSerialization.jsonObject(with: cd)) as? [[String: Any]] {
+    for (i, c) in cc.enumerated() {
+        let st = c["st"] as? [String: Any] ?? [:]
+        var s = CamState()
+        s.film = st["film"] as? String ?? "P400"; s.ev = FilmParams.num(st["ev"]) ?? 0; s.bias = FilmParams.num(st["bias"]) ?? 0; s.eb = FilmParams.num(st["eb"])
+        s.iso = st["iso"] as? String ?? "A"; s.fmt = st["fmt"] as? String ?? "full"
+        s.live = st["live"] as? Bool ?? true; s.nat = st["nat"] as? Bool ?? true; s.nlog = st["nlog"] as? Bool ?? true; s.aplcam = st["aplcam"] as? Bool ?? true
+        s.awb = (st["awb"] as? [Any])?.compactMap { FilmParams.num($0) }; s.recipe = st["recipe"] as? [String: Any]
+        if let x = st["camSet"] as? [String: Any] { s.camSet[s.film] = x }
+        if let x = st["myDef"] as? [String: Any] { s.myDef[s.film] = x }
+        camN += 1
+        let a = CamParams.camParams(s), l = CamParams.liveP(s)
+        var msg: [String] = []
+        for (name, got, exp) in [("cam", a, c["cam"] as? [String: Any] ?? [:]), ("live", l, c["live"] as? [String: Any] ?? [:])] {
+            for k in Set(got.keys).union(exp.keys).sorted() where !same(got[k], exp[k]) { msg.append("\(name).\(k) web \(exp[k] ?? "–") swift \(got[k] ?? "–")") }
+        }
+        if !msg.isEmpty { camBad += 1; print("✗ foťák #\(i) \(s.film): " + msg.prefix(6).joined(separator: "; ")) }
+    }
+    print("foťák případy \(camN), chybné \(camBad), formáty \(CamParams.data.formats.count), filmy \(CamParams.data.meta.count)")
+}
+exit(bad == 0 && camBad == 0 ? 0 : 1)

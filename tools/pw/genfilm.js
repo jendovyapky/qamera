@@ -13,7 +13,25 @@ const ROOT = path.join(__dirname, '..', '..');
     const t0 = performance.now(); while (!(LUTL && LUTL.P400 && LUTL.C200O && LUTD.P400) && performance.now() - t0 < 8000) await new Promise(r => setTimeout(r, 100));
     await ensureScan('frontier'); await ensureScan('noritsu');
     const strip = f => { const o = {}; for (const [k, v] of Object.entries(f)) if (!['desc', 'chem', 'c', 'sub'].includes(k)) o[k] = v; return o; };
-    const data = { films: Object.fromEntries(Object.entries(FILM).map(([k, f]) => [k, strip(f)])), grains: GRAINS, ffmt: FFMT, lfs: LFS, scanOk: [...SCAN_OK], labk: LABK, slides: SLIDES, def: DEF() };
+    const data = { films: Object.fromEntries(Object.entries(FILM).map(([k, f]) => [k, strip(f)])), grains: GRAINS, ffmt: FFMT, lfs: LFS, scanOk: [...SCAN_OK], labk: LABK, slides: SLIDES, def: DEF(),
+      // pro nativní foťák: popisy filmů (pořadí = FILMS), formáty, sada filmů v DEV, ISO, řádky nastavení filmu, tovární hodnoty
+      meta: FILMS.map(f => ({ code: f.code, c: f.c || [], sub: f.sub || '', desc: f.desc || '', chem: f.chem || '' })), formats: FORMATS, fmtOrder: FMT_ORDER, devset: DEVSET,
+      isoStops: ISO_STOPS, frows: FROWS, aplk: APLK };
+    // testovací případy nastavení foťáku (camParams / liveP): stav foťáku → úpravy fotky
+    const ST = [{ film: 'P400' }, { film: 'P800C', ev: 1.3, bias: .7, awb: [3200, 4, 9] }, { film: 'G200', iso: '800' }, { film: 'TX400', iso: '100', fmt: 'half' },
+      { film: 'C200', fmt: '66', camSet: { grain: 1.2, str: .7 } }, { film: 'V3-500T', myDef: { hal: .5, lf: '85' }, iso: '3200', fmt: '67' },
+      { film: 'ULICE', recipe: { exp: .2, sat: .1, film: 'P400', grain: .3 }, myDef: { grain: .9 } }, { film: 'P400', nat: false }, { film: 'P400', live: false, ev: .7 },
+      { film: 'PAN50', nlog: false, ev: -1, bias: -.3, iso: '200' }, { film: 'G200P', ev: 1, bias: .7, eb: .2 }, { film: 'G200P', ev: 1, bias: .7, eb: 9 },
+      { film: 'C200C', fmt: 'tall', camSet: { nexp: -1.5, scan: 'frontier' }, myDef: { str: .8 } }, { film: 'XXX9', live: true }];
+    const keep = { film: S.film, ev: S.ev, iso: S.isoIdx, fmt: S.fmt, rec: S.camRecipe, live: CAM.live, nat: CAM.nat, nlog: CAM.nlog, bias: NCAM.bias, eb: NCAM.eb, awb: NCAM.awb };
+    const camcases = [];
+    for (const st0 of ST) { const st = Object.assign({ ev: 0, bias: 0, iso: 'A', fmt: 'full', live: true, nat: true, nlog: true, awb: null, recipe: null, camSet: null, myDef: null, eb: null, aplcam: APLCAM }, st0);
+      if (!FILM[st.film]) continue;
+      S.film = st.film; S.ev = st.ev; S.isoIdx = ISO_STOPS.indexOf(st.iso); S.fmt = st.fmt; S.camRecipe = st.recipe; CAM.live = st.live; CAM.nat = st.nat; CAM.nlog = st.nlog; NCAM.bias = st.bias; NCAM.eb = st.eb == null ? undefined : st.eb; NCAM.awb = st.awb;
+      const cs0 = CAMSET[st.film], md0 = MYDEF[st.film]; if (st.camSet) CAMSET[st.film] = st.camSet; else delete CAMSET[st.film]; if (st.myDef) MYDEF[st.film] = st.myDef; else delete MYDEF[st.film];
+      camcases.push({ st, cam: JSON.parse(JSON.stringify(camParams())), live: JSON.parse(JSON.stringify(liveP())) });
+      if (cs0) CAMSET[st.film] = cs0; else delete CAMSET[st.film]; if (md0) MYDEF[st.film] = md0; else delete MYDEF[st.film]; }
+    S.film = keep.film; S.ev = keep.ev; S.isoIdx = keep.iso; S.fmt = keep.fmt; S.camRecipe = keep.rec; CAM.live = keep.live; CAM.nat = keep.nat; CAM.nlog = keep.nlog; NCAM.bias = keep.bias; NCAM.eb = keep.eb; NCAM.awb = keep.awb;
     // testovací případy: jako __qDemoUni (hasE false, iso filmu, seed 7)
     const s = mk(800, 600); const g = s.getContext('2d'); g.fillStyle = '#c84'; g.fillRect(0, 0, 800, 600); util.e || utilReset(); util.e.setSource(s);
     const base = DEF(), V = [];
@@ -31,7 +49,7 @@ const ROOT = path.join(__dirname, '..', '..');
     add({ gv: 1 }); add({ tf: .2 }); add({ film: 'IR' }); add({ vflash: .5 }); add({ style: { type: 'dither', pal: ['#000', '#fff'] } }); add({ film: 'XXX' });
     add({ chr: .3, fsoft: .4, glow: 0 }); add({ film: 'BW400', grv: 4 }); add({ film: 'D3200' }); add({ film: 'FOMA', grv: 2 });
     const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; });
-    return { data, cases };
+    return { data, cases, camcases };
   });
   const js = JSON.stringify(r.data);
   fs.writeFileSync(path.join(ROOT, 'ios/Sources/FilmData.swift'),
@@ -39,6 +57,8 @@ const ROOT = path.join(__dirname, '..', '..');
     'enum FilmData {\n    static let json = #"' + js + '"#\n}\n');
   fs.mkdirSync(path.join(ROOT, 'ios/Tests'), { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/unicases.json'), JSON.stringify(r.cases));
+  fs.writeFileSync(path.join(ROOT, 'ios/Tests/camcases.json'), JSON.stringify(r.camcases));
+  console.log('foťák případy', r.camcases.length);
   console.log('filmy', Object.keys(r.data.films).length, 'případy', r.cases.length, 'null', r.cases.filter(x => !x.out).length, errs.length ? errs : 'chyby žádné');
   await b.close();
 })();
