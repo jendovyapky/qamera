@@ -77,6 +77,7 @@ using namespace metal;
 #define uMS float4(U[123], U[124], U[125], U[126])
 #define uMK float4(U[127], U[128], U[129], U[130])
 #define uMB float4(U[131], U[132], U[133], U[134])
+#define uMD float4(U[135], U[136], U[137], U[138])
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -167,7 +168,7 @@ float3 lookOf(float3 s, float2 vUv, constant float* U, texture3d<float> lut, flo
     return clamp(mix(c, f, uStr), float3(0.0), float3(1.0)); }
 
 fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], texture2d<float> tex [[texture(0)]], texture2d<float> curve [[texture(1)]],
-                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]], texture2d<float> mkT [[texture(5)]]) {
+                      texture3d<float> lut [[texture(2)]], texture2d<float> hlT [[texture(3)]], texture2d<float> zbT [[texture(4)]], texture2d<float> mkT [[texture(5)]], texture2d<float> mdT [[texture(6)]]) {
     float2 vUv = in.uv, q = vUv - 0.5;
     float2 uv = q * uCover / uZoom + 0.5;
     float2 tsz0 = float2(tex.get_width(), tex.get_height());
@@ -184,7 +185,7 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     /* masky (jen nativní editor): lokální expozice / teplota / sytost / kontrast na světle scény před filmem – jako upravit scénu před focením.
        R = předmět, G = obloha, B = pozadí (1 − předmět + štětec); masky se sčítají (jako Lightroom) */
     if (uMk > 0.5) { float4 mk = mkT.sample(SM, uv); float ws = mk.r, wk = mk.g, wb = mk.b;
-        float4 a = uMS * ws + uMK * wk + uMB * wb;
+        float4 a = uMS * ws + uMK * wk + uMB * wb + uMD * mdT.sample(SM, uv).r; /* hloubka = vlastní textura (blízko = 1) */
         lin *= exp2(a.x) * float3(1.0 + a.y * 0.22, 1.0, 1.0 - a.y * 0.22);
         float ml = luma(lin); lin = max(float3(ml) + (lin - float3(ml)) * (1.0 + a.z), float3(0.0));
         if (a.w != 0.0) { float pv = 0.18 * exp2(uExp); lin = pv * pow(max(lin, float3(1e-6)) / pv, float3(1.0 + a.w * 0.5)); } }

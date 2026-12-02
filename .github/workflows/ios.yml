@@ -53,6 +53,16 @@ jobs:
           curl -sfL "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
           du -sh "$D"
 
+      - name: AI model hloubky (Apple Depth Anything V2 Small, Apache-2.0)
+        run: |
+          B="https://huggingface.co/apple/coreml-depth-anything-v2-small/resolve/main/DepthAnythingV2SmallF16P8.mlpackage"
+          D=ios/Models/DepthV2.mlpackage
+          mkdir -p "$D/Data/com.apple.CoreML/weights"
+          curl -sfL "$B/Manifest.json" -o "$D/Manifest.json"
+          curl -sfL "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"
+          curl -sfL "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
+          du -sh "$D"
+
       - name: Projekt (XcodeGen)
         run: |
           brew install xcodegen

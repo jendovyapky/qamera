@@ -235,8 +235,8 @@ enum FilmParams {
         // masky lokálních úprav (jen nativní appka): P.mask = { subj | sky | bg: { exp, temp, sat, con } }
         let mk = (P["mask"] as? [String: Any]) ?? [:]
         func mv(_ n: String) -> [Double] { let m = (mk[n] as? [String: Any]) ?? [:]; return ["exp", "temp", "sat", "con"].map { nz(m[$0], 0) } }
-        let ms = mv("subj"), mkv = mv("sky"), mb = mv("bg")
-        u["uMk"] = (ms + mkv + mb).contains { $0 != 0 } ? 1.0 : 0; u["uMS"] = ms; u["uMK"] = mkv; u["uMB"] = mb
+        let ms = mv("subj"), mkv = mv("sky"), mb = mv("bg"), md = mv("depth")
+        u["uMk"] = (ms + mkv + mb + md).contains { $0 != 0 } ? 1.0 : 0; u["uMS"] = ms; u["uMK"] = mkv; u["uMB"] = mb; u["uMD"] = md
         // co Metal neumí → nil (jako shaderUni)
         if ir != 0 || sty || vflash != 0 || tf > 0 || gv < 1.5 { return nil }
         var r: [String: Any] = ["u": u, "curve": curve]

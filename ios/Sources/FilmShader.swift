@@ -87,14 +87,15 @@ final class FilmGPU {
 
 /// Jeden uživatel shaderu (hledáček, vyvolání klipu) – vlastní pomocné textury; volat vždy ze stejné fronty
 final class FilmShader {
-    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4)]
-    static let count = 135
+    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4), ("uMD", 135, 4)]
+    static let count = 139
     static let idx: [String: Int] = Dictionary(uniqueKeysWithValues: table.map { ($0.0, $0.1) })
     let gpu: FilmGPU
     private var src: MTLTexture?
     private var hl: MTLTexture?
     private var zb: MTLTexture?
     private var mk: MTLTexture?
+    private var md2: MTLTexture?
     private let cube: CIFilter
     private var base = [Float](repeating: 0, count: FilmShader.count)
     private var lutT: MTLTexture?
@@ -145,7 +146,7 @@ final class FilmShader {
 
     /// img = snímek kamery (kódy Apple Logu, když log), maxSide = zdroj zmenšit na nejvýš tolik px (hledáček 1280 jako ve webu)
     /// still = fotka (export z DNG): statické zrno a zdroj ve float → mapa světel z inverze ramene až do 0,9995
-    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer, still: Bool = false, expAdj: Float = 0, mask: CIImage? = nil) throws {
+    func encode(_ img: CIImage, log: Bool, mirror: Bool, zoom: Float, time: Float, est: Float? = nil, peak: Float = 0, maxSide: CGFloat, out: MTLTexture, cb: MTLCommandBuffer, still: Bool = false, expAdj: Float = 0, mask: CIImage? = nil, mask2: CIImage? = nil) throws {
         let e = img.extent, k = min(1, maxSide / max(e.width, e.height))
         let W = max(1, Int((e.width * k).rounded())), H = max(1, Int((e.height * k).rounded()))
         var s = img
@@ -177,7 +178,16 @@ final class FilmShader {
                 _ = try gpu.ci.startTask(toRender: z.cropped(to: r), from: r, to: zd, at: .zero); zbT = zt }
         }
         // masky lokálních úprav (R předmět, G obloha) – natáhnout na zdroj, stejná geometrie
-        var mkT: MTLTexture?
+        var mkT: MTLTexture?, mdT: MTLTexture?
+        // maska podle hloubky (šedá, blízko = 1) – vlastní textura, ať Core Image nepremultiplikuje kanály alfou
+        if var m = mask2, m.extent.width > 0, let mi = Self.idx["uMk"], base[mi] > 0.5 {
+            m = m.transformed(by: CGAffineTransform(translationX: -m.extent.minX, y: -m.extent.minY))
+            m = m.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / m.extent.width, y: CGFloat(H) / m.extent.height)).clampedToExtent().cropped(to: r)
+            if mirror { m = m.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: CGFloat(W), ty: 0)) }
+            if gpu.ciFlip { m = m.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(H))) }
+            if let mt = tex(md2, W, H) { md2 = mt; let dd = CIRenderDestination(mtlTexture: mt, commandBuffer: cb); dd.colorSpace = nil
+                _ = try gpu.ci.startTask(toRender: m.cropped(to: r), from: r, to: dd, at: .zero); mdT = mt }
+        }
         if var m = mask, m.extent.width > 0, let mi = Self.idx["uMk"], base[mi] > 0.5 {
             m = m.transformed(by: CGAffineTransform(translationX: -m.extent.minX, y: -m.extent.minY))
             m = m.transformed(by: CGAffineTransform(scaleX: CGFloat(W) / m.extent.width, y: CGFloat(H) / m.extent.height)).clampedToExtent().cropped(to: r)
@@ -196,13 +206,15 @@ final class FilmShader {
         // hlavní shader
         var u = base
         if expAdj != 0, let o = Self.idx["uExp"] { u[o] += expAdj }
-        if mkT == nil, let o = Self.idx["uMk"] { u[o] = 0 } // bez masky žádné lokální úpravy // kamera ještě dojíždí na novou expozici → dorovnat po snímcích
+        if mdT == nil, let o = Self.idx["uMD"] { for j in 0..<4 { u[o + j] = 0 } }
+        if mkT == nil, let o = Self.idx["uMS"] { for j in 0..<12 { u[o + j] = 0 } }
+        if mkT == nil && mdT == nil, let o = Self.idx["uMk"] { u[o] = 0 } // bez masky žádné lokální úpravy // kamera ještě dojíždí na novou expozici → dorovnat po snímcích
         let ow = Float(out.width), oh = Float(out.height), sAR = Float(W) / Float(H), dAR = ow / oh
         func set(_ n: String, _ v: [Float]) { if let o = Self.idx[n] { for (i, x) in v.enumerated() { u[o + i] = x } } }
         set("uZoom", [max(1, zoom)]); set("uTime", [time]); set("uStatic", [still ? 1 : 0]); set("uRes", [ow, oh])
         set("uCover", dAR > sAR ? [1, sAR / dAR] : [dAR / sAR, 1])
         if let est { set("uEst", [est]) }
         set("uPeak", [peak > 0 ? max(1, peak * Float(k)) : 0]) // krok v texelech zdroje = zoom kamery × zmenšení zdroje
-        pass(cb, gpu.filmPS, out, u, [st, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve])
+        pass(cb, gpu.filmPS, out, u, [st, curveT ?? gpu.identCurve, lutT ?? gpu.dummy3D, ht, zbT ?? gpu.identCurve, mkT ?? gpu.identCurve, mdT ?? gpu.identCurve])
     }
 }

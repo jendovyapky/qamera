@@ -215,13 +215,25 @@ final class DemoModel: ObservableObject {
         let f = file
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let t0 = Date()
-            let r = DemoModel.load(f, 1024)?.cgImage.flatMap { LocalMask.build($0) }
+            let cg = DemoModel.load(f, 1024)?.cgImage
+            let r = cg.flatMap { LocalMask.build($0) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 Ladeni.log("masky: \(r?.info ?? "nejdou") \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
                 self.masks = r
                 self.syncStrokes()
                 if self.maskOn { self.render(); self.scheduleThumbs() }
+            }
+            // hloubka (maska Hloubka) až po ostatních – předmět a obloha jsou hned
+            guard let cg, let r else { return }
+            let d = DepthSeg.depth(cg, r.w, r.h)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.depthMap = d
+                self.chans = []; self.maskImage = nil   // kanály postavit znovu i s hloubkou
+                self.syncStrokes()
+                if self.maskOn { self.render(); self.scheduleThumbs() }
+                if self.maskSel == "depth", self.tab == 1, self.adv == "mask" { self.flashMask() }
             }
         }
     }
@@ -255,11 +267,26 @@ final class DemoModel: ObservableObject {
     var curve: [String: [[Double]]] { (P["curve"] as? [String: [[Double]]]) ?? ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]] }
     func setCurve(_ pts: [[Double]]) { var c = curve; c[curveCh] = pts; P["curve"] = c; render() }
 
-    static let maskNames = ["subj": "Předmět", "sky": "Obloha", "bg": "Pozadí"]
+    static let maskNames = ["subj": "Předmět", "sky": "Obloha", "bg": "Pozadí", "depth": "Hloubka"]
     var mask: [String: [String: Double]] { (P["mask"] as? [String: [String: Double]]) ?? [:] }
     func maskVal(_ m: String, _ k: String) -> Double { mask[m]?[k] ?? 0 }
     func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a
-        if k == "edge" || k == "inv" { syncStrokes() }; render() }
+        if k == "edge" || k == "inv" || k == "cut" { syncStrokes() }; render() }
+    /// maska Hloubka: hloubka 0 (dál) … 1 (blíž), hranice „cut“ −1…1 (+ = dál, maska zabere víc)
+    var depthMap: [Float]?
+    var depthImage: CIImage?   // šedá maska podle hloubky (vlastní textura v shaderu)
+    private var lastCut: Double?
+    private func depthBase(_ w: Int, _ h: Int) -> CGContext? {
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let p = c.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        guard let d = depthMap, d.count == w * h else { memset(p, 0, w * h); return c }
+        let t = Float(0.5 - 0.42 * maskVal("depth", "cut")), s: Float = 0.07
+        for y in 0..<h { for x in 0..<w {
+            let v = max(0, min(1, (d[y * w + x] - (t - s)) / (2 * s))), e = v * v * (3 - 2 * v)
+            p[y * w + x] = UInt8((e * 255).rounded())
+        } }
+        return c
+    }
     /// tvar masky: okraj −1…1 (zúžit / rozšířit, max 4 % delší strany, měkký přechod) a obrácení
     private var shapeKey = ""
     private let mctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
@@ -282,21 +309,23 @@ final class DemoModel: ObservableObject {
     }
     var maskOn: Bool { mask.values.contains { $0.values.contains { $0 != 0 } } }
     func maskChanged(_ m: String) -> Bool { (mask[m] ?? [:]).values.contains { $0 != 0 } || !(strokes[m] ?? []).isEmpty }
-    func maskFound(_ m: String) -> Bool { guard let r = masks else { return false }; return m == "sky" ? r.skyA > 0 : r.subjA > 0.003 }
+    func maskFound(_ m: String) -> Bool { guard let r = masks else { return false }; return m == "depth" ? depthMap != nil : m == "sky" ? r.skyA > 0 : r.subjA > 0.003 }
+    func mask2For(_ w: Double, _ h: Double) -> CIImage? { depthImage.map { CropMath.apply($0, crop, w, h) } }
     /// maska v ořezu (jako zdroj) pro shader
     func maskFor(_ w: Double, _ h: Double) -> CIImage? { maskImage.map { CropMath.apply($0, crop, w, h) } }
 
     // MARK: štětec (tahy v P.mstroke = { subj|sky|bg: [[x, y, r, přidat]] }, x / y 0–1 na fotce shora, r = podíl delší strany)
-    static let maskKeys = ["subj", "sky", "bg"]
+    static let maskKeys = ["subj", "sky", "bg", "depth"]
     var maskImage: CIImage?   // R předmět, G obloha, B pozadí (jen pro kreslení, ne pro SwiftUI)
     @Published var brush: Int?             // 1 přidat, 0 ubrat, nil = štětec vypnutý
     @Published var brushSize = DemoModel.ud.object(forKey: "demo.brush") as? Double ?? 0.08 { didSet { Self.ud.set(brushSize, forKey: "demo.brush") } }   // podíl šířky fotky na obrazovce
-    private var chans: [CGContext] = [], chanImg: [CIImage?] = [nil, nil, nil], drawn: [String: [[Double]]] = [:]
+    private var chans: [CGContext] = [], chanImg: [CIImage?] = [nil, nil, nil, nil], drawn: [String: [[Double]]] = [:]
     private var lastDab: (Double, Double)?, lastOverlay = Date.distantPast
     var strokes: [String: [[Double]]] { (P["mstroke"] as? [String: [[Double]]]) ?? [:] }
     func clearStrokes(_ m: String) { var a = strokes; a[m] = nil; P["mstroke"] = a; render() }
     private func chanBase(_ i: Int, _ r: LocalMask.Result) -> CGContext? {
         guard let c = CGContext(data: nil, width: r.w, height: r.h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        if i == 3 { return depthBase(r.w, r.h) }
         let rc = CGRect(x: 0, y: 0, width: r.w, height: r.h)
         c.draw(i == 1 ? r.sky : r.subj, in: rc)
         if i == 2 { c.setBlendMode(.difference); c.setFillColor(gray: 1, alpha: 1); c.fill(rc); c.setBlendMode(.normal) } // pozadí = 1 − předmět
@@ -311,9 +340,13 @@ final class DemoModel: ObservableObject {
     /// kanály masek podle tahů v P (přidané tahy se jen dokreslí, po Zpět / resetu se kanál postaví znovu)
     func syncStrokes() {
         guard let r = masks else { return }
-        if chans.count != 3 { chans = (0..<3).compactMap { chanBase($0, r) }; drawn = [:]; chanImg = [nil, nil, nil]; guard chans.count == 3 else { return } }
+        if chans.count != 4 { chans = (0..<4).compactMap { chanBase($0, r) }; drawn = [:]; chanImg = [nil, nil, nil, nil]; lastCut = maskVal("depth", "cut"); guard chans.count == 4 else { return } }
         let st = strokes
         var changed = maskImage == nil
+        if lastCut != maskVal("depth", "cut") { // nová hranice hloubky → kanál znovu (tahy se dokreslí)
+            lastCut = maskVal("depth", "cut")
+            if let c = chanBase(3, r) { chans[3] = c; drawn["depth"] = []; chanImg[3] = nil }
+        }
         for (i, m) in Self.maskKeys.enumerated() {
             let a = st[m] ?? [], d = drawn[m] ?? []
             if a.count >= d.count && Array(a.prefix(d.count)) == d {
@@ -326,7 +359,7 @@ final class DemoModel: ObservableObject {
             drawn[m] = a; changed = true
             chanImg[i] = chans[i].makeImage().map { CIImage(cgImage: $0) }
         }
-        let sk = Self.maskKeys.map { "\(maskVal($0, "edge"))/\(maskVal($0, "inv"))" }.joined(separator: ",")
+        let sk = Self.maskKeys.map { "\(maskVal($0, "edge"))/\(maskVal($0, "inv"))" }.joined(separator: ",") + "/\(maskVal("depth", "cut"))"
         if sk != shapeKey { shapeKey = sk; changed = true }
         guard changed else { return }
         // R předmět, G obloha, B pozadí, alfa 1 – skládá se po bajtech (Core Image by kanály s alfou 0 vynuloval)
@@ -344,6 +377,7 @@ final class DemoModel: ObservableObject {
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: pr, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
         maskImage = CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
+        depthImage = depthMap == nil ? nil : shaped(3, chans[3]).makeImage().map { CIImage(cgImage: $0, options: [.colorSpace: NSNull()]) }
     }
     /// tah štětcem: u, v = poloha na fotce v editoru (0–1, shora)
     func brushAt(_ u: Double, _ v: Double) {
@@ -369,10 +403,11 @@ final class DemoModel: ObservableObject {
     /// náhled vybrané masky červeně přes fotku (na chvíli po výběru, při štětci stále)
     func flashMask(keep: Bool = false) {
         syncStrokes()
-        guard let mi = maskImage, let src = source else { return }
+        let si = Self.maskKeys.firstIndex(of: maskSel) ?? 0
+        guard let mi = si == 3 ? depthImage : maskImage, let src = source else { return }
         overlayGen += 1; let g = overlayGen
         let (w, h) = outSize(Int(src.extent.width), Int(src.extent.height), keep ? 600 : 900)
-        let i = Self.maskKeys.firstIndex(of: maskSel) ?? 0
+        let i = si == 3 ? 0 : si
         func row(_ k: CGFloat) -> CIVector { CIVector(x: i == 0 ? k : 0, y: i == 1 ? k : 0, z: i == 2 ? k : 0, w: 0) }
         let col = mi.applyingFilter("CIColorMatrix", parameters: ["inputRVector": row(0.55), "inputGVector": row(0.14), "inputBVector": row(0.11), "inputAVector": row(0.55),
                                                                  "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
@@ -537,7 +572,7 @@ final class DemoModel: ObservableObject {
         var p = beforeP ?? P; if let f = peek { p["film"] = f }
         if let m = Self.swiftUni(p, Int(sz.width), Int(sz.height)) { // hodnoty shaderu ve Swiftu (bez webu)
             logMask(m)
-            canvas.draw(m, crop: crop, mask: maskImage); busy = false
+            canvas.draw(m, crop: crop, mask: maskImage, mask2: depthImage); busy = false
             checkWeb(p, m, Int(sz.width), Int(sz.height))
             if dirty { dirty = false; render() }
             return
@@ -546,7 +581,7 @@ final class DemoModel: ObservableObject {
         guard let uni else { busy = false; Ladeni.log("ukázka editoru: tohle nastavení Swift neumí a web není"); return }
         uni(Self.json(p), Int(sz.width), Int(sz.height)) { [weak self] s in
             guard let self else { return }
-            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop, mask: self.maskImage) }
+            if let m = Self.parse(s) { self.canvas?.draw(m, crop: self.crop, mask: self.maskImage, mask2: self.depthImage) }
             else if s != nil { Ladeni.log("ukázka editoru: tohle nastavení Metal neumí (web vrátil null)") }
             self.busy = false
             if self.dirty { self.dirty = false; self.render() }
@@ -591,12 +626,12 @@ final class DemoModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard g == self.thumbGen, let src = self.small else { return }
             let (tw, th) = self.outSize(4000, 4000, 240)
-            let tsrc = CropMath.apply(src, self.crop, Double(tw), Double(th)), tmask = self.maskFor(Double(tw), Double(th))
+            let tsrc = CropMath.apply(src, self.crop, Double(tw), Double(th)), tmask = self.maskFor(Double(tw), Double(th)), tmask2 = self.mask2For(Double(tw), Double(th))
             for f in self.films {
                 guard g == self.thumbGen else { return }
                 var p = self.P; p["film"] = f.id
                 guard let u = await self.uniAsync(p, tw, th), g == self.thumbGen else { continue }
-                if let im = self.off.image(tsrc, u, tw, th, mask: tmask) { self.thumbs[f.id] = im }
+                if let im = self.off.image(tsrc, u, tw, th, mask: tmask, mask2: tmask2) { self.thumbs[f.id] = im }
             }
         }
     }
@@ -609,7 +644,7 @@ final class DemoModel: ObservableObject {
             defer { self.exporting = false }
             guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
             let (w, h) = self.outSize(cg.width, cg.height, 4096)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h))),
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))),
                   let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
             do { try jd.write(to: url) } catch { self.say("Export se nepovedl"); return }
@@ -624,7 +659,7 @@ final class DemoModel: ObservableObject {
         Task { @MainActor in
             guard let src = self.source else { return }
             let (w, h) = self.outSize(Int(src.extent.width), Int(src.extent.height), 2048)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h))) else { return }
+            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im }
         }
     }
@@ -691,7 +726,7 @@ enum CropMath {
 
 final class OffRenderer {
     private let fs = FilmShader()
-    func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false, mask: CIImage? = nil) -> UIImage? {
+    func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false, mask: CIImage? = nil, mask2: CIImage? = nil) -> UIImage? {
         guard let fs else { return nil }
         fs.configure(uni)
         guard fs.ready else { return nil }
@@ -700,7 +735,7 @@ final class OffRenderer {
         guard let out = fs.gpu.dev.makeTexture(descriptor: td), let cb = fs.gpu.queue.makeCommandBuffer() else { return nil }
         var fail: String?
         let exc = QCatch.run {
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(w, h)) + 1, out: out, cb: cb, still: still, mask: mask) }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: CGFloat(max(w, h)) + 1, out: out, cb: cb, still: still, mask: mask, mask2: mask2) }
             catch { fail = error.localizedDescription }
         }
         if let m = exc ?? fail { Ladeni.log("ukázka editoru CHYBA kreslení: \(m)"); return nil }
@@ -752,16 +787,17 @@ final class DemoCanvasView: UIView {
         pend = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: w) // během animace rámu se nekreslí do měnících se velikostí
     }
 
-    func draw(_ uni: [String: Any], crop: [String: Double], mask: CIImage? = nil) {
+    func draw(_ uni: [String: Any], crop: [String: Double], mask: CIImage? = nil, mask2: CIImage? = nil) {
         guard let fs, let src0 = source, ml.drawableSize.width > 2 else { return }
         let src = CropMath.apply(src0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height))
         let mk = mask.map { CropMath.apply($0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height)) }
+        let mk2 = mask2.map { CropMath.apply($0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height)) }
         fs.configure(uni)
         guard fs.ready else { return }
         var fail: String?
         let exc = QCatch.run {
             guard let d = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb, mask: mk) } catch { fail = error.localizedDescription; return }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb, mask: mk, mask2: mk2) } catch { fail = error.localizedDescription; return }
             cb.present(d)
             cb.commit()
         }
@@ -879,7 +915,7 @@ struct DemoView: View {
         switch model.tab {
         case 0: return 186
         case 2: return 156
-        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? 316 : model.adv != nil ? 214 : 156
+        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 350 : 316) : model.adv != nil ? 214 : 156
         default: return 70
         }
     }
@@ -1262,7 +1298,7 @@ struct AdvPanel: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         if kind == "curve" { model.setCurve([[0, 0], [1, 1]]) }
                         else if kind == "hsl" { for j in 0..<3 { model.setHsl(model.hslSel, j, 0) } }
-                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con", "edge", "inv"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
+                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con", "edge", "inv", "cut"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
                         else { for k in ["sh", "mid", "hi"] { model.setGrade(k, [0, 0]) } }
                     }
                     model.commit()
@@ -1291,7 +1327,7 @@ struct AdvPanel: View {
     private var maskPanel: some View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
-                ForEach(["subj", "sky", "bg"], id: \.self) { m in maskBtn(m) }
+                ForEach(["subj", "sky", "bg", "depth"], id: \.self) { m in maskBtn(m) }
             }
             .padding(.horizontal, 16)
             HStack(spacing: 8) {
@@ -1301,6 +1337,12 @@ struct AdvPanel: View {
             }
             .frame(height: 34)
             .padding(.horizontal, 16)
+            if model.maskSel == "depth" {
+                QRangeRow(label: "Hranice", value: model.maskVal("depth", "cut"), min: -1, max: 1, def: 0,
+                          text: { let i = Int(($0 * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0" },
+                          set: { model.setMask("depth", "cut", $0); model.flashMask(keep: true) }, end: { model.commit(); model.flashMask() })
+                    .padding(.horizontal, 16)
+            }
             QRangeRow(label: "Okraj", value: model.maskVal(model.maskSel, "edge"), min: -1, max: 1, def: 0,
                       text: { let i = Int(($0 * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0" },
                       set: { model.setMask(model.maskSel, "edge", $0) }, end: { model.commit(); model.flashMask() })
@@ -1336,7 +1378,7 @@ struct AdvPanel: View {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { model.maskSel = m }
             UISelectionFeedbackGenerator().selectionChanged()
             if model.masks == nil { model.say("Hledám předmět a oblohu…") }
-            else if !model.maskFound(m) { model.say(m == "sky" ? "Obloha na fotce nenalezena" : "Předmět na fotce nenalezen") }
+            else if !model.maskFound(m) { model.say(m == "depth" ? (model.depthMap == nil ? "Počítám hloubku…" : "Hloubka nejde") : m == "sky" ? "Obloha na fotce nenalezena" : "Předmět na fotce nenalezen") }
             model.flashMask()
         } label: {
             VStack(spacing: 3) {
