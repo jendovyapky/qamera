@@ -1412,6 +1412,7 @@ struct QRangeRow: View {
 /// Advanced v Úpravách: Křivka / HSL / Grading v panelu (šipka zpět vlevo)
 struct AdvPanel: View {
     @ObservedObject var model: DemoModel
+    private var brushing: Bool { model.adv == "mask" && model.brush != nil }
     let kind: String
     var body: some View {
         VStack(spacing: 10) {
