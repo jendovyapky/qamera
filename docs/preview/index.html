@@ -3469,7 +3469,7 @@ function orientUi() {
 const rotOk = () => S.fmt !== 'half' && !S.dbl && !S.dispo;
 function rotCanvas(c, deg) { if (!c || !deg) return c; const sw = deg % 180 !== 0, o = mk(sw ? c.height : c.width, sw ? c.width : c.height), g = o.getContext('2d');
   g.translate(o.width / 2, o.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(c, -c.width / 2, -c.height / 2); return o; }
-setTimeout(natCam, 600);
+setTimeout(() => { natCam(); if (NST()) heicOk(); }, 600);
 const SHQ = { until: 0, last: 0 }; const shQuiet = ms => { SHQ.until = Math.max(SHQ.until, performance.now() + ms); };
 window.__qShutter = () => { const t = performance.now(); if (t < SHQ.until || t - SHQ.last < 400) { qlog('spoušť z tlačítka ignorovaná', t < SHQ.until ? 'hned po startu / přepnutí' : 'dvakrát'); return; } SHQ.last = t;
   if (S.screen === 'camera' && (!S.busy || S.busy === 'clip')) shoot(); }; // boční tlačítko / hlasitost (i konec klipu)
@@ -3502,18 +3502,24 @@ function applyGains(c, gn) { if (gn.every(v => Math.abs(v - 1) < .03)) return; c
   for (let y = 0; y < H; y += band) { const im = g.getImageData(0, y, c.width, Math.min(band, H - y)), d = im.data; for (let i = 0; i < d.length; i += 4) { d[i] = lut[0][d[i]]; d[i + 1] = lut[1][d[i + 1]]; d[i + 2] = lut[2][d[i + 2]]; } g.putImageData(im, 0, y); } }
 async function captureNativeRaw(mode) {
   const still = mode === 'still', rot = rotOk() ? S.orient : 0, mir = !still && CAM.facing === 'user'; S.busy = 'raw'; NRAW.shot = false; drawShutter(0);
-  const st = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {}, zoom = st.zoom || 1, viewZoom = S.zoom, fmt = S.fmt, cc = $('#camCanvas'), mean = still ? null : liveMean(), nat = !!(CAM.nat && CAM.nlog), va = !still && nat && LIVE.canvas ? LIVE.canvas.width / LIVE.canvas.height : 0, ref = still ? null : viewRef(FORMATS[S.fmt].ar, S.zoom);
+  const st = CAM.track && CAM.track.getSettings ? CAM.track.getSettings() : {}, zoom = st.zoom || 1, viewZoom = S.zoom, fmt = S.fmt, cc = $('#camCanvas'), mean = still ? null : liveMean(), nat = !!(CAM.nat && CAM.nlog), va = !still && nat && LIVE.canvas ? LIVE.canvas.width / LIVE.canvas.height : 0;
+  // appka fotku vyřízne, srovná na hledáček, otočí a uloží do galerie sama (bez dekódování 12 Mpx ve webu); web dostane záznam a malý náhled
+  const nsave = !!(window.QNATIVE && QNATIVE.csave && NST()), ref = still || nsave ? null : viewRef(FORMATS[S.fmt].ar, S.zoom);
+  let sv = null; if (nsave) { const P = liveP(); if (S.flash === 2) P.vflash = .85; if (nat) delete P.apl; else P.apl = -APLK; if (HEIC.ok === null) heicOk();
+    sv = { rid: uid(), ar: FORMATS[fmt].ar, vz: viewZoom, va, mir, rot, P, kind: 'live', tags: ['kamera', 'raw'], heic: HEIC.ok === true }; }
   if (still) { const ir = $('#iris'); spring(1, 0, v => ir.style.opacity = v * .85, { k: 160, c: 22 }); hud('raw', ['FOTÍM']); } // snímek z běžící kamery appky (už přiblížený), hledáček jede dál
   // RAW: kamera patří na chvíli jiné session: hledáček drží poslední snímek rozmazaný (jako přepnutí objektivu), ne demo
   else { CAM.switching = true; spring(0, 1, v => cc.style.filter = `blur(${v * 14}px) brightness(${1 - v * .35})`, { k: 260, c: 30 }); liveStop(); hud('raw', ['FOTÍM']); }
   const done = () => { S.busy = null; drawShutter(); hud(); };
   let r;
   try { r = await new Promise((res, rej) => { const id = ++NRAW.seq; NRAW.wait = { id, res, rej }; setTimeout(() => { if (NRAW.wait && NRAW.wait.id === id) { NRAW.wait = null; rej(new Error('kamera neodpověděla')); } }, 20000);
-      window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: S.q === 'raw', mp48: S.q === 'p48', keep: !!S.keepDng }, mean ? { mean } : {})); }); }
+      window.webkit.messageHandlers.qamera.postMessage(Object.assign(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: S.q === 'raw', mp48: S.q === 'p48', keep: !!S.keepDng }, mean ? { mean } : {}), sv ? { save: sv } : {})); }); }
   catch (e) { done(); toast((still ? 'Fotka se nepovedla: ' : 'RAW se nepovedl: ') + e.message); if (still || NRAW.shot) return; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } return; }
   if (still || NRAW.shot) {} else if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } // hledáček zpět hned, vyvolání běží mezitím
   hud('raw', ['VYVOLÁVÁM']);
   if (!still && S.q === 'raw' && r && r.label && r.label !== 'RAW') toast('Na RAW je málo světla – vyfoceno ProRAW');
+  if (r && r.saved) { try { const ph = await natIngest(r.saved, r.pv); done(); shotFlash(); shotFly(ph); }
+    catch (e) { done(); qlog('fotka z appky do webu', String(e.message || e)); toast('Fotka je uložená, náhled se nenačetl'); } return; }
   try {
     const get = capGet, files = ['jpg', 'hl', 'depth', 'dng'].map(k => r[k]).filter(Boolean);
     const [bj, bh, bd, bn] = await Promise.all([get(r.jpg), get(r.hl), get(r.depth), get(r.dng)]); window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files });
@@ -3735,6 +3741,24 @@ function finishCapture(src0, x) {
   const ph = keep(ph0);
   if (x && x.keep) { if (NST() && ph.saved) stQ(ph.id, () => stAdopt(ph.id, 'dng', x.keep, 'dng')).then(v => { if (v.n) { ph.dng = v; if (x.dngx) ph.dngx = x.dngx; ph.tags.push('dng'); dbPut(ph); } }).catch(e => { qlog('DNG k fotce se nepřesunulo', String(e.message || e)); natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); });
     else natPost({ kind: 'rawDone', files: [String(x.keep).replace(/^\/__cap\//, '')] }); }
+  shotFly(ph);
+}
+function shotFlash() { const fl = $('#flash'), ir = $('#iris'); if (S.flash || +fl.style.opacity > 0) spring(+fl.style.opacity || 1, 0, v => fl.style.opacity = v * .9, { k: 60, c: 14 });
+  spring(1, 0, v => ir.style.opacity = v * .85, { k: 160, c: 22 }); }
+/* fotka uložená appkou rovnou do galerie (CaptureSave): web si načte jen malou verzi a mapy, plnou až při otevření (ensureFull) */
+async function natIngest(it, pv) {
+  let pb = null; if (pv) { try { pb = await capGet(pv); } catch {} natPost({ kind: 'rawDone', files: [String(pv).replace(/^\/__cap\//, '')] }); }
+  const c = await decodeTo(pb || it.blob, PREV);
+  let hl = null; if (it.hl) { try { hl = await decodeTo(it.hl, 1024); } catch {} }
+  const ph = addPhoto(withHl(c, hl), it.P, it.kind, it.tags, true, it.id);
+  ph.date = new Date(it.date); ph.saved = true; ph.blob = it.blob; ph.raw = it.raw; ph.dirty = false;
+  if (hl) { ph.hl = hl; ph.hlBlob = it.hl; }
+  if (it.dng) { ph.dng = it.dng; ph.dngx = it.dngx || null; }
+  if (it.depth) { try { ph.depth = await decodeTo(it.depth, PREV); ph.depthBlob = it.depth; ph.dFocus = depthFocus(ph.depth); } catch {} }
+  qlog('fotka z appky v galerii', it.id, it.raw, pb ? 'náhled' : 'originál');
+  return ph;
+}
+function shotFly(ph) {
   if (S.dxReturn) { useDxOther(ph); return; }
   const vf = $('#vf'), gb = $('#galBtn'), phone = $('#phone'), sc = phone.getBoundingClientRect().width / phone.offsetWidth;
   const a = vf.getBoundingClientRect(), b = gb.getBoundingClientRect(), pr = phone.getBoundingClientRect();

@@ -24,6 +24,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private let ctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
     private lazy var viewCube: CIFilter = Self.cubeFilter(Self.logCube(n: 48, linearScale: nil))
     private var stillWait: ((CIImage) -> Void)?
+    private var refWait: ((CIImage) -> Void)?
     private var videoOut: AVCaptureVideoDataOutput?
     // klip ze stejné session (hledáček běží dál): snímky v logu jdou rovnou do AVAssetWriter; jen na frontě vq
     private final class Rec {
@@ -599,6 +600,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
         let img = CIImage(cvPixelBuffer: pb, options: [.colorSpace: NSNull()])
         if let w = stillWait { stillWait = nil; w(img) }
+        if let w = refWait { refWait = nil; w(img) }
         if let r = rec {
             let ts = CMSampleBufferGetPresentationTimeStamp(sb)
             if r.t0 == nil { r.t0 = ts; r.writer.startSession(atSourceTime: ts); r.started?(); r.started = nil }
@@ -744,6 +746,34 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
               let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: q] as CFDictionary)
         return CGImageDestinationFinalize(dst) ? out as Data : nil
+    }
+
+    /// snímek hledáčku na srovnání RAW (jas, bílá – RAW je z jiné session): další snímek z kamery převedený jako zdroj hledáčku
+    /// (log → stejná kostka jako /__live), oříznutý jako hledáček (formát, digitální zoom), 64 px na šířku. Jen v logu (jako web viewRef)
+    func viewRef(ar: Double, z: Double) -> CaptureSave.Px? {
+        guard session?.isRunning == true, log else { return nil }
+        let sem = DispatchSemaphore(value: 0)
+        var out: CaptureSave.Px?
+        vq.sync { self.refWait = { [weak self] img in _ = QCatch.run { out = self?.refPx(img, ar: ar, z: z) }; sem.signal() } }
+        if sem.wait(timeout: .now() + 0.3) == .timedOut { vq.sync { self.refWait = nil }; Ladeni.log("snímek hledáčku na srovnání RAW nepřišel"); return nil }
+        return out
+    }
+    // jen na vq (viewCube patří frontě snímků)
+    private func refPx(_ img: CIImage, ar: Double, z: Double) -> CaptureSave.Px? {
+        let e = img.extent
+        let r = CaptureSave.cropRect(Int(e.width), Int(e.height), ar: ar, z: z, va: 0)
+        let cr = CGRect(x: e.minX + r.minX, y: e.minY + (e.height - r.maxY), width: r.width, height: r.height)
+        var v = img.cropped(to: cr).transformed(by: CGAffineTransform(translationX: -cr.minX, y: -cr.minY))
+        viewCube.setValue(v, forKey: kCIInputImageKey); v = viewCube.outputImage ?? v // kostka před zmenšením (web průměruje už převedené hodnoty)
+        let w = 64, h = max(8, Int((64 * r.height / r.width).rounded()))
+        let kx = CGFloat(w) / r.width, ky = CGFloat(h) / r.height
+        if let f = CIFilter(name: "CILanczosScaleTransform") { // scale = svisle, aspectRatio = vodorovně navíc
+            f.setValue(v, forKey: kCIInputImageKey); f.setValue(ky, forKey: kCIInputScaleKey); f.setValue(kx / ky, forKey: kCIInputAspectRatioKey)
+            v = f.outputImage ?? v.transformed(by: CGAffineTransform(scaleX: kx, y: ky))
+        }
+        var px = [UInt8](repeating: 255, count: w * h * 4)
+        px.withUnsafeMutableBytes { p in ctx.render(v, toBitmap: p.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: nil) }
+        return CaptureSave.Px(w: w, h: h, d: px)
     }
 
     // Fotka bez RAW: další celý snímek z logu → lineární světlo → RawDevelop (bez měření: expozice = jak ji změřil iPhone, stejně jako hledáček)

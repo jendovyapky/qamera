@@ -36,7 +36,11 @@ enum GalleryStore {
 
     /// zápis záznamu (tělo požadavku v dočasném souboru) + úklid souborů, na které už neodkazuje
     static func putRecord(_ id: String, body: URL) -> Bool {
-        guard let id = safe(id), let d = try? Data(contentsOf: body), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] else { return false }
+        guard let d = try? Data(contentsOf: body) else { return false }
+        return putRecord(id, data: d)
+    }
+    static func putRecord(_ id: String, data d: Data) -> Bool {
+        guard let id = safe(id), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] else { return false }
         ensureDir()
         let dst = dir.appendingPathComponent(id + ".json")
         do { try d.write(to: dst, options: .atomic) } catch { Ladeni.log("galerie: záznam \(id) se nezapsal: \(error.localizedDescription)"); return false }
@@ -61,6 +65,14 @@ enum GalleryStore {
         }
         do { try FileManager.default.moveItem(at: body, to: dst) } catch { Ladeni.log("galerie: soubor \(name) se nezapsal: \(error.localizedDescription)"); return nil }
         return size(dst)
+    }
+
+    /// data z appky (nativní spoušť, CaptureSave) rovnou do souboru galerie; vrací velikost
+    static func putData(_ name: String, _ d: Data) -> Int? {
+        guard let dst = file(name) else { return nil }
+        ensureDir()
+        do { try d.write(to: dst, options: .atomic) } catch { Ladeni.log("galerie: soubor \(name) se nezapsal: \(error.localizedDescription)"); return nil }
+        return d.count
     }
 
     /// čerstvý soubor z nativní spouště / vyvolání (tmp/qcap) se jen přesune do galerie

@@ -271,9 +271,12 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             }
         case "still": // fotka bez RAW z běžící kamery appky (log → jako vyvolaný RAW), hledáček se nezastaví
             let id = m["id"] as? Int ?? 0
+            let sv = m["save"] as? [String: Any]
             CameraEngine.shared.still { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
+                    case .success(let r) where sv != nil:
+                        self?.saveShot(id, r, sv ?? [:], ref: nil, zoom: 1, ultra: false, still: true)
                     case .success(let r):
                         var o: [String: Any] = ["label": r.label, "lensZoom": r.lensZoom, "ev": r.ev]
                         for (k, f) in r.files { o[k] = "/__cap/" + f }
@@ -290,8 +293,12 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let isoNow = CameraEngine.shared.currentISO
             let manual = CameraEngine.shared.manualNow // ruční ISO / čas z bočního tlačítka → RAW stejně
             let hints = CameraEngine.shared.rawHints // EV kamery a zamčené / ruční ostření → RAW stejně
+            // fotka rovnou do galerie appky: snímek hledáčku na srovnání jasu a bílé ještě z běžící kamery
+            let sv = m["save"] as? [String: Any]
+            let ref = sv != nil ? CameraEngine.shared.viewRef(ar: (sv?["ar"] as? Double) ?? 0.75, z: (sv?["vz"] as? Double) ?? 1) : nil
             CameraEngine.shared.stop() // RAW si zatím otevírá vlastní session (krok 2: ze stejné)
             let id = m["id"] as? Int ?? 0
+            let rzoom = (m["zoom"] as? Double) ?? 1, rultra = (m["ultra"] as? Bool) ?? false
             // kvalita RAW (jeden snímek ze senzoru bez Applu): jen do dobrého světla, v šeru ProRAW (web to podle label řekne)
             let bayer = ((m["bayer"] as? Bool) ?? false) && !(isoNow > 400)
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
@@ -299,6 +306,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {
+                    case .success(let r) where sv != nil && r.files["jpg"] != nil:
+                        self?.saveShot(id, r, sv ?? [:], ref: ref, zoom: rzoom, ultra: rultra, still: false)
                     case .success(let r):
                         var o: [String: Any] = ["label": r.label, "lensZoom": r.lensZoom, "ev": r.ev]
                         for (k, f) in r.files { o[k] = "/__cap/" + f }
@@ -534,6 +543,22 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         }
     }
 
+    /// fotka z nativní spouště rovnou do galerie appky (CaptureSave); když to nejde, web dostane soubory postaru
+    private func saveShot(_ id: Int, _ r: RawCapture.Result, _ sv: [String: Any], ref: CaptureSave.Px?, zoom: Double, ultra: Bool, still: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var o: [String: Any] = ["label": r.label, "lensZoom": r.lensZoom, "ev": r.ev]
+            do {
+                let s = try CaptureSave.save(r, sv, ref: ref, zoom: zoom, ultra: ultra, still: still)
+                o["saved"] = s.rec; o["pv"] = "/__cap/" + s.pv
+            } catch {
+                Ladeni.log("fotka do galerie appky CHYBA: \(error.localizedDescription) → postaru přes web")
+                for (k, f) in r.files { o[k] = "/__cap/" + f }
+            }
+            let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            DispatchQueue.main.async { self?.js("window.__qRaw && window.__qRaw(\(id), true, \(json))") }
+        }
+    }
+
     private func share(_ m: [String: Any]) {
         let id = m["id"] as? Int ?? 0
         // Jen fotky (export) → rovnou do Fotek, bez nabídky sdílení
@@ -693,7 +718,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
