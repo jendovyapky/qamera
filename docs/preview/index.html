@@ -3651,14 +3651,17 @@ function clipParams(P, iso, apl) { const f = FILM[P.film] || {}, film = f.base |
   const cIso = Math.sqrt((iso || f.iso || 400) / 400), cG = .84 + .16 * cIso, cBw = (FILM[film] || {}).bw && (FILM[film] || {}).lg ? 1.7 : 1;
   return { film, str: k, grain: clamp(P.grain * (vm.grain || 1) * cG * cBw, 0, 4), gn: 4250 / (P.gsize * (vm.gsize || 1)) / cG, ev: P.exp || 0, con: P.con || 0, sat: P.sat || 0,
     bloom: clamp(P.bloom * (vm.bloom || 1) * k, 0, 1), glow: clamp((P.glow ?? f.gl ?? .12) * k, 0, 1.5), hal: clamp(P.hal * (f.hal ?? .5) * P.str, 0, 2), apl: apl || 0, vig: clamp(P.vig * P.str, 0, 1) }; }
+const nclippOk = P => !!(window.QNATIVE && QNATIVE.nclipp && !(FILM[P.film] || {}).scan); // vlastní film z Film scanu potřebuje statistiku snímku → web
 const CLIPKEYS = ['str', 'grain', 'gsize', 'hal', 'bloom', 'glow', 'vig', 'exp', 'con', 'sat'];
 /* Změna filmu u hotového klipu (appka má jeho originál v logu, ph.csrc): nové vyvolání jde vždy z originálu, hotové video se jen nahradí */
 /* ISO pro vyvolání klipu: stejný film jako při natočení → efektivní ISO z natočení (push / pull), jiný film / starý klip → ISO filmu */
 const clipIso = (film, cf, ciso) => (ciso && film === cf) ? ciso : (FILM[film] || {}).iso;
 async function redevelopClip(ph, film, onProg) {
   const iso = clipIso(film, ph.P.cf, ph.P.ciso), P2 = Object.assign(DEF(), ph.P.cp || {}, { film }), msg = clipParams(P2, iso, 0); msg.rot = ph.P.crot || 0;
-  let lut = null; try { let st = null; if (ph.cframe && (FILM[film] || {}).scan) { const fr = await decodeTo(ph.cframe, 640); st = stats(fr); freeCanvas(fr); } lut = clipLut(P2, !!ph.P.clog, st); var uni = ph.P.clog ? clipUni(P2, st, 0, 0, 1, iso) : null; } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
-  const r = await clipCall(Object.assign({ src: ph.csrc, log: !!ph.P.clog, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}), { prog: onProg });
+  let r;
+  if (nclippOk(P2)) r = await clipCall({ src: ph.csrc, log: !!ph.P.clog, sec: NCLIP.sec, same: true, rot: msg.rot, np: { P: P2, iso, apl: 0, uni: !!ph.P.clog } }, { prog: onProg }); // parametry spočítá appka
+  else { let lut = null, uni = null; try { let st = null; if (ph.cframe && (FILM[film] || {}).scan) { const fr = await decodeTo(ph.cframe, 640); st = stats(fr); freeCanvas(fr); } lut = clipLut(P2, !!ph.P.clog, st); uni = ph.P.clog ? clipUni(P2, st, 0, 0, 1, iso) : null; } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
+    r = await clipCall(Object.assign({ src: ph.csrc, log: !!ph.P.clog, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}), { prog: onProg }); }
   const st = NST(), old = ph.clip;
   const [bv, bj] = await Promise.all([st ? stQ(ph.id, async () => { const v = await stAdopt(ph.id, 'clip', r.mp4, 'mp4'); if (v.n) ph.clip = v; return v; }) : capGet(r.mp4), capGet(r.jpg)]);
   window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files: [st ? null : r.mp4, r.jpg].filter(Boolean) });
@@ -3675,7 +3678,9 @@ async function captureNativeClip() {
   let r;
   const done = () => { clearInterval(NCLIP.iv); S.busy = null; drawShutter(); hud(); if (same && (!r || r.same)) return; if (S.screen === 'camera') { NCAM.wd = performance.now(); liveOn(); } else { CAM.switching = false; cc.style.filter = ''; } };
   const len = same ? NCLIP.max : NCLIP.sec;
+  const np = nclippOk(P); // appka spočítá parametry i hodnoty shaderu sama (ClipParams.swift) → žádné kreslení naprázdno před natáčením
   try { r = await clipCall(() => {
+      if (np) return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd, rot: cmsg.rot, np: { P, iso: ciso, apl: CAM.nat && CAM.nlog ? 0 : APLK, uni: !!(CAM.nat && CAM.nlog) } });
       let lut = null; try { lut = clipLut(P, CAM.nat && CAM.nlog, camE && camE.st); } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
       const uni = CAM.nat && CAM.nlog ? clipUni(P, camE && camE.st, 0, 0, 1, ciso) : null; // klip v logu = filmový shader fotky v Metalu
       return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}); }, { len, cap: true }); }
@@ -3719,9 +3724,9 @@ async function clipPendRun(force) { if (clipPendBusy || !(window.QNATIVE && QNAT
       if (!it.nid) it.nid = uid();
       it.n = (it.n || 0) + 1; clipPendSet(clipPend().map(x => x.src === it.src ? it : x));
       const iso = clipIso(it.film, it.film, it.ciso), P2 = Object.assign(DEF(), it.cp || {}, { film: it.film }), msg = clipParams(P2, iso, 0); msg.rot = it.rot || 0;
-      let lut = null, uni = null; try { lut = clipLut(P2, !!it.log, null); uni = it.log ? clipUni(P2, null, 0, 0, 1, iso) : null; } catch {}
+      const np = nclippOk(P2); let lut = null, uni = null; if (!np) try { lut = clipLut(P2, !!it.log, null); uni = it.log ? clipUni(P2, null, 0, 0, 1, iso) : null; } catch {}
       let err = '';
-      try { const r = await clipCall(Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}));
+      try { const r = await clipCall(np ? { src: it.src, log: it.log, sec: NCLIP.sec, same: true, rot: msg.rot, np: { P: P2, iso, apl: 0, uni: !!it.log } } : Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}));
         r.src = it.src; r.log = it.log; if (r.fail) err = r.fail; else if (!(await saveClipResult(r, it.film, P2, it.rot, it.nid, it.ciso))) err = 'zápis do galerie'; }
       catch (e) { err = String(e.message || e); }
       if (!err) { clipPendSet(clipPend().filter(x => x.src !== it.src)); continue; }

@@ -14,8 +14,9 @@ const { chromium } = require('playwright-core');
   const c = await b.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, permissions: ['camera'] }), p = await c.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.route('**/__cap/*', r => { const n = r.request().url().split('/').pop(); r.fulfill({ body: n.endsWith('.jpg') ? jpg : vid, contentType: n.endsWith('.jpg') ? 'image/jpeg' : 'video/webm' }); });
+  if (process.env.NCLIPP) await p.addInitScript(() => { window.__NCLIPP = 1; });
   await p.addInitScript(() => {
-    window.QNATIVE = { raw: 2, bayer: true, clip: 1 }; window.__msgs = [];
+    window.QNATIVE = Object.assign({ raw: 2, bayer: true, clip: 1 }, window.__NCLIPP ? { nclipp: 1 } : {}); window.__msgs = [];
     window.webkit = { messageHandlers: { qamera: { postMessage: m => { window.__msgs.push(m.kind === 'clip' ? JSON.stringify(m) : m.kind);
       if (m.kind === 'clip') { setTimeout(() => window.__qClipRec(m.id), 300); setTimeout(() => window.__qClipProg(m.id, .5), 5600); setTimeout(() => window.__qClip(m.id, true, { mp4: '/__cap/k.mp4', jpg: '/__cap/k.jpg', log: true, lensZoom: 1 }), 6400); } } } } };
   });

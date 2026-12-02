@@ -78,7 +78,13 @@ const ROOT = path.join(__dirname, '..', '..');
       const ap = {}; CAM_MODES.forEach(m => { const r = cModeApply(st, rt, m); ap[m] = r ? { st: r.st, lost: r.lost } : null; });
       const sp = {}; ['fmt', 'time', 'slow', 'q', 'len'].forEach(k => { sp[k + '+'] = cStep(st, k, 1); sp[k + '-'] = cStep(st, k, -1); sp[k + '0'] = cSet(st, k, 0); });
       return { st, rt, out: JSON.parse(JSON.stringify({ mode: cMode(st, rt), modes: cModes(rt), path: cPath(st, rt), strip: cStrip(st, rt), shut: cShut(st, rt), push: cPush(st), apply: ap, step: sp })) }; });
-    return { data, cases, camcases, sheetcases, corecases };
+    // testovací případy parametrů klipu (clipParams): úpravy + ISO natočení + apl → parametry vyvolání v appce
+    const own3 = Object.assign(JSON.parse(JSON.stringify(FILM.P400)), { code: 'P400-K', own: 1, base: 'P400', vm: { str: .8, grain: 1.4, gsize: 1.2, bloom: .5 }, gl: .3 }); addFilm(own3);
+    const CP = [[{}, 400, 0], [{ film: 'G200' }, 800, 0], [{ film: 'TX400', grain: .9 }, 3200, 0], [{ film: 'P800C', str: .6, bloom: .4, glow: .3, vig: .5 }, 0, 0], [{ film: 'V3-500T', hal: 1.4, exp: .7, con: .2, sat: -.3 }, 500, .5],
+      [{ film: 'P400-K', gsize: 1.6 }, 200, 0], [{ film: 'ULICE', str: .9 }, 800, 0], [{ film: 'NONE' }, 0, 0], [{ film: 'AC100', grain: 2, glow: null }, 100, 0], [{ film: 'C200C', str: 0 }, 400, -.5]];
+    const clipcases = CP.map(([o, iso, apl]) => { const P = Object.assign(DEF(), o); return { P, iso, apl, out: JSON.parse(JSON.stringify(clipParams(P, iso, apl))) }; });
+    { const i = FILMS.indexOf(FILM['P400-K']); if (i >= 0) FILMS.splice(i, 1); delete FILM['P400-K']; }
+    return { data, cases, camcases, sheetcases, corecases, clipcases, own3 };
   });
   const js = JSON.stringify(r.data);
   fs.writeFileSync(path.join(ROOT, 'ios/Sources/FilmData.swift'),
@@ -91,6 +97,8 @@ const ROOT = path.join(__dirname, '..', '..');
   console.log('výběr filmu případy', r.sheetcases.length);
   fs.writeFileSync(path.join(ROOT, 'ios/Tests/corecases.json'), JSON.stringify(r.corecases));
   console.log('jádro foťáku případy', r.corecases.length);
+  fs.writeFileSync(path.join(ROOT, 'ios/Tests/clipcases.json'), JSON.stringify({ own: r.own3, cases: r.clipcases }));
+  console.log('klip případy', r.clipcases.length);
   console.log('foťák případy', r.camcases.length);
   console.log('filmy', Object.keys(r.data.films).length, 'případy', r.cases.length, 'null', r.cases.filter(x => !x.out).length, errs.length ? errs : 'chyby žádné');
   await b.close();

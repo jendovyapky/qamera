@@ -123,4 +123,17 @@ if args.count > 5, let cd = FileManager.default.contents(atPath: args[5]), let c
     }
     print("jádro foťáku případy \(coN), chybné \(coBad)")
 }
-exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 ? 0 : 1)
+// parametry klipu (ClipParams) × web clipParams (clipcases.json)
+var clBad = 0, clN = 0
+if args.count > 6, let cd = FileManager.default.contents(atPath: args[6]), let co = (try? JSONSerialization.jsonObject(with: cd)) as? [String: Any] {
+    if let own = co["own"] as? [String: Any] { FilmParams.addFilms([own]) }
+    for (i, c) in ((co["cases"] as? [[String: Any]]) ?? []).enumerated() {
+        let P = c["P"] as? [String: Any] ?? [:], exp = c["out"] as? [String: Any] ?? [:]
+        let got = ClipParams.params(P, iso: FilmParams.num(c["iso"]) ?? 0, apl: FilmParams.num(c["apl"]) ?? 0)
+        clN += 1
+        let msg = Set(got.keys).union(exp.keys).sorted().filter { !same(got[$0], exp[$0]) }.map { "\($0) web \(exp[$0] ?? "–") swift \(got[$0] ?? "–")" }
+        if !msg.isEmpty { clBad += 1; print("✗ klip #\(i) \(P["film"] ?? "?"): " + msg.prefix(4).joined(separator: "; ")) }
+    }
+    print("klip případy \(clN), chybné \(clBad)")
+}
+exit(bad == 0 && camBad == 0 && shBad == 0 && coBad == 0 && clBad == 0 ? 0 : 1)

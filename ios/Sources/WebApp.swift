@@ -197,7 +197,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
 
     // Zprávy z JS
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let m = message.body as? [String: Any], let kind = m["kind"] as? String else { return }
+        guard let m0 = message.body as? [String: Any], let kind = m0["kind"] as? String else { return }
+        let m = kind == "clip" ? Self.clipFill(m0) : m0
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
         if kind != "vibrate", kind != "ncui", kind != "store", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy", "vf", "uni", "look", "cst"].contains((m["op"] as? String) ?? "")) {
             let skip: Set<String> = ["kind", "op", "films", "files", "data", "datas", "items", "lut", "ids"]
@@ -565,6 +566,19 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     }
 
     /// fotka z nativní spouště rovnou do galerie appky (CaptureSave); když to nejde, web dostane soubory postaru
+    /// klip s np = {P, iso, apl, uni} (QNATIVE.nclipp): parametry vyvolání a hodnoty shaderu spočítá appka (ClipParams), ne web
+    static func clipFill(_ m: [String: Any]) -> [String: Any] {
+        guard let np = m["np"] as? [String: Any], let P = np["P"] as? [String: Any] else { return m }
+        var o = m
+        let iso = FilmParams.num(np["iso"]) ?? 0, apl = FilmParams.num(np["apl"]) ?? 0
+        for (k, v) in ClipParams.params(P, iso: iso, apl: apl) where o[k] == nil { o[k] = v }
+        if (np["uni"] as? Bool) == true, o["uni"] == nil {
+            if let u = ClipParams.uni(P, iso: iso) { o["uni"] = u } else { Ladeni.log("klip: hodnoty shaderu ve Swiftu neumí \(P["film"] ?? "?") → záloha") }
+        }
+        Ladeni.log("klip: parametry ze Swiftu \(o["film"] ?? "?") síla \(o["str"] ?? 0) zrno \(o["grain"] ?? 0) shader \(o["uni"] != nil)")
+        return o
+    }
+
     private func saveShot(_ id: Int, _ r: RawCapture.Result, _ sv: [String: Any], ref: CaptureSave.Px?, zoom: Double, ultra: Bool, still: Bool) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var o: [String: Any] = ["label": r.label, "lensZoom": r.lensZoom, "ev": r.ev]
@@ -740,7 +754,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
