@@ -1,16 +1,26 @@
 # Přibalí do appky (ios/Web) všechno, co web jinak stahuje z internetu: fonty Google, transformers.js + onnxruntime (wasm),
 # model hloubky Depth Anything V2 Small (q8) a qrcode.js. Spouští se v GitHub Actions před sestavením appky.
 # python tools/offline.py ios/Web
-import os, re, sys, urllib.request
+import os, re, sys, time, urllib.request
 
 root = sys.argv[1]
 off = os.path.join(root, 'offline')
 UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'
 
 def get(url):
-    req = urllib.request.Request(url, headers={'User-Agent': UA})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+    # CDN bývá občas pomalý → víc pokusů, u jsDelivr záložní zrcadlo
+    urls = [url]
+    if 'cdn.jsdelivr.net' in url: urls += [url.replace('cdn.jsdelivr.net', 'fastly.jsdelivr.net'), url.replace('cdn.jsdelivr.net', 'gcore.jsdelivr.net')]
+    err = None
+    for i in range(5):
+        u = urls[i % len(urls)]
+        try:
+            req = urllib.request.Request(u, headers={'User-Agent': UA})
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return r.read()
+        except Exception as e:
+            err = e; print(f'pokus {i + 1} selhal ({u}): {e}'); time.sleep(3 + i * 4)
+    raise err
 
 def save(rel, data):
     p = os.path.join(off, rel)
