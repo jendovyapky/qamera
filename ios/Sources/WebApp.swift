@@ -308,6 +308,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let isoNow = CameraEngine.shared.currentISO
             let manual = CameraEngine.shared.manualNow // ruční ISO / čas z bočního tlačítka → RAW stejně
             let hints = CameraEngine.shared.rawHints // EV kamery a zamčené / ruční ostření → RAW stejně
+            let wbg = CameraEngine.shared.wbLockNow // zamčená bílá → RAW stejně
             // fotka rovnou do galerie appky: snímek hledáčku na srovnání jasu a bílé ještě z běžící kamery
             let sv = m["save"] as? [String: Any]
             let ref = sv != nil ? CameraEngine.shared.viewRef(ar: (sv?["ar"] as? Double) ?? 0.75, z: (sv?["vz"] as? Double) ?? 1) : nil
@@ -317,7 +318,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             // kvalita RAW (jeden snímek ze senzoru bez Applu): jen do dobrého světla, v šeru ProRAW (web to podle label řekne)
             let bayer = ((m["bayer"] as? Bool) ?? false) && !(isoNow > 400)
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
-                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: CameraEngine.shared.viewMean ?? (m["mean"] as? Double), manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
+                        flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: CameraEngine.shared.viewMean ?? (m["mean"] as? Double), manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, wb: ((m["front"] as? Bool) ?? false) ? nil : wbg, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
                 DispatchQueue.main.async {
                     switch result {

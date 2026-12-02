@@ -46,13 +46,13 @@ final class NativeShot {
             cam.still { [weak self] result in DispatchQueue.main.async { self?.finish(result, sv, ref: nil, zoom: 1, ultra: false, still: true, t0: t0) } }
             return true
         }
-        let isoNow = cam.currentISO, manual = cam.manualNow, hints = cam.rawHints
+        let isoNow = cam.currentISO, manual = cam.manualNow, hints = cam.rawHints, wbg = cam.wbLockNow
         let ref = cam.viewRef(ar: ar, z: st.vz)
         cam.stop() // RAW je jen ve fotoformátu senzoru → kamera hledáčku na chvíli stojí, web ji po snímku znovu rozjede
         let bayer = st.q == "raw" && !(isoNow > 400)
         let keep = (QStore.shared.get("keepDng") as? Bool) ?? false
         raw.capture(zoom: zoom, ultra: ultra, flash: false, tele: tele, front: front, bayer: bayer, mean: cam.viewMean, manual: manual, bias: hints.0,
-                    lens: front ? nil : hints.1, mp48: st.q == "p48", keep: keep,
+                    lens: front ? nil : hints.1, wb: front ? nil : wbg, mp48: st.q == "p48", keep: keep,
                     shot: { [weak self] in DispatchQueue.main.async { self?.js?("window.__qNcCap && __qNcCap('shot')") } }) { [weak self] result in
             DispatchQueue.main.async { self?.finish(result, sv, ref: ref, zoom: zoom, ultra: ultra, still: false, t0: t0) }
         }

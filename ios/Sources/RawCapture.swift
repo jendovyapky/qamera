@@ -44,17 +44,18 @@ final class RawCapture: NSObject {
     private var front = false
     private var bias: Float = 0   // EV kamery z hledáčku
     private var lens: Float?   // zamčené / ruční ostření z hledáčku
+    private var wb: AVCaptureDevice.WhiteBalanceGains?   // zamčená bílá z hledáčku
     private var mp48 = false   // ProRAW 48 Mpx (jinak 12 Mpx – do galerie jde stejně max 4096 px)
     private var keepDng = false // DNG ponechat v galerii (Uložit DNG)
     private var tReq = Date()
     private var onShot: (() -> Void)?
-    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, bias: Float = 0, lens: Float? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
+    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, bias: Float = 0, lens: Float? = nil, wb: AVCaptureDevice.WhiteBalanceGains? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
         queue.async {
             self.onShot = shot
             self.targetMean = mean
             self.front = front
             self.manual = manual
-            self.mp48 = mp48; self.keepDng = keep; self.tReq = Date(); self.bias = bias; self.lens = lens
+            self.mp48 = mp48; self.keepDng = keep; self.tReq = Date(); self.bias = bias; self.lens = lens; self.wb = wb
             // Web právě pustil kameru; WebKit ji uvolní během pár ms
             Thread.sleep(forTimeInterval: 0.15)
             do {
@@ -135,6 +136,7 @@ final class RawCapture: NSObject {
         if (try? device.lockForConfiguration()) != nil {
             if let lp = lens, device.isLockingFocusWithCustomLensPositionSupported { device.setFocusModeLocked(lensPosition: max(0, min(1, lp)), completionHandler: nil) }
             else if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            if let g = wb, device.isWhiteBalanceModeSupported(.locked) { _ = QCatch.run { device.setWhiteBalanceModeLocked(with: CameraEngine.clampWB(g, device), completionHandler: nil) } }
             if let (iso, dur) = manual, device.isExposureModeSupported(.custom) {
                 // RAW se stejným ISO a časem jako hledáček (fotoformát má širší rozsah – oříznout do něj)
                 let f = device.activeFormat

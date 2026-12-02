@@ -113,8 +113,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // podržení v hledáčku: zaostřit na bod a zamknout (do dalšího ťuknutí / ručního ostření)
     private var afLock = false
     private var lockPos: Float?
+    // podržení zamkne i expozici (ruční se stejným ISO a časem – RAW pak fotí stejně) a bílou; jas snímku proti neutrální (eb) zamrzne
+    private var aeLock = false, wbLock = false
+    private var wbGains: AVCaptureDevice.WhiteBalanceGains?
+    // zámek přežije restart kamery na stejném objektivu (RAW si kameru na chvíli bere, po snímku se zámek vrátí)
+    private var lockSaved: (lens: String, pos: Float?, iso: Float?, dur: Double?, wb: AVCaptureDevice.WhiteBalanceGains?, eb: Float)?
+    /// zamčené zisky bílé pro RAW (nil = bílá není zamčená)
+    var wbLockNow: AVCaptureDevice.WhiteBalanceGains? { q.sync { wbLock ? wbGains : nil } }
     /// pro RAW (vlastní session): stejná korekce expozice a stejná poloha čočky jako hledáček
-    var rawHints: (Float, Float?) { q.sync { ((manIso == nil && manDur == nil) ? evBias + protBias : 0, manFocus ?? (afLock ? lockPos : nil)) } }
+    var rawHints: (Float, Float?) { q.sync { ((manIso == nil && manDur == nil && !aeLock) ? evBias + protBias : 0, manFocus ?? (afLock ? lockPos : nil)) } }
     private var peakUntil = 0.0
     /* chytré měření světel (fronta vq): přepálené místo senzoru = ostrá špička v histogramu kódů Apple Logu (oříznuté hodnoty nemají šum).
        Kamera pak sama ubere expozici (po ⅓ EV, nejvýš podle ISO), web ji vrátí v obraze před filmem (P.exp = EV − bias) → střed zůstane,
@@ -134,7 +141,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var durTitles: [Double] = []
     var onCtl: ((String, Any) -> Void)?
     /// skutečné ISO a čas, když je zapnutá ruční expozice (RAW je pak fotí stejně); nil = AUTO
-    var manualNow: (Float, Double)? { q.sync { (manIso == nil && manDur == nil) ? nil : device.map { ($0.iso, $0.exposureDuration.seconds) } } }
+    var manualNow: (Float, Double)? { q.sync { (manIso == nil && manDur == nil && !aeLock) ? nil : device.map { ($0.iso, $0.exposureDuration.seconds) } } }
     func setCtl(films: [String]?, film: Int?, ev: Double?, lenses: [String]? = nil, lens: Int? = nil, str: Double? = nil) {
         var rebuild = false
         if let films, films != ctlFilms { ctlFilms = films; rebuild = true }
@@ -350,7 +357,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 }
                 if self.manIso != nil || self.manDur != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyExposure() } }
                 if self.manFocus != nil { self.q.asyncAfter(deadline: .now() + 0.6) { self.applyFocus() } }
-                self.afLock = false; self.lockPos = nil
+                self.afLock = false; self.lockPos = nil; self.aeLock = false; self.wbLock = false; self.autoExpo = self.manIso == nil && self.manDur == nil
+                if let ls = self.lockSaved { if ls.lens == lens { self.q.asyncAfter(deadline: .now() + 0.6) { self.restoreLock(ls) } } else { self.lockSaved = nil; self.onCtl?("aflock", 0) } }
                 self.protBias = 0; self.vq.async { self.mtProt = 0; self.mtCandN = 0; self.awbLast = 0 }
                 self.q.asyncAfter(deadline: .now() + 0.3) { self.applyBias() }
                 if self.wantAudio { self.applyAudio() }
@@ -465,10 +473,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // jen na frontě q: AUTO, nebo ruční ISO / čas (chybějící hodnota = stejná expozice jako teď)
     private func applyExposure() {
-        autoExpo = manIso == nil && manDur == nil
+        if (manIso != nil || manDur != nil) && aeLock { aeLock = false; lockSaved?.iso = nil; lockSaved?.dur = nil; lockReport() }
+        autoExpo = manIso == nil && manDur == nil && !aeLock
         guard let d = device, (try? d.lockForConfiguration()) != nil else { return }
         defer { d.unlockForConfiguration() }
         if manIso == nil && manDur == nil {
+            if aeLock { return }
             if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure }
             Ladeni.log("expozice AUTO"); applyBias(); return
         }
@@ -490,6 +500,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private func effBias(_ d: AVCaptureDevice) -> Float {
         let off = d.exposureTargetOffset // kolik je měřená expozice nad cílem (cíl = neutrální + bias)
         guard off.isFinite else { return ebNow }
+        if aeLock { return ebNow } // zamčená expozice: změna scény je vidět (jako u foťáku), EV jen v obraze
         let now = CACurrentMediaTime()
         if !autoExpo {
             if manIso != nil && manDur != nil { ebSm = 0 } // obojí ručně = skutečný jas, EV jen v obraze
@@ -523,7 +534,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     // jen na frontě q
     private func applyBias() {
         guard let d = device else { return }
-        guard manIso == nil, manDur == nil else { onCtl?("bias", 0); return }
+        guard manIso == nil, manDur == nil, !aeLock else { onCtl?("bias", 0); return }
         guard (try? d.lockForConfiguration()) != nil else { return }
         let b = min(max(evBias + protBias, d.minExposureTargetBias), d.maxExposureTargetBias)
         if abs(b - ebTo) > 0.001 { ebFrom = ebNow; ebTo = b; ebT = CACurrentMediaTime() } // přechod: kamera dojíždí postupně, obraz se dorovná po snímcích
@@ -537,7 +548,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             guard let dev = self.device else { return }
             let base = self.manFocus ?? (self.afLock ? self.lockPos : nil) ?? dev.lensPosition
             let p = max(0, min(1, base + Float(dv)))
-            self.afLock = false; self.lockPos = nil
+            if self.afLock { self.afLock = false; self.lockPos = nil; self.lockSaved?.pos = nil; self.lockReport() }
             self.manFocus = p; self.peakUntil = CACurrentMediaTime() + 1.5
             self.applyFocus()
             DispatchQueue.main.async { if #available(iOS 18.0, *) { self.syncCtl() }; self.onCtl?("focus", 1 + Double(p) * 99) }
@@ -547,13 +558,21 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private func lockAfterAF(_ n: Int) {
         q.asyncAfter(deadline: .now() + 0.1) {
             guard self.afLock, self.manFocus == nil, let d = self.device else { return }
-            if d.isAdjustingFocus && n < 25 { return self.lockAfterAF(n + 1) }
+            if (d.isAdjustingFocus || d.isAdjustingExposure || d.isAdjustingWhiteBalance) && n < 25 { return self.lockAfterAF(n + 1) }
             guard (try? d.lockForConfiguration()) != nil else { return }
             if d.isFocusModeSupported(.locked) { d.focusMode = .locked }
+            if self.manIso == nil, self.manDur == nil, d.isExposureModeSupported(.custom) {
+                let f = d.activeFormat, dur = min(max(d.exposureDuration.seconds, f.minExposureDuration.seconds), f.maxExposureDuration.seconds)
+                if QCatch.run({ d.setExposureModeCustom(duration: CMTime(seconds: dur, preferredTimescale: 1_000_000), iso: min(max(d.iso, f.minISO), f.maxISO), completionHandler: nil) }) == nil {
+                    self.aeLock = true; self.autoExpo = false
+                }
+            }
+            if d.isWhiteBalanceModeSupported(.locked) { self.wbGains = d.deviceWhiteBalanceGains; d.whiteBalanceMode = .locked; self.wbLock = true }
             d.unlockForConfiguration()
             self.lockPos = d.lensPosition
-            Ladeni.log("ostření zamčené čočka \(String(format: "%.3f", Double(d.lensPosition)))")
-            self.onCtl?("aflock", 1)
+            self.lockSaved = (self.lens, d.lensPosition, self.aeLock ? d.iso : nil, self.aeLock ? d.exposureDuration.seconds : nil, self.wbLock ? self.wbGains : nil, self.ebNow)
+            Ladeni.log("zámek: čočka \(String(format: "%.3f", Double(d.lensPosition)))\(self.aeLock ? " · expozice iso=\(Int(d.iso)) čas=\(Self.durLabel(d.exposureDuration.seconds))" : "")\(self.wbLock ? " · bílá" : "")")
+            self.lockReport()
         }
     }
     // jen na frontě q: ruční poloha čočky, nebo zpět průběžné ostření
@@ -562,6 +581,29 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         defer { d.unlockForConfiguration() }
         if let p = manFocus, d.isLockingFocusWithCustomLensPositionSupported { d.setFocusModeLocked(lensPosition: max(0, min(1, p)), completionHandler: nil) }
         else if d.isFocusModeSupported(.continuousAutoFocus) { d.focusMode = .continuousAutoFocus }
+    }
+    // jen na q: stav zámku → web (bity: 1 ostření, 2 expozice, 4 bílá)
+    private func lockReport() { onCtl?("aflock", (afLock ? 1 : 0) | (aeLock ? 2 : 0) | (wbLock ? 4 : 0)) }
+    static func clampWB(_ g: AVCaptureDevice.WhiteBalanceGains, _ d: AVCaptureDevice) -> AVCaptureDevice.WhiteBalanceGains {
+        let m = d.maxWhiteBalanceGain
+        return .init(redGain: min(max(g.redGain, 1), m), greenGain: min(max(g.greenGain, 1), m), blueGain: min(max(g.blueGain, 1), m))
+    }
+    // jen na q: po restartu kamery (RAW, oživení) na stejném objektivu vrátit zámek
+    private func restoreLock(_ ls: (lens: String, pos: Float?, iso: Float?, dur: Double?, wb: AVCaptureDevice.WhiteBalanceGains?, eb: Float)) {
+        guard lockSaved != nil, lens == ls.lens, let d = device, (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        if let p = ls.pos, manFocus == nil, d.isLockingFocusWithCustomLensPositionSupported { d.setFocusModeLocked(lensPosition: p, completionHandler: nil); afLock = true; lockPos = p }
+        if let iso = ls.iso, let dur = ls.dur, manIso == nil, manDur == nil, d.isExposureModeSupported(.custom) {
+            let f = d.activeFormat
+            if QCatch.run({ d.setExposureModeCustom(duration: CMTime(seconds: min(max(dur, f.minExposureDuration.seconds), f.maxExposureDuration.seconds), preferredTimescale: 1_000_000), iso: min(max(iso, f.minISO), f.maxISO), completionHandler: nil) }) == nil {
+                aeLock = true; autoExpo = false; ebNow = ls.eb; ebSm = ls.eb
+            }
+        }
+        if let g = ls.wb, d.isWhiteBalanceModeSupported(.locked) {
+            if QCatch.run({ d.setWhiteBalanceModeLocked(with: Self.clampWB(g, d), completionHandler: nil) }) == nil { wbLock = true; wbGains = g }
+        }
+        Ladeni.log("zámek vrácený po restartu kamery (\(afLock ? "AF " : "")\(aeLock ? "AE " : "")\(wbLock ? "WB" : ""))")
+        lockReport()
     }
     static func durLabel(_ s: Double) -> String { s >= 0.3 ? String(format: "%.1f s", s) : "1/\(Int((1 / s).rounded()))" }
 
@@ -585,10 +627,15 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         q.async { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
             let p = CGPoint(x: y, y: 1 - x)
+            let wasLocked = self.afLock || self.aeLock || self.wbLock
+            if self.aeLock { self.aeLock = false; self.ebFrom = self.ebNow; self.ebT = CACurrentMediaTime() }
+            self.autoExpo = self.manIso == nil && self.manDur == nil
+            if self.wbLock { self.wbLock = false; if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance } }
+            self.lockSaved = nil
             if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = p; if d.isFocusModeSupported(.autoFocus) { d.focusMode = .autoFocus } }
             if d.isExposurePointOfInterestSupported, self.manIso == nil, self.manDur == nil { d.exposurePointOfInterest = p; if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
             d.unlockForConfiguration()
-            let wasLocked = self.afLock
+            if wasLocked && self.autoExpo { self.applyBias() } // EV kamery zpět (zamčená expozice ho nebrala)
             self.afLock = lock; self.lockPos = nil
             if wasLocked && !lock { self.onCtl?("aflock", 0) }
             if lock { self.lockAfterAF(0); return }

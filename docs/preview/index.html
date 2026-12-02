@@ -270,7 +270,7 @@ html.mvf #camCanvas{visibility:hidden}
 .stripl{font-family:var(--f-px);font-size:8px;color:var(--dim);letter-spacing:.12em;margin-top:-3px}
 .focus{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:1.5px solid var(--amber);border-radius:12px;pointer-events:none;opacity:0;filter:var(--glow)}
 .focus.lock{opacity:1!important;border-width:2px}
-.focus.lock::after{content:'AF ZÁMEK';position:absolute;left:50%;top:-18px;transform:translateX(-50%);font:8px 'Silkscreen',monospace;letter-spacing:1px;color:var(--amber);white-space:nowrap}
+.focus.lock::after{content:attr(data-lk);position:absolute;left:50%;top:-18px;transform:translateX(-50%);font:8px 'Silkscreen',monospace;letter-spacing:1px;color:var(--amber);white-space:nowrap}
 .count{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--f-dot);font-weight:900;font-size:120px;color:var(--amber);filter:var(--glow);pointer-events:none}
 .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 #tFlash.vint{color:#ffb46a;filter:drop-shadow(0 0 6px rgba(255,160,80,.7))}
@@ -1797,7 +1797,7 @@ window.__qCtl = (k, v) => {
   else if (k === 'focus') { NCAM.mf = +v; hud('raw', [v ? 'OSTŘENÍ ' + (v < 34 ? 'BLÍZKO' : v < 75 ? 'STŘED' : 'DÁLKA') : 'OSTŘENÍ AF', v ? (v - 1) / 99 : 1, 'camera']); clearTimeout(window.__qEvT); window.__qEvT = setTimeout(() => hud(null), 1100); }
   else if (k === 'bias') { NCAM.bias = +v || 0; }
   else if (k === 'awb') { if (Array.isArray(v) && v[0] > 0) NCAM.awb = [+v[0], +v[1] || 0]; }
-  else if (k === 'aflock') { const f = $('#focus'); if (f) f.classList.toggle('lock', !!+v); if (+v) buzz(10); }
+  else if (k === 'aflock') { const b = +v || 0, f = $('#focus'); if (f) { f.dataset.lk = [b & 2 ? 'AE' : '', b & 1 ? 'AF' : '', b & 4 ? 'WB' : ''].filter(Boolean).join(' ') + ' ZÁMEK'; f.classList.toggle('lock', !!b); } if (b && !NCAM.lk) buzz(10); NCAM.lk = b; } // podržení: zámek ostření, expozice a bílé (bity 1 / 2 / 4)
   else if (k === 'iso') { NCAM.iso = +v; ctlHud(v ? 'ISO ' + v : 'ISO AUTO', 'sun'); }
   else if (k === 'dur') { NCAM.dur = +v; ctlHud(v ? 'ČAS ' + durTxt(+v) : 'ČAS AUTO', 'clock'); }
   else if (k === 'expo') { const [iso, d] = v || []; if (iso && d) { NCAM.expo = [iso, d]; ctlHud('ISO ' + iso + ' · ' + durTxt(d), 'sun'); qlog('ruční expozice', iso, durTxt(d)); } }
