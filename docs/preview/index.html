@@ -1670,7 +1670,9 @@ function natVf() {
   const pw = Math.max(2, Math.round(r.width * dpr * kp)), ph = Math.max(2, Math.round(r.height * dpr * kp));
   /* hodnoty filmového shaderu (stejné jako pro web) – ~10× za s, poslat jen při změně; nastavení, které Metal neumí → web kreslí sám */
   const now = performance.now();
-  if (ok && CAM.nat && now - (NCAM.uniT || 0) > 100) { NCAM.uniT = now; const U = clipUni(camParams(), camE && camE.st, pw, ph, S.zoom);
+  if (ok && CAM.nat && now - (NCAM.uniT || 0) > 100 && nuniOk()) { NCAM.uniT = now; NCAM.uniOk = true; const f = FILM[S.film] || {}, st = { film: S.film, ev: S.ev, iso: ISO_STOPS[S.isoIdx], fmt: S.fmt, recipe: S.camRecipe || null, camSet: camSetOf(S.film), myDef: S.camRecipe ? null : (MYDEF[S.film] || null) };
+    const m = { kind: 'ncam', op: 'cst', st, zeb: +S.zebra || 0, zoom: S.zoom, w: pw, h: ph }; if (f.own) m.def = Object.assign({}, f, { desc: undefined, c: undefined }); const k2 = JSON.stringify(m); if (k2 !== NCAM.cstKey) { NCAM.cstKey = k2; NCAM.uniKey = ''; natPost(m); } }
+  else if (ok && CAM.nat && now - (NCAM.uniT || 0) > 100) { NCAM.uniT = now; NCAM.cstKey = ''; const U = clipUni(camParams(), camE && camE.st, pw, ph, S.zoom);
     NCAM.uniOk = !!U; if (U) { U.u.uZeb = +S.zebra || 0; U.bw = NCAM.bias || 0; const k2 = JSON.stringify(U); if (k2 !== NCAM.uniKey) { NCAM.uniKey = k2; natPost(Object.assign({ kind: 'ncam', op: 'uni' }, U)); } } }
   const want = ok && NCAM.uniOk !== false && ((CAM.nat && CAM.live && CAM.nlog) || (NCAM.mvf && CAM.switching)); // při přepínání objektivu / RAW drží appka poslední snímek rozmazaný
   const st = { on: want, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), pw, ph, r: 22, mir: CAM.facing === 'user', zoom: +(S.zoom || 1).toFixed(3), blur: !!CAM.switching };
@@ -1683,6 +1685,10 @@ function natVf() {
    velikost) si appka dopočítá sama. Vrací null, když nastavení potřebuje něco, co shader v Metalu neumí (web pak kreslí sám). */
 const FSTOPS = [1.4, 1.8, 2, 2.8, 4, 5.6, 8, 11], fsI = f => FSTOPS.reduce((b, x, i) => Math.abs(x - f) < Math.abs(FSTOPS[b] - f) ? i : b, 0); // clona Bokehu bv 3
 const UNI_SKIP = ['uTime', 'uStatic', 'uCover', 'uRes', 'uZoom', 'uOff', 'uRot', 'uBypass', 'uTex', 'uCurve', 'uDepth', 'uLut3', 'uHL', 'uPal', 'uCells', 'uLevels', 'uPalN', 'uSampN', 'uPar', 'uFocus', 'uDAmt', 'uDMode', 'uLens', 'uFlare', 'uBV', 'uBk', 'uLodG', 'uIRHue', 'uTFm'];
+/* hodnoty hledáčku v Metalu počítá appka sama ze stavu foťáku (QNATIVE.nuni, CamBrain.swift); jen co Swift umí (ne film scan, infra, recept se stylem…) */
+const NUNI = { bad: {} };
+function nuniOk() { const f = FILM[S.film] || {}, r = S.camRecipe || {}; return !!(window.QNATIVE && QNATIVE.nuni) && !NUNI.bad[S.film] && !f.scan && !f.ir && !r.style && !r.depth && !(r.tf > 0) && !(r.vflash > 0) && !(r.gv && r.gv < 1.5); }
+window.__qNuniBad = f => { NUNI.bad[f] = 1; NCAM.cstKey = ''; qlog('hodnoty hledáčku ve Swiftu neumí', f); };
 function shaderUni(e, P, w, h, o) { e.size(w, h); e.rec = {}; try { e.render(P, Object.assign({ time: 0 }, o, { dry: true })); } finally { var u = e.rec; e.rec = null; }
   if (u.uDOn || u.uIR || u.uStyle || u.uZebra || u.uVFlash || u.uTF > 0 || (u.uGV || 2) < 1.5) return null;
   for (const k of UNI_SKIP) delete u[k]; delete u.uTF; delete u.uDOn; delete u.uIR; delete u.uStyle; delete u.uZebra; delete u.uVFlash;

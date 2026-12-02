@@ -20,7 +20,7 @@ for (i, c) in cases.enumerated() {
     let P = c["P"] as? [String: Any] ?? [:], w = Int(FilmParams.num(c["w"]) ?? 1200), h = Int(FilmParams.num(c["h"]) ?? 1600)
     let film = P["film"] as? String ?? "?"
     let iso = FilmParams.num(FilmParams.film(film)?["iso"]) ?? 400
-    let got = FilmParams.uniforms(P, w: w, h: h, iso: iso == 0 ? 400 : iso, seed: 7, hasE: false)
+    let got = FilmParams.uniforms(P, w: w, h: h, iso: FilmParams.num(c["iso"]) ?? (iso == 0 ? 400 : iso), seed: 7, hasE: (c["hasE"] as? Bool) ?? false, zoom: FilmParams.num(c["zoom"]) ?? 1)
     let exp = c["out"] as? [String: Any]
     var msgs: [String] = []
     if (exp == nil) != (got == nil) { msgs.append("null: web \(exp == nil) swift \(got == nil)") }

@@ -158,7 +158,7 @@ enum FilmParams {
     static func lutD(_ c: String) -> Bool { guard lutOK(c), let f = film(c) else { return false }; return !(truthy(f["lg"]) || num(f["v2"]) == 4) && has("luts/\(c).png") }
 
     /// hodnoty shaderu jako shaderUni ve webu: { u: [název: hodnota], lut: cesta, curve: base64 } nebo nil
-    static func uniforms(_ P0: [String: Any], w: Int, h: Int, iso isoIn: Double? = nil, seed: Double = 7, hasE: Bool = false) -> [String: Any]? {
+    static func uniforms(_ P0: [String: Any], w: Int, h: Int, iso isoIn: Double? = nil, seed: Double = 7, hasE: Bool = false, zoom: Double = 1) -> [String: Any]? {
         var P = db.def; for (k, v) in P0 { P[k] = v }
         let fcode = P["film"] as? String
         let f = film(fcode) ?? film("P400") ?? [:]
@@ -200,7 +200,7 @@ enum FilmParams {
         let fbw = truthy(f["bw"])
         let g3 = grv >= 3 && fv > 1 && L && (!fbw || bwL), gW = Double(w), gH = Double(h)
         let pGrain = nz(P["grain"], 0), pGsize = nz(P["gsize"], 1)
-        let gNf = 4250 * gH / max(gW, gH) * fk / (pGsize * vmGsize) / (0.84 + 0.16 * isoK) / 1
+        let gNf = 4250 * gH / max(gW, gH) * fk / (pGsize * vmGsize) / (0.84 + 0.16 * isoK) / max(zoom, 1e-3) // digitální zoom hledáčku: zrno zůstane stejně velké vůči obrazu
         let gNe = min(gNf, gH)
         let gA = g3 ? pGrain / 0.5 * vmGrain * (0.84 + 0.16 * isoK) * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0
         u["uGE"] = [0.232 * gA, 0.152 * gA, 0.208 * gA]; u["uGN"] = gNe; u["uGP"] = grv >= 4 ? 1.0 : 0

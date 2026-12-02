@@ -48,7 +48,10 @@ const ROOT = path.join(__dirname, '..', '..');
     add({ film: 'P400' }, 192, 240); add({ film: 'P800P' }, 4096, 3072); add({ film: 'TX400', grain: .8 }, 3000, 3000);
     add({ gv: 1 }); add({ tf: .2 }); add({ film: 'IR' }); add({ vflash: .5 }); add({ style: { type: 'dither', pal: ['#000', '#fff'] } }); add({ film: 'XXX' });
     add({ chr: .3, fsoft: .4, glow: 0 }); add({ film: 'BW400', grv: 4 }); add({ film: 'D3200' }); add({ film: 'FOMA', grv: 2 });
-    const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; });
+    // hledáček v Metalu (CamBrain): hasE, digitální zoom, ISO push / pull
+    const VF = [[{ film: 'P400' }, 1080, 1920, 2, 1600], [{ film: 'C200C', grain: .8 }, 720, 1280, 1.5, 200], [{ film: 'TX400' }, 1080, 1440, 3, 400], [{ film: 'V3-500T', awb: [3200, 2] }, 1080, 1920, 1, 500]];
+    const cases = V.map(([P, w, h]) => { util.e.hasE = false; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso: (FILM[P.film] || {}).iso || 400, seed: 7 }); return { P, w, h, out: U }; })
+      .concat(VF.map(([P0, w, h, zoom, iso]) => { const P = Object.assign(JSON.parse(JSON.stringify(base)), P0); util.e.hasE = true; const U = shaderUni(util.e, Object.assign(DEF(), P), w, h, { iso, seed: 7, zoom }); util.e.hasE = false; return { P, w, h, zoom, iso, hasE: true, out: U }; }));
     return { data, cases, camcases };
   });
   const js = JSON.stringify(r.data);

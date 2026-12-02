@@ -254,7 +254,11 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                     }
                 }
             case "ctl":
-                cam.onCtl = { [weak self] k, v in DispatchQueue.main.async { self?.js("window.__qCtl && window.__qCtl('\(k)', \(v))") } }
+                cam.onCtl = { [weak self] k, v in DispatchQueue.main.async {
+                    // EV kamery a bílá jdou i do hodnot hledáčku počítaných ve Swiftu
+                    if k == "bias", let b = FilmParams.num(v) { CamBrain.shared.setBias(b) }
+                    if k == "awb", let s = v as? String, let d = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [Any] { CamBrain.shared.setAwb(a.compactMap { FilmParams.num($0) }) }
+                    self?.js("window.__qCtl && window.__qCtl('\(k)', \(v))") } }
                 cam.setCtl(films: m["films"] as? [String], film: m["film"] as? Int, ev: m["ev"] as? Double,
                            lenses: m["lenses"] as? [String], lens: m["lens"] as? Int, str: m["str"] as? Double)
             case "stop": cam.stop(); server?.liveClose()
@@ -262,7 +266,14 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                 let on = (m["on"] as? Bool) ?? false
                 if let vol { vol.setRecord(on) { cam.setAudio(on) } } else { cam.setAudio(on) }
             case "vf": mvf?.configure(m)
-            case "uni": mvf?.setUni(m)
+            case "uni": CamBrain.shared.stop(); mvf?.setUni(m)
+            case "cst": // stav foťáku → hodnoty shaderu spočítá appka (CamBrain), web nekreslí naprázdno
+                let b = CamBrain.shared
+                if b.apply == nil {
+                    b.apply = { [weak self] U in self?.mvf?.setUni(U) }
+                    b.failed = { [weak self] f in self?.js("window.__qNuniBad && window.__qNuniBad(\(Self.jsStr(f)))") }
+                }
+                b.update(m)
             case "zoom": cam.setZoom((m["z"] as? Double) ?? 1)
             case "torch": cam.torch((m["on"] as? Bool) ?? false)
             case "focus": cam.focus(x: (m["x"] as? Double) ?? 0.5, y: (m["y"] as? Double) ?? 0.5, lock: (m["lock"] as? Bool) ?? false)
@@ -718,7 +729,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
