@@ -380,6 +380,10 @@ html.mvf #camCanvas{visibility:hidden}
 .pills>#zoomGrp{position:absolute;left:50%;bottom:0;transform:translateX(-50%)}
 .pills>#pEv{position:absolute;right:0;bottom:0}.pills>#pTime{position:absolute;left:0;bottom:0}
 #pEv.cmp{width:54px;letter-spacing:.04em}
+/* Pomůcky: řádek s tím, co se opravdu fotí / natáčí (objektiv · formát senzoru → výsledek) */
+.qpop .qinfo{font:600 10px/1.35 'Geist Mono',monospace;color:var(--amber,#ffc23d);background:rgba(255,194,61,.08);border-radius:10px;padding:7px 9px;margin:2px 0 6px;letter-spacing:.01em}
+.qpop #popQ button{font-size:9px;letter-spacing:.02em;padding:0 2px}
+.qpop .qrow.dis{opacity:.45}
 .zoomgrp button,#pEv{padding-bottom:2px;box-sizing:border-box}
 .vtools .qbadges span{padding:0 9px 0 10px}
 /* ikona slunce má v mřížce 24 px střed o 1 px vlevo nahoře → posun; kartička má ikonu stejně velkou a přesně na místě tlačítka */
@@ -415,7 +419,7 @@ html.mvf #camCanvas{visibility:hidden}
 .px.qpt{shape-rendering:crispEdges;flex:none;display:block;fill:currentColor;filter:none;padding:0}
 .qstrip .ch .tw{font:16px/16px var(--f-px);letter-spacing:0}
 .qstrip .ch.tg.no>*{opacity:.38}
-.qstrip .ch.tg.wait>*{opacity:.55}
+.qstrip .ch.tg.wait>*,.qstrip .ch.wait>*{opacity:.55}
 .qstrip .ch.tg.no::after{content:'';position:absolute;left:6px;right:6px;top:21px;height:2px;background:var(--lcd-ink);opacity:.6;transform:rotate(-14deg)}
 .qstrip .ch.bump>span{animation:qbump .22s}
 @keyframes qbump{40%{transform:translateY(calc(var(--ty,0px) - 3px))}}
@@ -1085,15 +1089,19 @@ body.pcapp .pcwrap{position:fixed;inset:0;width:auto;height:auto;transform:none!
           </div>
           <div class="qpop" id="qPop" role="dialog" aria-label="Pomůcky">
             <h5>POMŮCKY</h5>
+            <div class="qinfo" id="qInfo" hidden></div>
             <button class="qrow" id="tGrid"><span data-ic="grid"></span><span>Mřížka</span><em>VYP</em></button>
             <button class="qrow" id="tTimer"><span data-ic="timer"></span><span>Samospoušť</span><em>VYP</em></button>
             <button class="qrow" id="tMeter"><span data-ic="meter"></span><span>Zebra</span><em>VYP</em></button>
             <button class="qrow" id="pSun"><span data-ic="sun"></span><span>Světlo dnes</span><em></em></button>
             <h5 class="clipopt" hidden>KLIP</h5>
             <button class="qrow clipopt" id="tMic" hidden><span data-ic="mic"></span><span>Zvuk</span><em>ZAP</em></button>
-            <h5 class="rawopt" hidden>RAW</h5>
-            <button class="qrow rawopt" id="tRawMp" hidden><span data-ic="raw"></span><span>Rozlišení</span><em>12 MPX</em></button>
+            <button class="qrow clipopt uhdopt" id="t4k" hidden><span data-ic="expand"></span><span>Rozlišení</span><em>1080P</em></button>
+            <h5 class="rawopt" hidden>KVALITA</h5>
+            <div class="seg rawopt" id="popQ" hidden><button data-q="p12">PRORAW 12</button><button data-q="p48">PRORAW 48</button><button data-q="raw">RAW</button></div>
             <button class="qrow rawopt" id="tKeepDng" hidden><span data-ic="disk"></span><span>Uložit DNG</span><em>VYP</em></button>
+            <h5 class="ogopt" hidden>ZÁBĚR</h5>
+            <button class="qrow ogopt" id="tOg" hidden><span data-ic="camera"></span><span>Open gate</span><em>VYP</em></button>
             <h5 id="popFmtH">FORMÁT</h5>
             <div class="seg" id="popFmt"><button data-f="full">3:4</button><button data-f="tall">9:16</button><button data-f="35">35</button><button data-f="66">6×6</button><button data-f="67">6×7</button></div>
           </div>
@@ -1736,7 +1744,7 @@ async function natLiveOn(revive, noOg) {
     CAM.live = true; CAM.switching = false; drawLive(0);
     spring(1, 0, x => cc.style.filter = x > .01 ? `blur(${x * 14}px) brightness(${1 - x * .35})` : '', { k: 140, c: 22 });
     CAM.err = ''; NCAM.fails = 0; store.set('cam', true); shQuiet(1500); layoutVf(true); updLive();
-    if (NCAM.ogSay) { NCAM.ogSay = false; const a = Math.max(info.w || 0, info.h || 0), b = Math.min(info.w || 0, info.h || 0); if (a) toast((info.og ? 'Open gate 4:3 · ' : 'Video 16:9 · ') + a + '×' + b); } syncZoomBtns(); renderCamInfo(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
+    if (NCAM.ogSay) { NCAM.ogSay = false; const a = Math.max(info.w || 0, info.h || 0), b = Math.min(info.w || 0, info.h || 0); if (a) toast((info.og ? 'Open gate 4:3 · ' : 'Video 16:9 · ') + a + '×' + b); } syncZoomBtns(); renderCamInfo(); updPop(); qlog('hledáček jede', nw + 'x' + nh, 'log', CAM.nlog, lens); return true;
   } catch (e) {
     if (og) { (NCAM.ogBad || (NCAM.ogBad = {}))[lens] = true; if (NCAM.ctrl) NCAM.ctrl.abort(); NCAM.ctrl = null; natPost({ kind: 'ncam', op: 'stop' });
       qlog('open gate se nespustil', lens, e.message); toast('Open gate se nespustil, jede 16:9'); return natLiveOn(revive, true); }
@@ -1790,7 +1798,8 @@ function adaptUi() { const m = camMode(), path = capPath(), nat = window.QNATIVE
   const fh = $('#popFmtH'), fp = $('#popFmt'), noFmt = m === 'KLIP' || m === 'HALF'; if (fh) fh.hidden = noFmt; if (fp) fp.hidden = noFmt;
   if (fh) fh.textContent = ogEff() && CAM.facing !== 'user' ? 'FORMÁT · Z OPEN GATE' : 'FORMÁT';
   const fr = $('#fmtRow'); if (fr) fr.hidden = m === 'KLIP';
-  const og = $('#ogRow'); if (og && nat.og) og.hidden = !['FOTO', 'KLIP'].includes(m);
+  $$('.ogopt').forEach(e => e.hidden = !(nat.og && ['FOTO', 'KLIP'].includes(m) && CAM.facing !== 'user'));
+  $$('.uhdopt').forEach(e => e.hidden = !(nat.uhd && nat.clip && m === 'KLIP'));
   if (NATCAM && CAM.live && CAM.nat && !CAM.switching && CAM.facing !== 'user' && !S.busy && !!NCAM.ogLive !== ogEff()) { clearTimeout(adaptUi.t); adaptUi.t = setTimeout(() => { if (!CAM.switching && !!NCAM.ogLive !== ogEff()) liveOn(); }, 250); } }
 function updModes() { const path = capPath(), r = $('#tRaw'), c = $('#tClip'), key = [path, S.nraw, S.nclip, S.timeIdx, S.dbl, S.fmt, !!S.halfPending, !!S.dblFirst, S.slowMode, S.film, S.isoIdx, CAM.live].join();
   natAudio(); if (key === modeKey) return; modeKey = key; try { adaptUi(); } catch (e) { qlog('adaptUi', String(e.message || e)); }
@@ -2998,6 +3007,7 @@ const QSIS = {
   len: ['..###..', '.#...#.', '#..#..#', '#..##.#', '#.....#', '.#...#.', '..###..'],
   fps: ['#########', '#.......#', '#...#...#', '#...##..#', '#...#...#', '#.......#', '#########'],
   mic: ['..###..', '..###..', '#.###.#', '#.....#', '.#####.', '...#...', '..###..'],
+  q: ['#####..', '#....#.', '#....#.', '#####..', '#..#...', '#...#..', '#....#.'],
   frame: ['##.....##', '#.......#', '.........', '.........', '.........', '#.......#', '##.....##'],
   half: ['#########', '#...#...#', '#...#...#', '#...#...#', '#...#...#', '#...#...#', '#########'],
   double: ['..###.###..', '.#...#...#.', '#...#.#...#', '#...#.#...#', '#...#.#...#', '.#...#...#.', '..###.###..'],
@@ -3033,6 +3043,7 @@ const CTXO = {
   fmt: { ic: 'frame', lab: 'FORMÁT', vals: () => FMT_ORDER.filter(f => f !== 'half'), txt: f => FORMATS[f].l, get: () => S.fmt, set: f => setFmt(f, true) },
   time: { ic: 'len', lab: 'ČAS', vals: () => TIME_STOPS.map((_, i) => i).slice(1), txt: i => TIME_STOPS[i], get: () => S.timeIdx, set: i => { S.timeIdx = i; S.time0 = i; if (timApi) timApi.set(i); updLcd(); } },
   slow: { ic: () => SLOW_MODES[S.slowMode], lab: 'STYL', vals: () => [0, 1, 2], txt: i => SLOW_MODES[i], get: () => S.slowMode, set: i => { S.slowMode = i; updLcd(); } },
+  q: { ic: 'q', lab: 'KVALITA', vals: () => ['p12', 'p48', 'raw'], txt: v => ({ p12: 'P12', p48: 'P48', raw: 'RAW' })[v], get: () => S.q || 'p12', set: v => setQ(v, true) },
   len: { ic: 'len', lab: 'DÉLKA', vals: () => [5, 15, 30, 60], txt: v => mmss(v), get: () => NCLIP.max, set: v => { NCLIP.max = v; store.set('clen', v); } } };
 const CTX = { pk: null, hold: false, k: '' };
 const qIc = o => QSI(typeof o.ic === 'function' ? o.ic() : o.ic);
@@ -3048,7 +3059,7 @@ function ctxHtml() {
   if (m === 'KLIP') { const w = NCLIP.wait, rt = S.busy === 'clip' ? (w && w.t0 ? (performance.now() - w.t0) / 1000 : 0) : null;
     return `<div class="qstrip n3${A}">${film}${rt != null ? `<span class="cell ch rc"><i></i><span>${mmss(rt)}</span></span>` : qChip('len')}<span class="cell ch" aria-label="24 snímků za sekundu">${QSI('fps')}<span>24</span></span></div>`; }
   let mid = '';
-  if (m === 'FOTO') mid = (raw ? qTog('raw', '', !!S.nraw, 'RAW', capPath() !== 'raw') : '') + qChip('fmt');
+  if (m === 'FOTO') mid = (raw ? qChip('q').replace('class="cell ch"', capPath() === 'raw' ? 'class="cell ch"' : 'class="cell ch wait"') : '') + qChip('fmt');
   if (m === 'DLOUHÁ') mid = qChip('time') + qChip('slow');
   if (m === 'HALF') mid = `<span class="cell ch">${QSI('half')}<span>${S.halfPending ? '2/2' : '1/2'}</span></span>` + (raw ? off : '');
   if (m === 'DOUBLE') mid = `<span class="cell ch">${QSI('double')}<span>${S.dblFirst ? '2/2' : '1/2'}</span></span>` + (raw ? off : '');
@@ -3083,9 +3094,30 @@ function c4Gap() { const c = $('#ctxA .c4'); if (!c) return; const R = c.querySe
 function placeModes() { const t = $('#modeTrack'); if (!t || !t.children.length) return; const m = camMode(), b = t.querySelector(`[data-m="${m}"]`); if (!b || !b.offsetWidth) return;
   t.style.transform = `translateX(${-(b.offsetLeft + b.offsetWidth / 2)}px)`; [...t.children].forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); }); }
 function updPP() { const k = pushK(), rk = Math.round(k); $$('#ppSeg button').forEach(b => b.classList.toggle('on', +b.dataset.k === rk && Math.abs(k - rk) < .2)); const o = $('#ppIso'); if (o) { const iso = ISO_STOPS[S.isoIdx]; o.textContent = 'ISO ' + (iso === 'A' ? FILM[S.film].iso : iso); } }
+/* Kvalita fotky: PRORAW 12 / PRORAW 48 / RAW (jeden snímek ze senzoru bez Applu, v šeru appka sama vyfotí ProRAW) */
+function setQ(v, quiet) { if (v === S.q) return; S.q = v; store.set('quality', v); updPop(); camUi(); buzz(4);
+  if (!quiet) toast({ p12: 'PRORAW 12: rychlé, menší DNG', p48: 'PRORAW 48: plné rozlišení senzoru, pomalejší', raw: 'RAW: jeden snímek bez úprav Applu – jen do dobrého světla' }[v]); }
+/* Co se opravdu fotí / natáčí: objektiv · formát senzoru → výsledek (výřez podle záběru videa, formátu a digitálního zoomu) */
+function qInfo() { const i = NCAM.info; if (!i || !CAM.nat || !CAM.live) return '';
+  const m = camMode(), lb = $('#zoomGrp button.on'), lens = lb ? lb.textContent.trim() : '';
+  const fw = Math.max(i.fw || 0, i.fh || 0), fh = Math.min(i.fw || 0, i.fh || 0);
+  if (m === 'KLIP') { if (!fw) return ''; let a = fw, b = fh; if (!(S.uhd && window.QNATIVE && QNATIVE.uhd)) { const k = Math.min(1, 1080 / b); a = Math.round(a * k / 2) * 2; b = Math.round(b * k / 2) * 2; }
+    return `${lens} · ${i.og ? 'OPEN GATE' : 'VIDEO'} ${fw}×${fh} → KLIP ${b}×${a}`; }
+  if (capPath() !== 'raw') return '';
+  const ph = (i.photo || []).map(d => [Math.max(d[0], d[1]), Math.min(d[0], d[1])]).sort((x, y) => x[0] * x[1] - y[0] * y[1]);
+  const s = S.q === 'p48' ? ph[ph.length - 1] : (ph.filter(d => d[0] * d[1] <= 13.5e6).pop() || ph[0]); if (!s) return '';
+  const va = fw && fh ? fw / fh : 4 / 3, la = 1 / FORMATS[S.fmt].ar, z = Math.max(1, S.zoom || 1);
+  let rw = s[0], rh = s[1]; if (va > rw / rh) rh = rw / va; else rw = rh * va;
+  if (rw / rh > la) rw = rh * la; else rh = rw / la;
+  const W = Math.round(Math.min(rw, rh) / z), Hh = Math.round(Math.max(rw, rh) / z);
+  const name = S.q === 'raw' ? 'RAW' : 'PRORAW ' + (S.q === 'p48' ? 48 : 12);
+  return `${lens} · ${name} ${s[0]}×${s[1]} → ${FORMATS[S.fmt].l} ${W}×${Hh}${Math.max(W, Hh) > 4096 ? ' · galerie 4096, DNG plné' : ''}`; }
 function updPop() { const set = (sel, on, t) => { const b = $(sel); if (!b) return; b.classList.toggle('on', !!on); const e = b.querySelector('em'); if (e) e.textContent = t; };
   set('#tGrid', S.grid, S.grid ? 'ZAP' : 'VYP'); set('#tTimer', S.timer, S.timer ? S.timer + ' S' : 'VYP'); set('#tMeter', S.zebra, S.zebra === 2 ? 'FILM' : S.zebra ? 'SENZOR' : 'VYP'); set('#tMic', S.nmic !== false, S.nmic !== false ? 'ZAP' : 'VYP');
-  const t2 = $('#tTimer'), m2 = $('#tMeter'); if (t2) t2.classList.toggle('on2', S.timer === 10); if (m2) m2.classList.toggle('on2', S.zebra === 2); set('#pSun', 0, S.sunTxt || ''); set('#tRawMp', S.mp48, S.mp48 ? '48 MPX' : '12 MPX'); set('#tKeepDng', S.keepDng, S.keepDng ? 'ZAP' : 'VYP');
+  const t2 = $('#tTimer'), m2 = $('#tMeter'); if (t2) t2.classList.toggle('on2', S.timer === 10); if (m2) m2.classList.toggle('on2', S.zebra === 2); set('#pSun', 0, S.sunTxt || ''); $$('#popQ button').forEach(b => b.classList.toggle('on', b.dataset.q === (S.q || 'p12')));
+  { const og = ogEff(); set('#t4k', S.uhd, S.uhd ? (og ? '1440P' : '4K') : '1080P'); }
+  { const na = !!(NCAM.info && NCAM.info.ogAvail === false && CAM.nat), t = $('#tOg'); set('#tOg', !na && S.og, na ? 'NEUMÍ' : S.og ? 'ZAP' : 'VYP'); if (t) t.classList.toggle('dis', na); }
+  { const qi = $('#qInfo'); if (qi) { let s = ''; try { s = qInfo(); } catch {} qi.textContent = s; qi.hidden = !s; } } set('#tKeepDng', S.keepDng, S.keepDng ? 'ZAP' : 'VYP');
   const tb = $('#toolsBtn'); if (tb) tb.classList.toggle('dot', !!(S.grid || S.timer || S.zebra));
   const bd = $('#qBadges'); if (bd) { const h = (S.timer ? `<span class="${S.timer === 10 ? 'b2' : ''}">${iconSVG('timer')}${S.timer}S</span>` : '') + (S.zebra ? `<span class="${S.zebra === 2 ? 'b2' : ''}">${iconSVG('meter')}${S.zebra === 2 ? 'FILM' : 'SEN'}</span>` : '');
     if (bd.innerHTML !== h) { bd.innerHTML = h; try { updSun(); } catch {} } } }
@@ -3127,8 +3159,11 @@ function camUiInit() {
   if (window.QNATIVE && QNATIVE.clip) {
     $('#tMic').onclick = () => { S.nmic = S.nmic === false; store.set('nmic', S.nmic); natAudio(); updPop(); buzz(4); toast(S.nmic ? 'Klip se zvukem' : 'Klip bez zvuku'); }; }
   $('#pSun').onclick = () => { popOn(false); openSun(); };
-  if (window.QNATIVE && QNATIVE.raw) { S.mp48 = !!store.get('mp48', false); S.keepDng = !!store.get('keepDng', false) && NST(); adaptUi();
-    $('#tRawMp').onclick = () => { S.mp48 = !S.mp48; store.set('mp48', S.mp48); updPop(); buzz(4); toast(S.mp48 ? 'RAW 48 Mpx: pomalejší, 4× větší DNG' : 'RAW 12 Mpx: rychlejší'); };
+  S.uhd = !!store.get('uhd', false);
+  $('#t4k').onclick = () => { S.uhd = !S.uhd; store.set('uhd', S.uhd); updPop(); buzz(4); const og = ogEff();
+    toast(S.uhd ? (og ? 'Klip v plném rozlišení open gate 1440p (víc Apple v logu nedá)' : 'Klip 4K: ostřejší, originál ~3× větší') : 'Klip 1080p'); };
+  if (window.QNATIVE && QNATIVE.raw) { S.q = store.get('quality', null) || (store.get('mp48', false) ? 'p48' : 'p12'); S.keepDng = !!store.get('keepDng', false) && NST(); adaptUi();
+    $$('#popQ button').forEach(b => b.onclick = () => { setQ(b.dataset.q); });
     $('#tKeepDng').onclick = () => { if (!NST()) { toast('DNG jde ukládat jen v appce'); return; } S.keepDng = !S.keepDng; store.set('keepDng', S.keepDng); updPop(); buzz(4); toast(S.keepDng ? 'DNG zůstane u fotky' : 'Jen vyvolaná fotka, bez DNG'); };
     updPop(); }
   $$('#popFmt button').forEach(b => b.onclick = () => { setFmt(b.dataset.f); camUi(); });
@@ -3379,10 +3414,11 @@ async function captureNativeRaw(mode) {
   const done = () => { S.busy = null; drawShutter(); hud(); };
   let r;
   try { r = await new Promise((res, rej) => { const id = ++NRAW.seq; NRAW.wait = { id, res, rej }; setTimeout(() => { if (NRAW.wait && NRAW.wait.id === id) { NRAW.wait = null; rej(new Error('kamera neodpověděla')); } }, 20000);
-      window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: !!QNATIVE.bayer, mp48: !!S.mp48, keep: !!S.keepDng }, mean ? { mean } : {})); }); }
+      window.webkit.messageHandlers.qamera.postMessage(still ? { kind: 'still', id } : Object.assign({ kind: 'raw', id, zoom, ultra: !!CAM.ultra, flash: !!S.flash, tele: !!CAM.tele, front: CAM.facing === 'user', bayer: S.q === 'raw', mp48: S.q === 'p48', keep: !!S.keepDng }, mean ? { mean } : {})); }); }
   catch (e) { done(); toast((still ? 'Fotka se nepovedla: ' : 'RAW se nepovedl: ') + e.message); if (still || NRAW.shot) return; if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } return; }
   if (still || NRAW.shot) {} else if (S.screen === 'camera') liveOn(); else { CAM.switching = false; cc.style.filter = ''; } // hledáček zpět hned, vyvolání běží mezitím
   hud('raw', ['VYVOLÁVÁM']);
+  if (!still && S.q === 'raw' && r && r.label && r.label !== 'RAW') toast('Na RAW je málo světla – vyfoceno ProRAW');
   try {
     const get = capGet, files = ['jpg', 'hl', 'depth', 'dng'].map(k => r[k]).filter(Boolean);
     const [bj, bh, bd, bn] = await Promise.all([get(r.jpg), get(r.hl), get(r.depth), get(r.dng)]); window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files });
@@ -3473,7 +3509,7 @@ async function captureNativeClip() {
   try { r = await clipCall(() => {
       let lut = null; try { lut = clipLut(P, CAM.nat && CAM.nlog, camE && camE.st); } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
       const uni = CAM.nat && CAM.nlog ? clipUni(P, camE && camE.st, 0, 0, 1, ciso) : null; // klip v logu = filmový shader fotky v Metalu
-      return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}); }, { len, cap: true }); }
+      return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}); }, { len, cap: true }); }
   catch (e) { done(); toast('Klip se nepovedl: ' + e.message); return; }
   done();
   const nid = uid(), pend = { src: r.src, nid, log: !!r.log, film, rot: cmsg.rot, ciso, cp: cpOf(P) };
@@ -5849,7 +5885,10 @@ function boot2(h) {
   (() => { const h = $('#camHandle'); let sy = 0, on = false; h.addEventListener('pointerdown', e => { on = true; sy = e.clientY; });
     h.addEventListener('pointerup', e => { if (!on) return; on = false; const dy = e.clientY - sy; if (Math.abs(dy) > 20) { setCollapsed(dy > 0); buzz(5); } }); })();
   $$('#fmtSeg button').forEach(b => b.onclick = () => b.dataset.f === 'half' ? setMode('HALF') : setFmt(b.dataset.f));
-  if (window.QNATIVE && QNATIVE.og) { $('#ogRow').hidden = false; S.og = !!store.get('og', false); updOg(); adaptUi();
+  if (window.QNATIVE && QNATIVE.og) { S.og = !!store.get('og', false); updOg(); adaptUi();
+    $('#tOg').onclick = async () => { if (NCAM.info && NCAM.info.ogAvail === false && CAM.nat) { toast('Tenhle objektiv open gate (4:3 s logem) neumí'); return; }
+      S.og = !S.og; store.set('og', S.og); updOg(); updPop(); adaptUi(); buzz(4); toast(S.og ? 'Open gate: celý senzor 4:3 (klip 1440p)' : 'Video 16:9 (klip 1080p / 4K)');
+      NCAM.ogBad = {}; NCAM.ogWarn = null; NCAM.ogSay = true; if (NATCAM && CAM.facing !== 'user' && (CAM.live || store.get('cam', false))) await liveOn(); };
     $$('#ogSeg button').forEach(b => b.onclick = async () => { const v = b.dataset.o === '1'; if (v === !!S.og) return; S.og = v; store.set('og', v); updOg(); adaptUi(); buzz(4);
       NCAM.ogBad = {}; NCAM.ogWarn = null; NCAM.ogSay = true; if (NATCAM && CAM.facing !== 'user' && (CAM.live || store.get('cam', false))) await liveOn(); }); }
   const cycleFmt = () => setFmt(FMT_ORDER[(FMT_ORDER.indexOf(S.fmt) + 1) % FMT_ORDER.length]);
@@ -5921,7 +5960,7 @@ function boot2(h) {
   // RAW z appky: jeden snímek přímo ze senzoru bez Apple úprav (Bayer); co Bayer neumí, vyfotí appka jako ProRAW
   if (window.QNATIVE && QNATIVE.clip) { const b = $('#tClip'); b.hidden = false; S.nclip = !!store.get('nclip', false); b.classList.toggle('on', S.nclip);
     b.onclick = () => { S.nclip = !S.nclip; store.set('nclip', S.nclip); modeKey = ''; updModes(); buzz(4); toast(S.nclip ? (clipWhy() || 'KLIP: spoušť natáčí, další stisk zastaví') : 'KLIP vypnutý, spoušť fotí'); }; }
-  if (window.QNATIVE && QNATIVE.raw) { const b = $('#tRaw'); b.hidden = false; S.nraw = !!store.get('nraw', false);
+  if (window.QNATIVE && QNATIVE.raw) { const b = $('#tRaw'); b.hidden = false; S.nraw = true;
     b.onclick = () => { if (S.nclip) { S.nclip = false; store.set('nclip', false); S.nraw = true; } else S.nraw = !S.nraw; store.set('nraw', S.nraw); modeKey = ''; updModes(); buzz(4); toast(S.nraw ? (rawWhy() || 'RAW: fotí ProRAW, do galerie se uloží vyvolaný (max 4096 px)') : 'RAW vypnutý, fotí se z hledáčku'); }; }
   updModes();
   $('#tFlash').onclick = () => { S.flash = ((S.flash || 0) + 1) % 3; $('#tFlash').classList.toggle('on', S.flash > 0); $('#tFlash').classList.toggle('vint', S.flash === 2); buzz(4);

@@ -342,7 +342,7 @@ enum ClipDevelop {
         let codec: AVVideoCodecType = .hevc
         let wi = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 16_000_000],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: Int(min(50e6, 16e6 * pow(max(1, Double(w * h) / (1920 * 1080)), 0.8)))],   // 4K víc
             AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
                                         AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                         AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]])

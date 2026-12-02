@@ -347,7 +347,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 Ladeni.log("kamera barvy \(dev.localizedName): " + fmt.supportedColorSpaces.map { String($0.rawValue) }.joined(separator: ",") + " (3 = Apple Log, 4 = nejspíš Apple Log 2)")
                 Ladeni.log("kamera start \(lens)\(full ? " full" : "")\(og ? " og" : "") fov\(Int(fmt.videoFieldOfView)) \(dev.localizedName) \(dm.width)x\(dm.height) log=\(log) lensZoom=\(String(format: "%.2f", lz)) pix=\(self.videoOut?.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] ?? "?")")
                 let ogOk = og && Double(max(dm.width, dm.height)) / Double(max(1, min(dm.width, dm.height))) < 1.4
-                done(.success(["log": log, "og": ogOk, "lens": lens, "lensZoom": lz, "w": Int(self.size.width), "h": Int(self.size.height),
+                // pro řádek v Pomůckách: skutečný formát kamery, rozměry fotek (ProRAW 12 / 48) a jestli objektiv umí open gate
+                var pdSet = Set<String>(), pd: [[Int]] = []
+                for f in dev.formats { for d in f.supportedMaxPhotoDimensions where pdSet.insert("\(d.width)x\(d.height)").inserted { pd.append([Int(d.width), Int(d.height)]) } }
+                let ogAv = dev.position != .front && dev.formats.contains { f in let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+                    return Double(max(d.width, d.height)) / Double(max(1, min(d.width, d.height))) < 1.4 && max(d.width, d.height) >= 1920 && f.supportedColorSpaces.contains(.appleLog) }
+                done(.success(["fw": Int(dm.width), "fh": Int(dm.height), "photo": pd, "ogAvail": ogAv, "log": log, "og": ogOk, "lens": lens, "lensZoom": lz, "w": Int(self.size.width), "h": Int(self.size.height),
                                "maxZoom": Double(min(dev.activeFormat.videoMaxZoomFactor, 10)), "torch": dev.hasTorch,
                                "label": dev.localizedName]))
             } catch { Ladeni.log("kamera start CHYBA \(lens): \(error.localizedDescription)"); self.stopNow(); done(.failure(error)) }
@@ -366,7 +371,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // Klip z běžící kamery: HEVC 1080p z těch samých snímků, které vidí hledáček. started = první zapsaný snímek.
     // done se nikdy nevolá na hlavním vlákně → volající nesmí hned volat stop() (ten čeká na frontu kamery), jen přes main.async
-    func record(seconds: Double, started: @escaping () -> Void, done: @escaping (Swift.Result<(URL, Bool, Double), Error>) -> Void) {
+    func record(seconds: Double, uhd: Bool = false, started: @escaping () -> Void, done: @escaping (Swift.Result<(URL, Bool, Double), Error>) -> Void) {
         q.async {
             guard self.session?.isRunning == true, let out = self.videoOut else { return done(.failure(QError(message: "kamera neběží"))) }
             try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
@@ -376,13 +381,14 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             var err: String?
             let exc = QCatch.run {
                 _ = out
-                let k = min(1, 1080 / max(1, min(size.width, size.height)))
+                let k = uhd ? 1 : min(1, 1080 / max(1, min(size.width, size.height)))   // 4K = celý snímek kamery
                 var st: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.hevc,
                                          AVVideoWidthKey: Int((size.width * k / 2).rounded()) * 2,
                                          AVVideoHeightKey: Int((size.height * k / 2).rounded()) * 2]
                 guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { err = "nejde zapisovat"; return }
                 // 10 bitů (log potřebuje jemné stupně); když to kodér odmítne, výchozí profil
-                let main10: [String: Any] = [AVVideoAverageBitRateKey: 24_000_000, AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String]
+                let px = Double(size.width * k) * Double(size.height * k)
+                let main10: [String: Any] = [AVVideoAverageBitRateKey: Int(min(80e6, 24e6 * pow(max(1, px / (1920 * 1080)), 0.8))), AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String]
                 var st10 = st
                 st10[AVVideoCompressionPropertiesKey] = main10
                 if w.canApply(outputSettings: st10, forMediaType: .video) { st = st10 }

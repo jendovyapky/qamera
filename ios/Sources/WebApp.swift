@@ -289,8 +289,8 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let hints = CameraEngine.shared.rawHints // EV kamery a zamčené / ruční ostření → RAW stejně
             CameraEngine.shared.stop() // RAW si zatím otevírá vlastní session (krok 2: ze stejné)
             let id = m["id"] as? Int ?? 0
-            let bayer = false // Honza 30. 11.: vždycky ProRAW (RAW bez úprav se střídal podle světla); dřív ((m["bayer"] as? Bool) ?? false) && !(isoNow > 320)
-            _ = isoNow
+            // kvalita RAW (jeden snímek ze senzoru bez Applu): jen do dobrého světla, v šeru ProRAW (web to podle label řekne)
+            let bayer = ((m["bayer"] as? Bool) ?? false) && !(isoNow > 400)
             raw.capture(zoom: (m["zoom"] as? Double) ?? 1, ultra: (m["ultra"] as? Bool) ?? false,
                         flash: (m["flash"] as? Bool) ?? false, tele: (m["tele"] as? Bool) ?? false, front: (m["front"] as? Bool) ?? false, bayer: bayer, mean: m["mean"] as? Double, manual: manual, bias: hints.0, lens: ((m["front"] as? Bool) ?? false) ? nil : hints.1, mp48: (m["mp48"] as? Bool) ?? false, keep: (m["keep"] as? Bool) ?? false,
                         shot: { [weak self] in DispatchQueue.main.async { self?.js("window.__qRawShot && window.__qRawShot(\(id))") } }) { [weak self] result in
@@ -384,7 +384,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             }
             // kamera appky běží: klip ze stejné session, hledáček jede dál; když to nejde, postaru
             if (m["same"] as? Bool) == true, CameraEngine.shared.isOn {
-                CameraEngine.shared.record(seconds: opts.seconds, started: recording) { rr in
+                CameraEngine.shared.record(seconds: opts.seconds, uhd: (m["uhd"] as? Bool) ?? false, started: recording) { rr in
                     switch rr {
                     case .failure:
                         DispatchQueue.main.async { old() }
@@ -658,7 +658,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {
