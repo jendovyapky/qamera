@@ -3930,7 +3930,7 @@ async function importRaw(f, el, i, N) {
   const m = await import('./raw.js'), r = await m.developRaw(f, setP); setP(.97, 'Ukládám');
   const full = r.canvas, blob = await new Promise(res => full.toBlob(res, 'image/jpeg', .95)); if (!blob) throw new Error('Došla paměť na obrázky');
   const src = shrink(full, WORK); if (src !== full) freeCanvas(full);
-  const P = applyMyDef(Object.assign(DEF(), { film: S.film })); const ph = addPhoto(withHl(src, r.hl), P, 'import', ['import', 'moje', 'raw'], true, uid());
+  const P = applyMyDef(Object.assign(DEF(), { film: 'NONE' })); const ph = addPhoto(withHl(src, r.hl), P, 'import', ['import', 'moje', 'raw'], true, uid());
   ph.date = r.date || new Date(f.lastModified || Date.now()); ph.blob = blob; ph.raw = r.label || 'RAW';
   if (r.hl) { ph.hl = r.hl; ph.hlBlob = await new Promise(res => r.hl.toBlob(res, 'image/png')); rethumb(ph); }
   keep(ph); return ph;
@@ -3949,7 +3949,7 @@ async function pickAdd(a) {
   const [bj, bh] = await Promise.all([capGet(a.jpg), a.hl ? capGet(a.hl) : null]); natPost({ kind: 'rawDone', files: [a.jpg, a.hl].filter(Boolean) });
   if (!bj || !bj.size) throw new Error('prázdný soubor');
   const src = await decodeTo(bj, WORK), hl = bh ? await decodeTo(bh, 8192) : null;
-  const P = applyMyDef(Object.assign(DEF(), { film: S.film })); const ph = addPhoto(hl ? withHl(src, hl) : src, P, 'import', ['import', 'moje'].concat(a.raw ? ['raw'] : []), true, uid());
+  const P = applyMyDef(Object.assign(DEF(), { film: 'NONE' })); const ph = addPhoto(hl ? withHl(src, hl) : src, P, 'import', ['import', 'moje'].concat(a.raw ? ['raw'] : []), true, uid());
   ph.date = exifDate(a.date) || new Date(); ph.blob = bj; if (a.raw) ph.raw = a.raw;
   if (hl) { ph.hl = hl; ph.hlBlob = bh; rethumb(ph); }
   keep(ph); NPICK.ok++; }
@@ -3973,7 +3973,7 @@ window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
     if (el) { el.classList.remove('on'); setTimeout(() => el.remove(), 300); }
     if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; if (S.view === 'pc' && S.photos[0]) pcSelect(S.photos[0]); }
     const v = NPICK.vid, f = n - v, cs = (k, a1, a2, a5) => k === 1 ? a1 : k < 5 ? `${k} ${a2}` : `${k} ${a5}`;
-    if (n || bad) toast((n ? (f && v ? `${cs(f, '1 fotka', 'fotky', 'fotek')} a ${cs(v, '1 video', 'videa', 'videí')}` : f ? cs(f, 'Fotka', 'fotky', 'fotek') : cs(v, 'Video', 'videa', 'videí')) + ` s filmem ${S.film}` : '') + (NPICK.cut ? ' · video zkrácené na 60 s' : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
+    if (n || bad) toast((n ? (f && v ? `${cs(f, '1 fotka', 'fotky', 'fotek')} a ${cs(v, '1 video', 'videa', 'videí')}` : f ? cs(f, 'Fotka', 'fotky', 'fotek') : cs(v, 'Video', 'videa', 'videí')) + (f && !v ? ' bez filmu' : '') + (v ? ` · video s filmem ${S.film}` : '') : '') + (NPICK.cut ? ' · video zkrácené na 60 s' : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
     if (bad) qlog('import hotový', n + ' ok, ' + bad + ' chyb', (a && a.err) || NPICK.fail); }); };
 /* klíčová slova pro Fotky (appka je zapíše do IPTC): Qamera, kód filmu a jeho podtitul → ve Fotkách jde hledat podle filmu */
 const shareKw = P => { const c = P && P.film, f = c && FILM[c]; return ['Qamera'].concat(c && c !== 'NONE' ? [c] : [], f && f.sub ? [f.sub] : []); };
@@ -3991,9 +3991,9 @@ async function importFiles(files) {
   for (const f of rest) {
     try { const url = URL.createObjectURL(f), img = new Image(); img.src = url; await img.decode();
       const k = Math.min(1, 2048 / Math.max(img.naturalWidth, img.naturalHeight)), c = mk(Math.round(img.naturalWidth * k), Math.round(img.naturalHeight * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-      const P = applyMyDef(Object.assign(DEF(), { film: S.film })); const ph = addPhoto(c, P, 'import', ['import', 'moje'], true, uid()); ph.date = new Date(f.lastModified || Date.now()); if (/^image\/(jpeg|png|webp)$/.test(f.type)) ph.blob = f; keep(ph); n++; } catch {}
+      const P = applyMyDef(Object.assign(DEF(), { film: 'NONE' })); const ph = addPhoto(c, P, 'import', ['import', 'moje'], true, uid()); ph.date = new Date(f.lastModified || Date.now()); if (/^image\/(jpeg|png|webp)$/.test(f.type)) ph.blob = f; keep(ph); n++; } catch {}
   }
-  if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; toast(n === 1 ? 'Fotka přidaná s filmem ' + S.film : `${n} fotek přidáno s filmem ${S.film}`); }
+  if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; toast(n === 1 ? 'Fotka přidaná bez filmu' : `${n} fotek přidáno bez filmu`); }
   else if (rest.length) toast('Fotku se nepodařilo načíst');
 }
 /* jednorázovka */

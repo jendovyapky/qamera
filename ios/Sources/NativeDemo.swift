@@ -258,7 +258,28 @@ final class DemoModel: ObservableObject {
     static let maskNames = ["subj": "Předmět", "sky": "Obloha", "bg": "Pozadí"]
     var mask: [String: [String: Double]] { (P["mask"] as? [String: [String: Double]]) ?? [:] }
     func maskVal(_ m: String, _ k: String) -> Double { mask[m]?[k] ?? 0 }
-    func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a; render() }
+    func setMask(_ m: String, _ k: String, _ v: Double) { var a = mask; var b = a[m] ?? [:]; b[k] = v; a[m] = b; P["mask"] = a
+        if k == "edge" || k == "inv" { syncStrokes() }; render() }
+    /// tvar masky: okraj −1…1 (zúžit / rozšířit, max 4 % delší strany, měkký přechod) a obrácení
+    private var shapeKey = ""
+    private let mctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    private func shaped(_ i: Int, _ c: CGContext) -> CGContext {
+        let m = Self.maskKeys[i], e = maskVal(m, "edge"), inv = maskVal(m, "inv") > 0.5
+        guard e != 0 || inv, let cg = c.makeImage() else { return c }
+        let w = c.width, h = c.height
+        var img = CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
+        let ext = img.extent
+        if e != 0 {
+            let r = abs(e) * 0.04 * Double(max(w, h))
+            img = img.clampedToExtent().applyingFilter(e > 0 ? "CIMorphologyMaximum" : "CIMorphologyMinimum", parameters: [kCIInputRadiusKey: r])
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(1, r * 0.35)]).cropped(to: ext)
+        }
+        if inv { img = img.applyingFilter("CIColorInvert") }
+        guard let o = mctx.createCGImage(img, from: ext, format: .L8, colorSpace: CGColorSpaceCreateDeviceGray()),
+              let d = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return c }
+        d.draw(o, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return d
+    }
     var maskOn: Bool { mask.values.contains { $0.values.contains { $0 != 0 } } }
     func maskChanged(_ m: String) -> Bool { (mask[m] ?? [:]).values.contains { $0 != 0 } || !(strokes[m] ?? []).isEmpty }
     func maskFound(_ m: String) -> Bool { guard let r = masks else { return false }; return m == "sky" ? r.skyA > 0 : r.subjA > 0.003 }
@@ -305,14 +326,17 @@ final class DemoModel: ObservableObject {
             drawn[m] = a; changed = true
             chanImg[i] = chans[i].makeImage().map { CIImage(cgImage: $0) }
         }
+        let sk = Self.maskKeys.map { "\(maskVal($0, "edge"))/\(maskVal($0, "inv"))" }.joined(separator: ",")
+        if sk != shapeKey { shapeKey = sk; changed = true }
         guard changed else { return }
         // R předmět, G obloha, B pozadí, alfa 1 – skládá se po bajtech (Core Image by kanály s alfou 0 vynuloval)
         let w = r.w, h = r.h
         var buf = [UInt8](repeating: 255, count: w * h * 4)
         buf.withUnsafeMutableBufferPointer { o in
             for i in 0..<3 {
-                guard chans[i].width == w, chans[i].height == h, let d = chans[i].data else { continue }
-                let bpr = chans[i].bytesPerRow, src = d.assumingMemoryBound(to: UInt8.self)
+                let ch = shaped(i, chans[i])
+                guard ch.width == w, ch.height == h, let d = ch.data else { continue }
+                let bpr = ch.bytesPerRow, src = d.assumingMemoryBound(to: UInt8.self)
                 for y in 0..<h { let ro = y * bpr, rd = y * w * 4; for x in 0..<w { o[rd + x * 4 + i] = src[ro + x] } }
             }
         }
@@ -855,7 +879,7 @@ struct DemoView: View {
         switch model.tab {
         case 0: return 186
         case 2: return 156
-        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? 280 : model.adv != nil ? 214 : 156
+        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? 316 : model.adv != nil ? 214 : 156
         default: return 70
         }
     }
@@ -1219,6 +1243,17 @@ struct AdvPanel: View {
                 Text(kind == "curve" ? "KŘIVKA" : kind == "hsl" ? "HSL · \(DemoModel.hslNames[model.hslSel].uppercased())" : kind == "mask" ? "MASKY · \((DemoModel.maskNames[model.maskSel] ?? "").uppercased())" : "GRADING")
                     .font(QFont.pixel(11)).foregroundStyle(QC.fg)
                 Spacer()
+                if kind == "mask" {
+                    let inv = model.maskVal(model.maskSel, "inv") > 0.5
+                    Button {
+                        model.setMask(model.maskSel, "inv", inv ? 0 : 1); model.commit(); model.flashMask()
+                        UISelectionFeedbackGenerator().selectionChanged()
+                    } label: {
+                        Text("OBRÁTIT").font(QFont.pixel(9)).foregroundStyle(inv ? QC.amber : QC.fg.opacity(0.8))
+                            .padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                }
                 if kind == "curve" {
                     Picker("Kanál", selection: $model.curveCh) { ForEach(["rgb", "r", "g", "b"], id: \.self) { Text($0.uppercased()).tag($0) } }
                         .pickerStyle(.segmented).frame(width: 150)
@@ -1227,7 +1262,7 @@ struct AdvPanel: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         if kind == "curve" { model.setCurve([[0, 0], [1, 1]]) }
                         else if kind == "hsl" { for j in 0..<3 { model.setHsl(model.hslSel, j, 0) } }
-                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
+                        else if kind == "mask" { for k in ["exp", "temp", "sat", "con", "edge", "inv"] { model.setMask(model.maskSel, k, 0) }; model.clearStrokes(model.maskSel); model.flashMask() }
                         else { for k in ["sh", "mid", "hi"] { model.setGrade(k, [0, 0]) } }
                     }
                     model.commit()
@@ -1266,6 +1301,10 @@ struct AdvPanel: View {
             }
             .frame(height: 34)
             .padding(.horizontal, 16)
+            QRangeRow(label: "Okraj", value: model.maskVal(model.maskSel, "edge"), min: -1, max: 1, def: 0,
+                      text: { let i = Int(($0 * 100).rounded()); return i > 0 ? "+\(i)" : i < 0 ? "−\(-i)" : "0" },
+                      set: { model.setMask(model.maskSel, "edge", $0) }, end: { model.commit(); model.flashMask() })
+                .padding(.horizontal, 16)
             ForEach(Self.maskRows, id: \.0) { row in
                 let k = row.0
                 QRangeRow(label: row.1, value: model.maskVal(model.maskSel, k), min: -row.2, max: row.2, def: 0,
