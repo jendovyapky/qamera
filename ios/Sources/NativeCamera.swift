@@ -26,11 +26,23 @@ struct NcToast: Equatable { let id: Int; let t: String; let a: String? }
 
 final class NcModel: ObservableObject {
     @Published var vis = false
-    @Published var vf = CGRect.zero, top = CGRect.zero, strip = CGRect.zero, modesR = CGRect.zero, bot = CGRect.zero
-    @Published var film = "", filmC: [Color] = [], push = "", dot = false
-    @Published var lenses: [NcLens] = [], narrow = false, lensHide = false
-    @Published var ev: String? = nil, evOn = false, evCmp = false
-    @Published var modes: [String] = [], mode = ""
+    @Published var vf = CGRect.zero
+    @Published var top = CGRect.zero
+    @Published var strip = CGRect.zero
+    @Published var modesR = CGRect.zero
+    @Published var bot = CGRect.zero
+    @Published var film = ""
+    @Published var filmC: [Color] = []
+    @Published var push = ""
+    @Published var dot = false
+    @Published var lenses: [NcLens] = []
+    @Published var narrow = false
+    @Published var lensHide = false
+    @Published var ev: String? = nil
+    @Published var evOn = false
+    @Published var evCmp = false
+    @Published var modes: [String] = []
+    @Published var mode = ""
     @Published var chips: [NcChip] = []
     @Published var shut = NcShut()
     @Published var pop: [NcPopItem] = []
