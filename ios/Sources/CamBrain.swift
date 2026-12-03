@@ -33,11 +33,27 @@ final class CamBrain {
     func setBias(_ b: Double) { guard st.bias != b else { return }; st.bias = b; if on { push() } }
     func setAwb(_ a: [Double]) { guard a.count >= 2, st.awb != a else { return }; st.awb = Array(a.prefix(2)); if on { push() } }
     func stop() { on = false; lastKey = "" }
+    /// úpravy klipu (teplota, kontrast, sytost přičtené; grain, halation násobek) – hledáček i natočený klip
+    private var adj: [String: Double] = [:]
+    func setAdj(_ a: [String: Double]) { guard a != adj else { return }; adj = a; if on { push() } }
+    private func adjusted(_ P0: [String: Any]) -> [String: Any] {
+        guard !adj.isEmpty else { return P0 }
+        var P = P0
+        for (k, v) in adj {
+            switch k {
+            case "temp", "con", "sat", "exp": P[k] = (FilmParams.num(P[k]) ?? 0) + v
+            case "grain": P[k] = (FilmParams.num(P[k]) ?? 0.5) * v
+            case "hal": P[k] = (FilmParams.num(P[k]) ?? 1) * v
+            default: break
+            }
+        }
+        return P
+    }
     /// úpravy fotky pro spoušť v appce (jako webové liveP); nil = stav z webu ještě nepřišel
-    func liveP(eb: Double) -> [String: Any]? { guard on else { return nil }; var s = st; s.eb = eb; return CamParams.liveP(s) }
+    func liveP(eb: Double) -> [String: Any]? { guard on else { return nil }; var s = st; s.eb = eb; return adjusted(CamParams.liveP(s)) }
 
     private func push() {
-        let P = CamParams.camParams(st)
+        let P = adjusted(CamParams.camParams(st))
         let isoN = st.iso == "A" ? CamParams.filmIso(st.film) : (Double(st.iso) ?? 400)
         guard var U = FilmParams.uniforms(P, w: w, h: h, iso: isoN, seed: 7, hasE: true, zoom: zoom) else {
             on = false; lastKey = ""; Ladeni.log("hodnoty hledáčku ve Swiftu: film \(st.film) neumí → web"); failed?(st.film); return

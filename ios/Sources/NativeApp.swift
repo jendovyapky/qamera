@@ -51,6 +51,7 @@ final class NativeApp {
     private var expTimer: Timer?
     private var expFlag = Flag()
     private var expK = 0.0
+    private var steady: Steady?
     final class Flag { var v = false }
     static let slowMs: [Int: Double] = [1: 250, 2: 500, 3: 1000, 4: 2000, 5: 4000, 6: 8000, 7: 15000]
     static let slowNames = ["STOPY", "POHYB", "HEDVÁBÍ"]
@@ -86,8 +87,29 @@ final class NativeApp {
         touch.onHold = { [weak self] p in self?.focus(p, lock: true) }
         touch.onEv = { [weak self] dy, end in self?.evDrag(dy, end) }
         touch.onTime = { [weak self] dx, end in self?.timeDrag(dx, end) }
+        nc.popExtra = { [weak self] in
+            guard let self else { return [] }
+            let on = self.flag("nc.spot", false)
+            return [["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on]]
+        }
+        touch.spotMode = flag("nc.spot", false)
         loadThumb()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runPend() }
+        // návrat po pádu: appka spadla na popředí (nc.alive zůstal true) → otevřít, kde uživatel byl
+        let crashed = (store.get("nc.alive") as? Bool) ?? false
+        store.set("nc.alive", true)
+        if crashed, let rs = store.get("nc.resume") as? [String: Any] {
+            Ladeni.log("návrat po pádu: \(rs)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.resume(rs) }
+        }
+    }
+    private func resume(_ rs: [String: Any]) {
+        guard gal == nil else { return }
+        openGallery()
+        gal?.say("Appka minule spadla – vráceno, kde jsi byl", 3)
+        if let id = FilmParams.num(rs["ed"]).map({ Int($0) }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.openEditor(id) }
+        }
     }
 
     // MARK: stav
@@ -249,9 +271,11 @@ final class NativeApp {
         ctl?.volRecord(want) { c.setAudio(want) }
     }
     func foreground() {
+        store.set("nc.alive", true)
         if screen == "camera" { ctl?.volCam(true); startCam() }
     }
     func background() {
+        store.set("nc.alive", false)
         if rt.busy == "exp" { cancelLong() }
         rt.live = false; recT0 = nil; tick?.invalidate(); countdown?.invalidate(); countdown = nil
         if rt.busy == "timer" { rt.busy = "" }
@@ -259,6 +283,10 @@ final class NativeApp {
     }
     /// hodnoty hledáčku (CamBrain → MetalViewfinder)
     private func brain() {
+        var ad: [String: Double] = [:]
+        for (k, v) in (store.get("nc.cadj") as? [String: Any]) ?? [:] { if let d = FilmParams.num(v) { ad[k] = d } }
+        if nc.cadj != ad { nc.cadj = ad }
+        CamBrain.shared.setAdj(mode == "KLIP" ? ad : [:])
         let (pw, ph) = pxSize()
         let cs = camSet()[st.film], md = (store.get("myDef") as? [String: [String: Any]])?[st.film]
         var s: [String: Any] = ["film": st.film, "ev": ev, "iso": st.iso, "fmt": st.fmt]
@@ -286,6 +314,8 @@ final class NativeApp {
         case "lens": let ls = lenses(); if let i = FilmParams.num(v).map({ Int($0) }), i >= 0, i < ls.count { setLens(ls[i].z) }
         case "str": if let s = FilmParams.num(v) { tune("str", s / 100) }
         case "aflock": touch.lockText(Int(FilmParams.num(v) ?? 0))
+        case "spot": if flag("nc.spot", false), screen == "camera", let e = FilmParams.num(v) { touch.spotValue(e + ev) }
+        case "focused": if screen == "camera" { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7); touch.focusPulse() }
         default: break
         }
     }
@@ -347,6 +377,9 @@ final class NativeApp {
                 st.iso = Self.isoStops.min { abs(log2(Double($0)!) - want) < abs(log2(Double($1)!) - want) } ?? "A"
             }
             saveState(); brain(); push(); nc.sheetSwift()
+        case "cadj":
+            store.set("nc.cadj", (a as? [String: Double]) ?? [:])
+            brain(); push()
         case "fmt": if let f = a as? String, CamParams.format(f) != nil { st.fmt = f; saveState(); brain(); layout(); nc.sheetSwift() }
         case "tune":
             if let k = a as? String, let r = CamParams.data.frows.first(where: { ($0.first as? String) == k }), r.count >= 5, let sc = FilmParams.num(r[4]), sc != 0 {
@@ -463,6 +496,11 @@ final class NativeApp {
             case "#tKeepDng": toggle("keepDng", false)
             case "#tOgF": toggle("ogf", true); ogBad.remove(lens); restartIfOg()
             case "#tOg": toggle("og", false); ogBad.remove(lens); restartIfOg()
+            case "#tSpot":
+                toggle("nc.spot", false)
+                let on = flag("nc.spot", false)
+                touch.spotMode = on
+                if !on { cam.spotPt = nil; touch.spotAt(nil) } else { toast("Ťukni = změř bod · podrž = zámek expozice podle bodu") }
             default: break
             }
         }
@@ -476,7 +514,9 @@ final class NativeApp {
         guard rt.live, rt.busy.isEmpty || rt.busy == "clip" else { return }
         let z = max(1, st.vz)
         let x = 0.5 + (Double(p.x) - 0.5) / z, y = 0.5 + (Double(p.y) - 0.5) / z
-        cam.focus(x: x, y: y, lock: lock)
+        let spot = flag("nc.spot", false)
+        cam.focus(x: x, y: y, lock: lock, expo: !spot)
+        if spot { cam.spotPt = CGPoint(x: x, y: y); touch.spotAt(p) }
         UISelectionFeedbackGenerator().selectionChanged()
     }
     private func evDrag(_ dy: CGFloat, _ end: Bool) {
@@ -484,7 +524,10 @@ final class NativeApp {
         let steps = (-Double(dy) / 22).rounded()
         var v = max(-3, min(3, evT0 + steps / 3))
         if abs(v) < 0.01 { v = 0 }
-        if abs(v - ev) > 0.001 { ev = v; UISelectionFeedbackGenerator().selectionChanged(); brain(); push() }
+        if abs(v - ev) > 0.001 {
+            if v == 0 { UIImpactFeedbackGenerator(style: .medium).impactOccurred() } else { UISelectionFeedbackGenerator().selectionChanged() }
+            ev = v; brain(); push()
+        }
         touch.showHud("EXPOZICE", Self.fmtEv(ev), pos: Int((ev * 3).rounded()) / 3 + 3, n: 7)
         if end { saveState() }
     }
@@ -575,11 +618,15 @@ final class NativeApp {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if dur >= 4 { toast("Dlouhá expozice: drž telefon v klidu. Spoušť ji zruší.") }
         let t0 = CACurrentMediaTime(), mode = st.slow
+        let sd = rt.front ? nil : Steady(), fk = cam.focalK()
+        steady = sd
         let sv: [String: Any] = ["ar": CamParams.format(st.fmt)?.ar ?? 0.75, "vz": st.vz, "va": 0, "mir": false, "rot": CameraEngine.orient, "P": P,
                                  "kind": "live", "tags": ["kamera", "dlouha"], "heic": false]
         cam.grab { img in
             if fl.v || CACurrentMediaTime() - t0 > dur + 0.05 { return false }
-            sk.add(img); return true
+            let e = img.extent
+            let w = fk.flatMap { k in sd?.transform(for: e, f: k * max(e.width, e.height)) }
+            sk.add(img, warp: w); return true
         }
         expTimer?.invalidate()
         expTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] t in
@@ -589,12 +636,14 @@ final class NativeApp {
             guard k >= 1 else { return }
             t.invalidate(); self.expTimer = nil; fl.v = true
             self.cam.grabStop()
+            if let s = self.steady { s.stop(); Ladeni.log("dlouhá expozice: gyroskop \(s.frames) snímků, největší posun \(Int(s.maxShift)) px"); self.steady = nil }
             self.finishLong(sk, sv, dur: dur, mode: mode)
         }
     }
     private func cancelLong() {
         expFlag.v = true; expTimer?.invalidate(); expTimer = nil
         cam.grabStop(); stack = nil; expK = 0
+        steady?.stop(); steady = nil
         rt.busy = ""; push()
         toast("Expozice zrušená")
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -902,6 +951,7 @@ final class NativeApp {
                      "np": ["P": P, "iso": iso, "apl": apl, "uni": apl == 0] as [String: Any], "save": save] as [String: Any])
     }
     private func clipEv(_ e: String, _ id: Int, _ d: Any?) {
+        BgDev.shared.event(e, id, d)
         if let g = devIds[id] { devEv(e, id, d, g); return }
         if let s = pendIds[id] { pendEv(e, id, d, s); return }
         if e == "ok" || e == "fail" {
@@ -1011,6 +1061,7 @@ final class NativeApp {
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
         model.native = true
+        store.set("nc.resume", ["gal": 1])
         model.onClipFilm = { [weak self, weak model] id, f, a in if let model { self?.redevelopClip(id, f, a, model) } }
         gal = model
         model.onEdit = { [weak self] id in self?.openEditor(id) }
@@ -1021,6 +1072,7 @@ final class NativeApp {
             if let after, let model { self.galJS(after, model) }
             wk?.dismiss(animated: !(model?.noAnim ?? false))
             self.gal = nil
+            self.store.set("nc.resume", nil)
             self.camScreen(true)
             self.loadThumb()
         }
@@ -1067,7 +1119,11 @@ final class NativeApp {
             model.onSave = onSave
         }
         weak var wk: UIViewController?
-        let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in wk?.dismiss(animated: true); self?.gal?.reloadSoon() })
+        store.set("nc.resume", ["ed": id])
+        let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in
+            wk?.dismiss(animated: true); self?.gal?.reloadSoon()
+            if self?.gal != nil { self?.store.set("nc.resume", ["gal": 1]) } else { self?.store.set("nc.resume", nil) }
+        })
         wk = hc
         hc.modalPresentationStyle = .fullScreen
         hc.overrideUserInterfaceStyle = .dark
@@ -1153,7 +1209,10 @@ final class NativeApp {
 
 /// dotyky v hledáčku (appka bez webu): ťuknutí = ostření, podržení = zámek, svislý tah = EV; kreslí mřížku, rámeček ostření a odpočet
 final class NativeTouch: UIView {
-    var vf = CGRect.zero { didSet { if vf != oldValue { setNeedsDisplay() } } }
+    var vf = CGRect.zero { didSet { if vf != oldValue { setNeedsDisplay(); placeSpot() } } }
+    var spotMode = false   // bodové měření: ťuknutí ukáže kroužek s EV místo rámečku ostření
+    private let spot = UIView(), spotL = UILabel()
+    private var spotRel: CGPoint?
     var grid = false { didSet { if grid != oldValue { setNeedsDisplay() } } }
     var onTap: ((CGPoint) -> Void)?
     var onHold: ((CGPoint) -> Void)?
@@ -1183,6 +1242,14 @@ final class NativeTouch: UIView {
         lockL.frame = CGRect(x: -40, y: -16, width: 150, height: 12)
         box.addSubview(lockL)
         addSubview(box)
+        spot.frame = CGRect(x: 0, y: 0, width: 46, height: 46); spot.isUserInteractionEnabled = false; spot.alpha = 0
+        spot.layer.cornerRadius = 23; spot.layer.borderWidth = 1.5; spot.layer.borderColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        let dot = UIView(frame: CGRect(x: 21, y: 21, width: 4, height: 4)); dot.backgroundColor = .white; dot.layer.cornerRadius = 2; spot.addSubview(dot)
+        spotL.font = UIFont(name: "GeistMono-SemiBold", size: 11) ?? .monospacedSystemFont(ofSize: 11, weight: .semibold)
+        spotL.textColor = .white; spotL.textAlignment = .center; spotL.frame = CGRect(x: -57, y: 52, width: 160, height: 14)
+        spotL.layer.shadowColor = UIColor.black.cgColor; spotL.layer.shadowOpacity = 0.8; spotL.layer.shadowRadius = 3; spotL.layer.shadowOffset = .zero
+        spot.addSubview(spotL)
+        addSubview(spot)
         countL.font = UIFont(name: "Doto-Black", size: 120) ?? .systemFont(ofSize: 110, weight: .heavy)
         countL.textColor = .white; countL.textAlignment = .center; countL.alpha = 0
         countL.layer.shadowColor = UIColor.black.cgColor; countL.layer.shadowOpacity = 0.6; countL.layer.shadowRadius = 10; countL.layer.shadowOffset = .zero
@@ -1220,6 +1287,32 @@ final class NativeTouch: UIView {
             UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.75, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.hud.alpha = 1; self.hud.transform = .identity })
         }
     }
+    /// kroužek bodového měření (bod v hledáčku 0…1, nil = schovat)
+    func spotAt(_ r: CGPoint?) {
+        spotRel = r
+        guard r != nil else { UIView.animate(withDuration: 0.25) { self.spot.alpha = 0 }; return }
+        placeSpot(); spotL.text = "…"; spot.alpha = 1
+        spot.transform = CGAffineTransform(scaleX: 1.35, y: 1.35)
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: { self.spot.transform = .identity })
+    }
+    private func placeSpot() {
+        guard let r = spotRel else { return }
+        spot.center = CGPoint(x: vf.minX + r.x * vf.width, y: vf.minY + r.y * vf.height)
+    }
+    /// EV bodu ve výsledné fotce proti střední šedé
+    func spotValue(_ v: Double) {
+        guard spotRel != nil else { return }
+        let w = v >= 3 ? "BÍLÁ" : v >= 1.7 ? "SVĚTLA" : v > -1.7 ? "STŘED" : v > -3.5 ? "STÍNY" : "ČERNÁ"
+        let n = (abs(v) < 0.05 ? "±0,0" : (v > 0 ? "+" : "\u{2212}") + String(format: "%.1f", abs(v)).replacingOccurrences(of: ".", with: ","))
+        spotL.text = n + " EV · " + w
+    }
+    /// doostřeno: rámeček (nebo kroužek bodu) krátce cukne
+    func focusPulse() {
+        let v = spotMode && spotRel != nil ? spot : box
+        guard v.alpha > 0.05 else { return }
+        v.transform = CGAffineTransform(scaleX: 0.86, y: 0.86)
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: { v.transform = .identity })
+    }
     func hideHud() {
         UIView.animate(withDuration: 0.35, delay: 0.7, options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.hud.alpha = 0 })
     }
@@ -1256,7 +1349,7 @@ final class NativeTouch: UIView {
         countL.text = String(n); countL.alpha = 1; countL.transform = CGAffineTransform(scaleX: 1.3, y: 1.3)
         UIView.animate(withDuration: 0.35) { self.countL.transform = .identity }
     }
-    @objc private func tapped(_ g: UITapGestureRecognizer) { let p = g.location(in: self); showBox(p, lock: false); onTap?(rel(p)) }
+    @objc private func tapped(_ g: UITapGestureRecognizer) { let p = g.location(in: self); if !spotMode { showBox(p, lock: false) }; onTap?(rel(p)) }
     @objc private func held(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began else { return }
         let p = g.location(in: self); showBox(p, lock: true); lockL.text = "…"; onHold?(rel(p))

@@ -156,7 +156,7 @@ final class DemoModel: ObservableObject {
     static let tune: [DemoParam] = [
         strP,
         DemoParam(id: "grain", label: "Grain", icon: "grain", min: 0, max: 1.5, step: 0.01, def: 0.5),
-        DemoParam(id: "gsize", label: "Velikost zrna", icon: "grain", min: 0.5, max: 3, step: 0.01, def: 1),
+        DemoParam(id: "gsize", label: "Velikost grainu", icon: "grain", min: 0.5, max: 3, step: 0.01, def: 1),
         DemoParam(id: "hal", label: "Halation", icon: "halo", min: 0, max: 3, step: 0.02, def: 1),
         DemoParam(id: "bloom", label: "Bloom", icon: "bloom", min: 0, max: 1.5, step: 0.01, def: 0.15),
         DemoParam(id: "glow", label: "Glow", icon: "mist", min: 0, max: 1.5, step: 0.01, def: 0, film: true),
@@ -665,12 +665,21 @@ final class DemoModel: ObservableObject {
         fut = []; last = P
         scheduleThumbs(); refreshBefore()
         learnFilm()
+        saveSoon()
+    }
+    private var saveWork: DispatchWorkItem?
+    /// úpravy se zapíšou 1,2 s po poslední změně (kdyby appka spadla, nic se neztratí)
+    func saveSoon() {
+        saveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in guard let self else { return }; self.onSave?(self.json) }
+        saveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
     }
 
     // MARK: tvoje výchozí (jako web factBase / filmBase / learnFilm / swapFilm)
 
     static let frows: [(k: String, l: String, sc: Double)] = [("str", "Síla", 100), ("chr", "Charakter", 100), ("fsoft", "Měkkost", 100), ("nexp", "Exp. negativu", 10),
-                                                                ("hal", "Halation", 100), ("bloom", "Bloom", 100), ("glow", "Glow", 100), ("grain", "Grain", 100), ("gsize", "Velikost zrna", 100)]
+                                                                ("hal", "Halation", 100), ("bloom", "Bloom", 100), ("glow", "Glow", 100), ("grain", "Grain", 100), ("gsize", "Velikost grainu", 100)]
     static func factBase(_ code: String) -> [String: Double] {
         let f = FilmParams.film(code) ?? FilmParams.film("P400") ?? [:]
         return ["str": 1, "chr": FilmParams.num(f["chr"]) ?? 0.6, "fsoft": FilmParams.num(f["fsoft"]) ?? 0, "nexp": 0, "hal": 1, "bloom": 0.15,

@@ -39,6 +39,8 @@ targets:
         NSMicrophoneUsageDescription: Qamera nahrává zvuk ke klipům.
         NSLocationWhenInUseUsageDescription: Qamera podle polohy spočítá zlatou a modrou hodinu. Poloha se zaokrouhlí a zůstane jen v telefonu.
         NSPhotoLibraryAddUsageDescription: Qamera ukládá vyfocené snímky do Fotek.
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).clip"]
+        UIBackgroundModes: [processing]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: eu.jendovyapky.qamera.dev

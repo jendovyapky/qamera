@@ -74,6 +74,8 @@ final class NcModel: ObservableObject {
     @Published var menu: [NcMenuItem] = CamMenu.items
     @Published var acts: [NcAct] = []
     @Published var actsN = 0
+    @Published var cadj: [String: Double] = [:]   // úpravy živého klipu (appka bez webu)
+    var popExtra: (() -> [[String: Any]])?         // řádky Pomůcek navíc (bodové měření), za Zebrou
     private var shClosed = Date.distantPast
     private var fq: SheetIn?                  // stav výběru filmu z webu – data okna počítá CamSheet (QNATIVE.nsheet)
     /* jádro foťáku (QNATIVE.ncore): web posílá jen stav a co kamera umí (cq), režim, pásek a spoušť počítá CamCore;
@@ -201,16 +203,27 @@ final class NcModel: ObservableObject {
         func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<NcModel, T>, _ v: T) { if self[keyPath: kp] != v { self[keyPath: kp] = v } }
         set(\.modes, CamCore.modes(rt).filter { modeFilter?.contains($0) ?? true })
         set(\.mode, CamCore.mode(core, rt))
-        set(\.chips, Self.chipsOf(CamCore.strip(core, rt)))
+        var sa = CamCore.strip(core, rt)
+        if native != nil { // KLIP: místo údaje 24 fps úpravy klipu
+            for i in sa.indices where (sa[i]["k"] as? String) == "fps" {
+                sa[i] = ["k": "cadj", "kind": "cadj", "ic": "adj", "t": cadj.isEmpty ? "ÚPRAVY" : "ÚPRAVY •"]
+            }
+        }
+        set(\.chips, Self.chipsOf(sa))
         let sh = CamCore.shut(core, rt)
         set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
                           busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: lit))
         set(\.film, core.film)
         set(\.filmC, ((CamSheet.info(core.film, QStore.shared.sheetIn(SheetIn()))?["c"] as? [String]) ?? []).map { Color(hex: $0) })
         set(\.push, CamCore.push(core))
-        set(\.dot, core.grid || core.timer != 0 || core.zebra != 0)
+        let ex = popExtra?() ?? []
+        set(\.dot, core.grid || core.timer != 0 || core.zebra != 0 || ex.contains { ($0["on"] as? Bool) == true })
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
-        if let px { set(\.pop, Self.popItems(CamPop.pop(core, rt, px))) }
+        if let px {
+            var a = CamPop.pop(core, rt, px)
+            if !ex.isEmpty, let i = a.firstIndex(where: { ($0["id"] as? String) == "#tMeter" }) { a.insert(contentsOf: ex, at: i + 1) }
+            set(\.pop, Self.popItems(a))
+        }
     }
     /// spoušť: RAW / fotku z logu udělá appka sama (NativeShot), zbytek web
     func shoot() { if !(hasCore && NativeShot.shared.shoot(core, rt)) { call("shoot") } }
@@ -312,9 +325,11 @@ private enum NcC {
     static let teal = Color(hex: "#5fd4e6"), icon = Color(hex: "#b4aca2"), panel = Color(hex: "#191715"), panel2 = Color(hex: "#221f1c")
     static let small: [String: [String]] = [
         "q": ["#####..", "#....#.", "#....#.", "#####..", "#..#...", "#...#..", "#....#."],
+        "adj": ["..#....", "#######", "..#....", ".......", "....#..", "#######", "....#.."],
     ]
     static func smallRows(_ n: String) -> [String] { PixelIcons.small[n] ?? small[n] ?? [] }
     static let big: [String: [String]] = [
+        "spot": ["....####....", "..##....##..", ".#........#.", ".#...##...#.", "#...####...#", "#...####...#", ".#...##...#.", ".#........#.", "..##....##..", "....####...."],
         "mic": ["....####....", "...######...", "...######...", "...######...", ".#.######.#.", ".#..####..#.", "..#......#..", "...######...", ".....##.....", "...######..."],
     ]
     static func bigRows(_ n: String) -> [String] { PixelIcons.big[n] ?? big[n] ?? [] }
@@ -363,11 +378,11 @@ struct NcView: View {
             if m.bot.width > 0 { bottom.at(m.bot) }
             if m.popOpen { popView.transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity)) }
             if !m.sheet.isEmpty {
-                Color.black.opacity(m.sheet == "film" ? 0.001 : 0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
+                Color.black.opacity(m.sheet == "film" || m.sheet == "cadj" ? 0.001 : 0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
                     .transition(.opacity)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if m.sheet == "film" { NcFilmPanel(m: m) } else if m.sheet == "sun" { NcSunPanel(m: m) } else if m.sheet == "acts" { NcActsPanel(m: m) } else { NcMenuPanel(m: m) }
+                    if m.sheet == "film" { NcFilmPanel(m: m) } else if m.sheet == "cadj" { NcClipAdjPanel(m: m) } else if m.sheet == "sun" { NcSunPanel(m: m) } else if m.sheet == "acts" { NcActsPanel(m: m) } else { NcMenuPanel(m: m) }
                 }
                 .transition(.move(edge: .bottom))
             }
@@ -631,6 +646,8 @@ struct NcStrip: View {
         switch c.kind {
         case "film":
             Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: { body }.buttonStyle(NcPress(k: 0.94))
+        case "cadj":
+            Button { UISelectionFeedbackGenerator().selectionChanged(); m.openSheet("cadj") } label: { body }.buttonStyle(NcPress(k: 0.94))
         case "pk":
             body.gesture(stepGesture(c))
         default:
@@ -1060,6 +1077,41 @@ struct NcMenuPanel: View {
 }
 
 /// Světlo dnes (krok 5): graf dráhy Slunce s pásy zlaté a modré hodiny, časy, poloha z iOS – jako webové openSun
+/// úpravy živého klipu: hledáček je ukazuje hned a natočený klip je dostane v receptu
+struct NcClipAdjPanel: View {
+    @ObservedObject var m: NcModel
+    private struct R { let k: String; let l: String; let a: Double; let b: Double; let d: Double; let mul: Bool }
+    private let rows = [R(k: "temp", l: "Teplota", a: -1, b: 1, d: 0, mul: false), R(k: "con", l: "Kontrast", a: -1, b: 1, d: 0, mul: false),
+                        R(k: "sat", l: "Saturace", a: -1, b: 1, d: 0, mul: false), R(k: "grain", l: "Grain", a: 0, b: 2, d: 1, mul: true),
+                        R(k: "hal", l: "Halation", a: 0, b: 3, d: 1, mul: true)]
+    var body: some View {
+        NcPanel(m: m) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Úpravy klipu").font(QFont.text(17, .semibold)).foregroundStyle(QC.fg)
+                    Spacer()
+                    Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); m.cadj = [:]; m.call("cadj", [String: Double]()) } label: {
+                        Text("VÝCHOZÍ").font(QFont.pixel(10)).foregroundStyle(m.cadj.isEmpty ? QC.dim : QC.amber)
+                            .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain).disabled(m.cadj.isEmpty)
+                }
+                ForEach(rows, id: \.k) { r in
+                    QRangeRow(label: r.l, value: m.cadj[r.k] ?? r.d, min: r.a, max: r.b, def: r.d,
+                              text: { v in r.mul ? "\(Int((v * 100).rounded())) %" : (v > 0.005 ? "+" : "") + "\(Int((v * 100).rounded()))" },
+                              set: { v in
+                                  if abs(v - r.d) < 0.005 { m.cadj[r.k] = nil } else { m.cadj[r.k] = v }
+                                  m.call("cadj", m.cadj)
+                              }, end: {})
+                }
+                Text("Platí pro hledáček i natočený klip. Film, jeho barvy a křivka zůstávají ze spektrafilmu.")
+                    .font(QFont.text(11.5)).foregroundStyle(QC.mute).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4).padding(.bottom, 4)
+        }
+    }
+}
+
 struct NcSunPanel: View {
     @ObservedObject var m: NcModel
     @State private var pos = SunCalc.pos()

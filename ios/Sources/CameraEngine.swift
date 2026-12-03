@@ -95,6 +95,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     /// geometrický průměr jasu hledáčku na světle scény (jako webové liveMean) – jas pro vyvolání RAW, měří appka sama
     private(set) var viewMean: Double?
     private var meanT = 0.0
+    /// bodové měření: bod v obraze na výšku (0…1), appka každých 0,2 s pošle onCtl("spot", EV bodu proti šedé 18 %)
+    var spotPt: CGPoint?
+    private var spotT = 0.0
+    private var afWatch = 0.0, afSaw = false   // haptika po doostření (onCtl "focused")
     private var pktMs = 0.0
     var onFrame: ((Data) -> Void)?   // LocalServer → /__live
     private var lastISO: Float = 0
@@ -624,7 +628,8 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             if on { try? d.setTorchModeOn(level: 1) } else { d.torchMode = .off }; d.unlockForConfiguration() }
     }
     // ťuknutí do hledáčku: x, y 0…1 v obraze na výšku → bod v senzoru (na šířku, otočený o 90°)
-    func focus(x: Double, y: Double, lock: Bool = false) {
+    func focus(x: Double, y: Double, lock: Bool = false, expo expo0: Bool = true) {
+        afWatch = CACurrentMediaTime(); afSaw = false
         if manFocus != nil { // ťuknutí = zpět AF (posuvník Ostření na bočním tlačítku na AF)
             manFocus = nil
             DispatchQueue.main.async { if #available(iOS 18.0, *) { self.syncCtl() }; self.onCtl?("focus", 0) }
@@ -632,12 +637,13 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         q.async { guard let d = self.device, (try? d.lockForConfiguration()) != nil else { return }
             let p = CGPoint(x: y, y: 1 - x)
             let wasLocked = self.afLock || self.aeLock || self.wbLock
+            let expo = expo0 || wasLocked || lock   // bodové měření: ťuknutí jen ostří, expozice zůstane
             if self.aeLock { self.aeLock = false; self.ebFrom = self.ebNow; self.ebT = CACurrentMediaTime() }
             self.autoExpo = self.manIso == nil && self.manDur == nil
             if self.wbLock { self.wbLock = false; if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { d.whiteBalanceMode = .continuousAutoWhiteBalance } }
             self.lockSaved = nil
             if d.isFocusPointOfInterestSupported { d.focusPointOfInterest = p; if d.isFocusModeSupported(.autoFocus) { d.focusMode = .autoFocus } }
-            if d.isExposurePointOfInterestSupported, self.manIso == nil, self.manDur == nil { d.exposurePointOfInterest = p; if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
+            if expo, d.isExposurePointOfInterestSupported, self.manIso == nil, self.manDur == nil { d.exposurePointOfInterest = p; if d.isExposureModeSupported(.continuousAutoExposure) { d.exposureMode = .continuousAutoExposure } }
             d.unlockForConfiguration()
             if wasLocked && self.autoExpo { self.applyBias() } // EV kamery zpět (zamčená expozice ho nebrala)
             self.afLock = lock; self.lockPos = nil
@@ -687,6 +693,16 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         mv?.frame(img, log: log, peak: peakNow > 0 ? Float(min(4, max(1, device?.videoZoomFactor ?? 1))) : 0, eb: ebNow) // krok peakingu = zoom kamery
         let now = CACurrentMediaTime(), mvLive = mv?.live ?? false
         if log, now - meanT > 0.25 { meanT = now; _ = QCatch.run { self.viewMean = self.measureMean(img) } }
+        if log, let sp = spotPt, now - spotT > 0.2 {
+            spotT = now
+            var e: Double?
+            _ = QCatch.run { e = self.measureSpot(img, sp) }
+            if let e { onCtl?("spot", e - Double(ebNow)) }
+        }
+        if afWatch > 0, sent % 2 == 0, let d = device {
+            if d.isAdjustingFocus { afSaw = true; if now - afWatch > 1.5 { afWatch = 0 } }
+            else if afSaw || now - afWatch > 0.5 { afWatch = 0; onCtl?("focused", 1) }
+        }
         let low = mvLive && feedLow, minDt = low ? 0.5 : mvLive ? 1.0 / 4 : 1.0 / 31
         guard onFrame != nil, canSend(), now - lastFrame > minDt else { return }
         lastFrame = now
@@ -785,6 +801,33 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
         crashChecked = off
         return off
+    }
+
+    /// jas malého bodu (3 % kratší strany) ve zdroji hledáčku → EV proti šedé 18 % (rameno vrácené jako measureMean)
+    private func measureSpot(_ img: CIImage, _ sp: CGPoint) -> Double? {
+        let e = img.extent, s = max(8, min(e.width, e.height) * 0.03)
+        let cx = e.minX + sp.x * e.width, cy = e.minY + (1 - sp.y) * e.height
+        let r = CGRect(x: cx - s / 2, y: cy - s / 2, width: s, height: s).intersection(e)
+        guard !r.isNull, r.width > 1, r.height > 1 else { return nil }
+        viewCube.setValue(img.cropped(to: r), forKey: kCIInputImageKey)
+        guard let v = viewCube.outputImage,
+              let av = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: v, kCIInputExtentKey: CIVector(cgRect: r)])?.outputImage else { return nil }
+        var px = [Float](repeating: 0, count: 4)
+        ctx.render(av, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: av.extent.minX, y: av.extent.minY, width: 1, height: 1), format: .RGBAf, colorSpace: nil)
+        func lin(_ f: Float) -> Double {
+            var x = Double(max(0, min(1, f)))
+            x = x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+            return x > 0.55 ? 0.55 - 0.45 * Foundation.log(max(1e-4, 1 - (x - 0.55) / 0.45)) : x
+        }
+        let L = 0.2126 * lin(px[0]) + 0.7152 * lin(px[1]) + 0.0722 * lin(px[2])
+        return log2(max(1e-5, L) / 0.18)
+    }
+    /// ohnisko v násobcích delší strany snímku (gyroskop u dlouhé expozice)
+    func focalK() -> CGFloat? {
+        guard let d = device else { return nil }
+        let fov = Double(d.activeFormat.videoFieldOfView)
+        guard fov > 1 else { return nil }
+        return CGFloat(0.5 / tan(fov * .pi / 360) * Double(d.videoZoomFactor))
     }
 
     /// jako webové liveMean: zdroj hledáčku 48 px → sRGB na lineární → vrácené rameno → jas → geometrický průměr
