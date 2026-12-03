@@ -4264,12 +4264,14 @@ async function importRaw(f, el, i, N) {
 const NPICK = { seq: 0, id: 0 };
 function pickImport() { if (window.QNATIVE && QNATIVE.pick) return natPick(); $('#fileImport').click(); }
 const exifDate = s => { const m = /^(\d{4}):(\d\d):(\d\d)[ T](\d\d):(\d\d):(\d\d)/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null; };
-function natPick() { const id = ++NPICK.seq; Object.assign(NPICK, { id, n: 0, got: 0, ok: 0, vid: 0, cut: 0, fail: '', q: Promise.resolve(), el: null }); natPost({ kind: 'pick', id }); }
+function natPick(ng) { const id = ++NPICK.seq; Object.assign(NPICK, { id, ng: !!ng, n: 0, got: 0, ok: 0, vid: 0, cut: 0, fail: '', q: Promise.resolve(), el: null }); // ng = z nativní galerie (průběh ukazuje appka)
+  natPost({ kind: 'pick', id, ns: !!(QNATIVE.isave && NST()) }); } // ns: appka fotky uloží rovnou do své galerie (ImportSave)
 function pickModal(n) { const host = $('#phone') || document.body, el = document.createElement('div'); el.className = 'xmod';
   el.innerHTML = `<div class="xcard"><div class="xh"><b>Import</b><span id="xN">0 / ${n}</span></div><div class="xbar"><i id="xBar"></i></div><div class="xrow"><span id="xSt">Načítám fotky…</span><span id="xPct">0 %</span></div></div>`;
   host.appendChild(el); requestAnimationFrame(() => el.classList.add('on')); return el; }
 function pickProg() { const el = NPICK.el; if (!el) return; const pc = Math.round(NPICK.got / Math.max(1, NPICK.n) * 100); $('#xN', el).textContent = `${NPICK.got} / ${NPICK.n}`; $('#xBar', el).style.width = pc + '%'; $('#xPct', el).textContent = pc + ' %'; }
 async function pickAdd(a) {
+  if (a.saved) { const ph = await natIngest(a.saved, a.pv); ph.dirty = true; NPICK.ok++; return ph; } // uložila appka (ImportSave) → jen načíst
   const [bj, bh] = await Promise.all([capGet(a.jpg), a.hl ? capGet(a.hl) : null]); natPost({ kind: 'rawDone', files: [a.jpg, a.hl].filter(Boolean) });
   if (!bj || !bj.size) throw new Error('prázdný soubor');
   const src = await decodeTo(bj, WORK), hl = bh ? await decodeTo(bh, 8192) : null;
@@ -4289,7 +4291,7 @@ async function pickAddVideo(a) {
   catch (e) { const i = S.photos.indexOf(ph); if (i >= 0) S.photos.splice(i, 1); natPost({ kind: 'clipDel', src: a.src }); throw e; }
   if (st) st.textContent = 'Načítám…'; keep(ph); NPICK.ok++; NPICK.vid++; if (a.cut) NPICK.cut++; }
 window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
-  if (ev === 'start') { NPICK.n = a; NPICK.el = pickModal(a); return; }
+  if (ev === 'start') { NPICK.n = a; NPICK.el = NPICK.ng ? null : pickModal(a); return; }
   if (ev === 'phase') { const el = NPICK.el; if (!el || !a || a.i < NPICK.got) return; const pc = Math.round((a.i + a.p) / Math.max(1, NPICK.n) * 100);
     $('#xSt', el).textContent = a.st; $('#xBar', el).style.width = pc + '%'; $('#xPct', el).textContent = pc + ' %'; return; }
   if (ev === 'item') { NPICK.q = NPICK.q.then(() => a && a.video ? pickAddVideo(a) : pickAdd(a)).catch(e => { NPICK.fail = String((e && e.message) || e).slice(0, 120); qlog('import do galerie CHYBA', NPICK.fail); }).then(() => { NPICK.got++; pickProg(); }); return; }
@@ -4297,7 +4299,8 @@ window.__qPick = (id, ev, a) => { if (id !== NPICK.id) return;
     if (el) { el.classList.remove('on'); setTimeout(() => el.remove(), 300); }
     if (n) { filterGallery(); $('#galThumb').src = S.photos[0].thumb; if (S.view === 'pc' && S.photos[0]) pcSelect(S.photos[0]); }
     const v = NPICK.vid, f = n - v, cs = (k, a1, a2, a5) => k === 1 ? a1 : k < 5 ? `${k} ${a2}` : `${k} ${a5}`;
-    if (n || bad) toast((n ? (f && v ? `${cs(f, '1 fotka', 'fotky', 'fotek')} a ${cs(v, '1 video', 'videa', 'videí')}` : f ? cs(f, 'Fotka', 'fotky', 'fotek') : cs(v, 'Video', 'videa', 'videí')) + (f && !v ? ' bez filmu' : '') + (v ? ` · video s filmem ${S.film}` : '') : '') + (NPICK.cut ? ' · video zkrácené na 60 s' : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
+    const say = t => NPICK.ng ? natPost({ kind: 'galReload', t }) : toast(t); if (NPICK.ng && !n && !bad) natPost({ kind: 'galReload', t: '' });
+    if (n || bad) say((n ? (f && v ? `${cs(f, '1 fotka', 'fotky', 'fotek')} a ${cs(v, '1 video', 'videa', 'videí')}` : f ? cs(f, 'Fotka', 'fotky', 'fotek') : cs(v, 'Video', 'videa', 'videí')) + (f && !v ? ' bez filmu' : '') + (v ? ` · video s filmem ${S.film}` : '') : '') + (NPICK.cut ? ' · video zkrácené na 60 s' : '') + (bad ? (n ? ' · ' : '') + `${bad} se nepodařilo načíst` : ''));
     if (bad) qlog('import hotový', n + ' ok, ' + bad + ' chyb', (a && a.err) || NPICK.fail); }); };
 /* klíčová slova pro Fotky (appka je zapíše do IPTC): Qamera, kód filmu a jeho podtitul → ve Fotkách jde hledat podle filmu */
 const shareKw = P => { const c = P && P.film, f = c && FILM[c]; return ['Qamera'].concat(c && c !== 'NONE' ? [c] : [], f && f.sub ? [f.sub] : []); };

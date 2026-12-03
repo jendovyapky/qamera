@@ -214,13 +214,18 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let id = m["id"] as? Int ?? 0
             let ip = ImportPicker()
             picker = ip
-            ip.onStart = { [weak self] n in DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'start', \(n))") } }
+            ip.native = (m["ns"] as? Bool) ?? false
+            var total = 0
+            ip.onStart = { [weak self] n in DispatchQueue.main.async { total = n; self?.gal?.say("Import 0 / \(n)…", 60); self?.js("window.__qPick && window.__qPick(\(id), 'start', \(n))") } }
             ip.onItem = { [weak self] it in
                 let json = (try? JSONSerialization.data(withJSONObject: it)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                 DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'item', \(json))") }
             }
             ip.onPhase = { [weak self] i, st, f in
-                DispatchQueue.main.async { self?.js("window.__qPick && window.__qPick(\(id), 'phase', {i: \(i), st: \(Self.jsStr(st)), p: \(f)})") }
+                DispatchQueue.main.async {
+                    self?.gal?.say("Import \(i + 1) / \(max(total, i + 1)) · \(st.replacingOccurrences(of: "…", with: ""))…", 60) // nad nativní galerií
+                    self?.js("window.__qPick && window.__qPick(\(id), 'phase', {i: \(i), st: \(Self.jsStr(st)), p: \(f)})")
+                }
             }
             ip.onDone = { [weak self] ok, bad, e in
                 DispatchQueue.main.async {
@@ -228,7 +233,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                     self?.picker = nil
                 }
             }
-            ip.present(from: self)
+            ip.present(from: topVC()) // i nad nativní galerií
+        case "galReload": // web dokončil změnu galerie (import…) → nativní galerie se načte znovu a ukáže výsledek
+            if let t = m["t"] as? String, !t.isEmpty { gal?.say(t, 3.2) }
+            gal?.reloadSoon()
         case "shareStored":
             let id = m["id"] as? Int ?? 0
             guard let name = m["name"] as? String, let src = GalleryStore.file(name) else { return finish(id, ok: false, abort: false) }
@@ -756,7 +764,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, isave: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

@@ -280,10 +280,15 @@ struct GalleryView: View {
             Text("GALERIE").font(QFont.pixel(13)).foregroundStyle(QC.fg).padding(.leading, 4)
             Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute)
             Spacer(minLength: 0)
-            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?("window.NGALO = false; natCam(); window.galleryAdd && galleryAdd()") } label: {
+            Menu {
+                // import jde bez zavření galerie (fotky se uloží rovnou do galerie appky); jednorázovka a arch zatím na webu
+                Button { model.onWeb?("natPick(true)") } label: { Label("Importovat z Fotek", systemImage: "photo.on.rectangle") }
+                Button { model.onClose?("window.NGALO = false; natCam(); setTimeout(dispoPick, 260)") } label: { Label("Jednorázovka", systemImage: "film") }
+                Button { model.onClose?("window.NGALO = false; natCam(); setTimeout(archActs, 260)") } label: { Label("Arch", systemImage: "square.grid.3x3") }
+            } label: {
                 PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
-            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+            .menuStyle(.button).buttonStyle(.plain).qGlass(Circle(), interactive: true)
         }
         .padding(.horizontal, 16).padding(.top, 4)
     }
