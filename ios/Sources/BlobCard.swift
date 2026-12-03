@@ -523,7 +523,7 @@ struct BlobView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cw = min(geo.size.width - 64, max(200, (geo.size.height - 330) * 0.8))
+            let cw = min(geo.size.width - 96, max(200, (geo.size.height - 520) * 0.8))
             ZStack(alignment: .bottom) {
                 QC.bg.ignoresSafeArea()
                 dots.ignoresSafeArea()
@@ -745,7 +745,8 @@ struct BlobView: View {
             barBtn(model.text ? "TEXT ZAP" : "TEXT VYP", amber: false) { model.text.toggle() }
             barBtn("ULOŽIT BLOB", amber: false) { model.savePreset() }
             barBtn("EXPORT", amber: true) { model.export() }
-        }.padding(.horizontal, 16).padding(.bottom, 8)
+        }.padding(.horizontal, 16).padding(.bottom, 8).padding(.top, 18)
+        .background(LinearGradient(colors: [QC.bg.opacity(0), QC.bg.opacity(0.95)], startPoint: .top, endPoint: .center).ignoresSafeArea())
     }
     private func barBtn(_ t: String, amber: Bool, _ a: @escaping () -> Void) -> some View {
         Button { UISelectionFeedbackGenerator().selectionChanged(); a() } label: {
