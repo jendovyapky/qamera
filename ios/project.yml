@@ -14,6 +14,10 @@ targets:
       - path: Web
         type: folder
         buildPhase: resources
+      # masky tvarů Blob karty (PNG z webu, tools/pw/genblob.js)
+      - path: Blob
+        type: folder
+        buildPhase: resources
       # fonty pro nativní obrazovky (TTF z Google Fonts – stáhne workflow), registrují se za běhu (QFont)
       - path: Fonts
         type: folder
@@ -26,8 +30,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Qamera DEV
-        CFBundleShortVersionString: "0.8.93"
-        CFBundleVersion: "110"
+        CFBundleShortVersionString: "0.8.94"
+        CFBundleVersion: "111"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent

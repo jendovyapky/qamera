@@ -248,6 +248,9 @@ final class NativeApp {
             openGallery()
             let ids = ((try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] ?? []).compactMap { FilmParams.num($0["id"]).map { Int($0) } }.sorted()
             if let id = ids.last { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.openEditor(id) } }
+        case "blob":
+            openGallery()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if let g = self.gal { g.blob = g.items.first { $0.clip == nil && !$0.arch } } }
         case "scan": openFilmScan(ref: SimShots.sampleJPEG())
         case "myfilms": openMyFilms()
         case "about": ctl?.presentAbout()

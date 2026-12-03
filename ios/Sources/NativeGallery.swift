@@ -38,6 +38,7 @@ final class GalleryModel: ObservableObject {
     var filmOrder: [String] = []
     var native = false                       // appka bez webu: akce galerie zapisuje sama (kopírovat / vložit, DNG, výběr, úložiště)
     @Published var playing: URL?
+    @Published var blob: GalItem?      // otevřená Blob karta
     @Published var full: UIImage?
     // jednorázovka a arch (DispoArch.swift)
     @Published var rolls: [Roll] = []
@@ -392,6 +393,7 @@ struct GalleryView: View {
         .onAppear { withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { shown = true } }
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
+        .fullScreenCover(item: $model.blob) { it in BlobHost(item: it, gal: model) { model.blob = nil }.preferredColorScheme(.dark) }
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in
             if let it = model.items.first(where: { $0.clip == p.url }) {
                 ClipViewer(model: model, item: it, pickAtStart: model.pickOnOpen) { model.playing = nil; model.pickOnOpen = false }
@@ -566,6 +568,7 @@ struct GalleryView: View {
             if it.clip == nil && !it.arch {
                 Button { model.onEdit?(it.id) } label: { Label("Upravit", systemImage: "slider.horizontal.3") }
                 Button { model.onClose?("window.__qGalOld && __qGalOld(\(it.id))") } label: { Label("Starý editor", systemImage: "rectangle.and.pencil.and.ellipsis") }
+                Button { model.blob = it } label: { Label("Blob karta", systemImage: "seal") }
             } else if it.clip != nil {
                 Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }
             }

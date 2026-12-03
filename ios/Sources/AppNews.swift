@@ -4,6 +4,9 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.94", [
+            "<b>Blob karta</b> – podrž fotku v galerii → Blob karta. Fotka v tvaru (kytky, hvězdy, ptáci…), barvy z fotky, Dissolve, MIX, kreslený tvar i tvar z fotky, export PNG do Fotek.",
+        ]),
         ("0.8.93", [
             "<b>Bodové měření</b> – zapneš v Pomůckách. Ťuknutí změří bod a ukáže, jak vyjde ve fotce (světla, střed, stíny).",
             "<b>Úpravy klipu</b> – v režimu KLIP teplota, kontrast, saturace, grain a halation živě v hledáčku i v klipu.",
