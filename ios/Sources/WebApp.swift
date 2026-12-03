@@ -36,6 +36,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     private var mvf: MetalViewfinder?   // hledáček v Metalu pod průhledným webem
     private let nc = NcModel()          // nativní ovládání foťáku nad webem
     private var ncHost: NcHost?
+    private var intro: IntroModel?          // nativní intro nad vším (krok 6)
+    private var introHC: UIViewController?
+    private var newsPending: [String: Any]?
+    private var introAsked = false
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -104,6 +108,69 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                                                name: UIApplication.willEnterForegroundNotification, object: nil)
         // Server se rozjede za pár ms; načtení se při chybě zopakuje (didFail)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.load() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if introAsked { return }
+        introAsked = true
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let low = (QStore.shared.get("lowmo") as? Bool) ?? false
+        if UserDefaults.standard.string(forKey: "introBuild") != build {
+            UserDefaults.standard.set(build, forKey: "introBuild")
+            if !low { showIntro(webReady: false) }
+        }
+    }
+
+    /// intro objektivu s maskotem (NativeIntro) přes celé okno; appka se pod ním na konci vynoří (zvětšení 1,09 → 1)
+    private func showIntro(webReady: Bool) {
+        guard intro == nil, let win = view.window else { return }
+        let m = IntroModel()
+        m.ready = webReady
+        intro = m
+        let hc = UIHostingController(rootView: IntroView(m: m))
+        hc.view.backgroundColor = .clear
+        hc.view.frame = win.bounds
+        hc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        hc.overrideUserInterfaceStyle = .dark
+        win.addSubview(hc.view)
+        introHC = hc
+        m.onReveal = { [weak self] in self?.view.layer.sublayerTransform = CATransform3DMakeScale(1.09, 1.09, 1) }
+        m.onProgress = { [weak self] ak in let k = 1.09 - 0.09 * ak; self?.view.layer.sublayerTransform = CATransform3DMakeScale(k, k, 1) }
+        m.onDone = { [weak self] in
+            guard let self else { return }
+            self.view.layer.sublayerTransform = CATransform3DIdentity
+            self.introHC?.view.removeFromSuperview()
+            self.introHC = nil
+            self.intro = nil
+            if let n = self.newsPending { self.newsPending = nil; self.showNews(n) }
+        }
+        Ladeni.log("intro (nativní)")
+    }
+
+    private func showNews(_ m: [String: Any]) {
+        let items = (m["items"] as? [String]) ?? []
+        if items.isEmpty { return }
+        weak var wk: UIViewController?
+        let hc = UIHostingController(rootView: NewsView(version: (m["v"] as? String) ?? "", items: items) { wk?.dismiss(animated: false) })
+        hc.view.backgroundColor = .clear
+        hc.modalPresentationStyle = .overFullScreen
+        hc.overrideUserInterfaceStyle = .dark
+        wk = hc
+        topVC().present(hc, animated: false)
+    }
+
+    private func showAbout() {
+        weak var wk: UIViewController?
+        let v = AboutView(close: { wk?.dismiss(animated: true) },
+                          replay: { [weak self] in wk?.dismiss(animated: true) { self?.showIntro(webReady: true) } },
+                          setLow: { [weak self] on in self?.js("window.__qNc && __qNc('sset', 'lowmo', \(on))") })
+        let hc = UIHostingController(rootView: v)
+        hc.modalPresentationStyle = .fullScreen
+        hc.modalTransitionStyle = .crossDissolve
+        hc.overrideUserInterfaceStyle = .dark
+        wk = hc
+        topVC().present(hc, animated: true)
     }
 
     private func load() {
@@ -491,6 +558,9 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         case "nshot": // webová spoušť (samospoušť, hlasitost) → RAW / fotku z logu udělá appka, jinak web postaru
             if NativeShot.shared.js == nil { NativeShot.shared.js = { [weak self] s in self?.js(s) } }
             if !(nc.hasCore && NativeShot.shared.shoot(nc.core, nc.rt, web: true)) { js("window.__qNcCap && __qNcCap('no', \(Self.jsStr((m["mode"] as? String) ?? "")))") }
+        case "ready": intro?.ready = true   // web načtený → intro může otevřít clonu
+        case "about": showAbout()
+        case "news": if intro != nil { newsPending = m } else { showNews(m) }
         case "store": // zrcadlo nastavení z webu (QStore)
             if QStore.shared.onChange == nil { QStore.shared.onChange = { [weak self] _ in self?.nc.sheetSwift() } }
             if let all = m["all"] as? [String: Any] { QStore.shared.setAll(all); Ladeni.log("nastavení z webu: \(all.count) klíčů") }
@@ -764,7 +834,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, isave: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, isave: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, nintro: 1, nabout: 1, nnews: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

@@ -3295,7 +3295,7 @@ window.__qNc = (op, a, b) => { try {
   else if (op === 'click') { const el = document.querySelector(a); if (el) el.click(); updPop(); }
   else if (op === 'toast') { const fn = NCUI.act; NCUI.act = null; if (fn) fn(); }
   else if (op === 'sheet') { NCUI.sheet = a || ''; if (NCUI.sheet !== 'acts') NACTS = null; }
-  else if (op === 'sset') { store.set(a, b); updSun(); }
+  else if (op === 'sset') { store.set(a, b); updSun(); if (a === 'lowmo') { LOWMO = !!b; const l = $('#lowMo'); if (l) l.classList.toggle('on', LOWMO); } }
   else if (op === 'say') toast(a);
   else if (op === 'actB' || op === 'actIn') { const el = $('#acts [data-ni="' + a + '"]'); NCUI.sheet = ''; NACTS = null;
     if (el && op === 'actIn') { const inp = el.parentElement.querySelector('input'); if (inp) inp.value = String(b == null ? '' : b); }
@@ -6064,6 +6064,7 @@ function navTo(k) {
   if (k === 'styles') editorWith(() => { if (S.adv) toggleAdv(); setTab('fx'); });
   if (k === 'gallery') { go('gallery'); stack.length = 0; stack.push('camera'); }
   if (k === 'blob') { S.blobFrom = S.blobFrom || S.photos[0]; go('blob'); stack.length = 0; stack.push('gallery'); }
+  if (k === 'about' && window.QNATIVE && QNATIVE.nabout) { natPost({ kind: 'about' }); return; }
   if (k === 'about') { go('about'); stack.length = 0; stack.push('camera'); }
   syncNav();
 }
@@ -6103,7 +6104,7 @@ function boot() {
   fit();
   const mloop = (now) => { if (!camRaf) tickMascots(now); requestAnimationFrame(mloop); }; requestAnimationFrame(mloop);
   if (PCAPP()) document.body.classList.add('pcapp');
-  if (!h && !PCAPP()) { let v = '?'; try { v = NEWS[0].v; } catch {} const seen = store.get('introSeen', null); store.set('introSeen', v); playIntro(seen === v); }
+  if (!h && !PCAPP()) { let v = '?'; try { v = NEWS[0].v; } catch {} const seen = store.get('introSeen', null); store.set('introSeen', v); playIntro(seen === v || !!(window.QNATIVE && QNATIVE.nintro)); }
   setTimeout(() => boot2(h), 40);
 }
 /* Novinky po aktualizaci: jednou po nové verzi, nový uživatel je nevidí (jen se označí jako přečtené) */
@@ -6122,6 +6123,7 @@ function showNews() {
   store.set('newsSeen', cur); if (seen == null && !NEWS_OLD) return; // první spuštění: žádné novinky
   const vn = v => v.split('.').map(Number), newer = v => { const a = vn(v), b = seen ? vn(seen) : [0]; for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return false; };
   const items = NEWS.filter(n => newer(n.v)).flatMap(n => n.items); if (!items.length) return;
+  if (window.QNATIVE && QNATIVE.nnews) { natPost({ kind: 'news', v: cur, items }); return; } // appka ukáže Novinky sama (po nativním intru)
   const host = document.body.classList.contains('pcapp') && !document.body.classList.contains('pcphone') ? document.body : $('#phone'), el = document.createElement('div'); el.className = 'xmod newsmod';
   el.innerHTML = `<div class="xcard"><div class="nwhead"><div class="nweyes"><i><b></b><b></b></i></div><div><strong>Co je nového</strong><span>Qamera ${cur}</span></div></div>
     <ul class="nwlist">${items.map(t => `<li><span>${t}</span></li>`).join('')}</ul><div class="xbtns"><button class="pbtn" id="nwOk">Super</button></div></div>`;
@@ -6334,7 +6336,7 @@ function boot2(h) {
   document.addEventListener('gesturestart', e => e.preventDefault()); document.addEventListener('gesturechange', e => e.preventDefault());
   document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest('.vf,.ephoto,.bcard')) e.preventDefault(); }, { passive: false });
   addEventListener('resize', () => { fit(); if (S.screen === 'editor') layoutEditor(); });
-  READY = true; fit(); drawGrid();
+  READY = true; natPost({ kind: 'ready' }); fit(); drawGrid();
   initPcApp();
   if (h === 'pc' || PCAPP()) { if (INTRO) INTRO.kill(); setView('pc'); }
   else if (h && NAV.some(n => n[0] === h) && h !== 'intro') { startCam(); navTo(h); }
