@@ -85,6 +85,7 @@ final class NativeApp {
         touch.onTap = { [weak self] p in self?.focus(p, lock: false) }
         touch.onHold = { [weak self] p in self?.focus(p, lock: true) }
         touch.onEv = { [weak self] dy, end in self?.evDrag(dy, end) }
+        touch.onTime = { [weak self] dx, end in self?.timeDrag(dx, end) }
         loadThumb()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runPend() }
     }
@@ -484,7 +485,18 @@ final class NativeApp {
         var v = max(-3, min(3, evT0 + steps / 3))
         if abs(v) < 0.01 { v = 0 }
         if abs(v - ev) > 0.001 { ev = v; UISelectionFeedbackGenerator().selectionChanged(); brain(); push() }
+        touch.showHud("EXPOZICE", Self.fmtEv(ev), pos: Int((ev * 3).rounded()) / 3 + 3, n: 7)
         if end { saveState() }
+    }
+    /// vodorovný tah v hledáčku: v režimu DLOUHÁ čas expozice (doprava = delší), jinak nic
+    private var timeT0 = 1
+    private func timeDrag(_ dx: CGFloat, _ end: Bool) {
+        guard mode == "DLOUHÁ" else { return }
+        let n = CamCore.timeStops.count
+        if dx == 0 && !end { timeT0 = max(1, st.timeIdx); return }
+        let v = max(1, min(n - 1, timeT0 + Int((Double(dx) / 34).rounded())))
+        if v != st.timeIdx { var c = st; c.timeIdx = v; c.time0 = v; coreChanged(c) }
+        touch.showHud("ČAS EXPOZICE", CamCore.timeStops[v], pos: v - 1, n: n - 1)
     }
 
     // MARK: spoušť
@@ -864,11 +876,13 @@ final class NativeApp {
     }
     /// změna filmu u hotového klipu: vyvolat znovu z uloženého originálu, záznam (datum, první snímek) zůstane
     private var reIds: Set<Int> = []
-    private func redevelopClip(_ id: Int, _ film: String, _ model: GalleryModel) {
+    private func redevelopClip(_ id: Int, _ film: String, _ adj: [String: Double], _ model: GalleryModel) {
         if developing || pendBusy || !reIds.isEmpty { model.say("Ještě se vyvolává jiný klip"); return }
         guard let r = Self.rec(id), let src = r["csrc"] as? String, var N = r["P"] as? [String: Any] else { model.say("Klip nemá uložený originál"); return }
         guard FileManager.default.fileExists(atPath: ClipStore.url(src).path) else { model.say("Originál klipu už v telefonu není"); return }
-        let cp = (N["cp"] as? [String: Any]) ?? [:]
+        var cp = (N["cp"] as? [String: Any]) ?? [:]
+        for (k, v) in adj { cp[k] = v }       // úpravy klipu (expozice, teplota, kontrast…) = součást receptu
+        N["cp"] = cp
         var P = FilmParams.db.def
         for (k, v) in cp { P[k] = v }
         P["film"] = film
@@ -882,7 +896,7 @@ final class NativeApp {
         if let c = r["cframe"] as? [String: Any] { save["cframe"] = c }
         clipN += 1
         devIds[clipN] = model; reIds.insert(clipN)
-        model.say("Vyvolávám klip s \(film)…", 60)
+        model.say(adj.isEmpty ? "Vyvolávám klip s \(film)…" : "Vyvolávám klip s úpravami…", 60)
         Ladeni.log("klip \(id) nový film \(film)")
         ctl?.handle(["kind": "clip", "id": clipN, "src": src, "log": (N["clog"] as? Bool) ?? !imp, "sec": 60.0, "rot": Int(FilmParams.num(N["crot"]) ?? 0),
                      "np": ["P": P, "iso": iso, "apl": apl, "uni": apl == 0] as [String: Any], "save": save] as [String: Any])
@@ -997,7 +1011,7 @@ final class NativeApp {
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
         model.native = true
-        model.onClipFilm = { [weak self, weak model] id, f in if let model { self?.redevelopClip(id, f, model) } }
+        model.onClipFilm = { [weak self, weak model] id, f, a in if let model { self?.redevelopClip(id, f, a, model) } }
         gal = model
         model.onEdit = { [weak self] id in self?.openEditor(id) }
         model.onWeb = { [weak self, weak model] s in if let model { self?.galJS(s, model) } }
@@ -1014,9 +1028,9 @@ final class NativeApp {
         hc.view.backgroundColor = .clear
         wk = hc
         hc.modalPresentationStyle = .overFullScreen
-        hc.modalTransitionStyle = .crossDissolve
         hc.overrideUserInterfaceStyle = .dark
-        ctl.topController().present(hc, animated: true) { [weak self] in self?.camScreen(false) }
+        // bez systémové animace: galerie sama vyroste z náhledu (GalleryView.shown); kamera se zastaví až po doběhnutí
+        ctl.topController().present(hc, animated: false) { [weak self] in DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self?.camScreen(false) } }
     }
     /// foťák na obrazovce (kamera, hledáček, tlačítka hlasitosti) / pod galerií stojí
     private func camScreen(_ on: Bool) {
@@ -1144,7 +1158,11 @@ final class NativeTouch: UIView {
     var onTap: ((CGPoint) -> Void)?
     var onHold: ((CGPoint) -> Void)?
     var onEv: ((CGFloat, Bool) -> Void)?
+    var onTime: ((CGFloat, Bool) -> Void)?   // vodorovný tah (DLOUHÁ = čas); nil = vodorovně nic
     private let box = UIView()
+    private let hud = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let hudT = UILabel(), hudV = UILabel(), hudS = UILabel()
+    private var axis = 0                     // 1 = svisle (EV), 2 = vodorovně (čas)
     private let lockL = UILabel()
     private let countL = UILabel()
 
@@ -1169,8 +1187,42 @@ final class NativeTouch: UIView {
         countL.textColor = .white; countL.textAlignment = .center; countL.alpha = 0
         countL.layer.shadowColor = UIColor.black.cgColor; countL.layer.shadowOpacity = 0.6; countL.layer.shadowRadius = 10; countL.layer.shadowOffset = .zero
         addSubview(countL)
+        // ukazatel při tahu: co se mění, velká hodnota a stupnice (bez okna přes hledáček – malý a jen během tahu)
+        hud.layer.cornerRadius = 18; hud.clipsToBounds = true; hud.alpha = 0; hud.isUserInteractionEnabled = false
+        hudT.font = UIFont(name: "Silkscreen-Regular", size: 9) ?? .systemFont(ofSize: 9, weight: .bold)
+        hudT.textColor = UIColor.white.withAlphaComponent(0.6); hudT.textAlignment = .center
+        hudV.font = UIFont(name: "Doto-Black", size: 40) ?? .systemFont(ofSize: 36, weight: .heavy)
+        hudV.textColor = UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1); hudV.textAlignment = .center
+        hudS.font = UIFont(name: "GeistMono-Regular", size: 11) ?? .monospacedSystemFont(ofSize: 11, weight: .regular)
+        hudS.textAlignment = .center
+        for l in [hudT, hudV, hudS] { hud.contentView.addSubview(l) }
+        addSubview(hud)
     }
     required init?(coder: NSCoder) { fatalError() }
+    /// t = co se mění, v = hodnota, pos / n = poloha na stupnici (tečky)
+    func showHud(_ t: String, _ v: String, pos: Int, n: Int) {
+        let w: CGFloat = 176, h: CGFloat = 104
+        hud.frame = CGRect(x: vf.midX - w / 2, y: vf.minY + 18, width: w, height: h)
+        hudT.frame = CGRect(x: 0, y: 12, width: w, height: 12)
+        hudV.frame = CGRect(x: 0, y: 26, width: w, height: 48)
+        hudS.frame = CGRect(x: 0, y: 76, width: w, height: 16)
+        hudT.text = t; hudV.text = v
+        let s = NSMutableAttributedString()
+        for i in 0..<n {
+            let on = i == pos, mid = i == n / 2 && n % 2 == 1
+            s.append(NSAttributedString(string: on ? "●" : mid ? "|" : "·", attributes: [.foregroundColor: on ? UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1) : UIColor.white.withAlphaComponent(0.45)]))
+            if i < n - 1 { s.append(NSAttributedString(string: " ")) }
+        }
+        hudS.attributedText = s
+        hud.layer.removeAllAnimations()
+        if hud.alpha < 1 {
+            hud.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.75, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.hud.alpha = 1; self.hud.transform = .identity })
+        }
+    }
+    func hideHud() {
+        UIView.animate(withDuration: 0.35, delay: 0.7, options: [.beginFromCurrentState, .allowUserInteraction], animations: { self.hud.alpha = 0 })
+    }
     override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? { vf.contains(p) ? self : nil }
     override func layoutSubviews() { super.layoutSubviews(); countL.frame = vf }
     override func draw(_ r: CGRect) {
@@ -1213,9 +1265,13 @@ final class NativeTouch: UIView {
     @objc private func panned(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
         switch g.state {
-        case .began: onEv?(0, false)
-        case .changed: if abs(t.y) > abs(t.x) { onEv?(t.y, false) }
-        case .ended, .cancelled: onEv?(abs(t.y) > abs(t.x) ? t.y : 0, true)
+        case .began: axis = 0; onEv?(0, false); onTime?(0, false)
+        case .changed:
+            if axis == 0, max(abs(t.x), abs(t.y)) > 8 { axis = abs(t.y) >= abs(t.x) || onTime == nil ? 1 : 2 }
+            if axis == 1 { onEv?(t.y, false) } else if axis == 2 { onTime?(t.x, false) }
+        case .ended, .cancelled:
+            if axis == 1 { onEv?(t.y, true) } else if axis == 2 { onTime?(t.x, true) }
+            axis = 0; hideHud()
         default: break
         }
     }

@@ -61,7 +61,7 @@ struct PixelIcon: View {
         let x0 = cells.map { $0.0 }.min() ?? 0, x1 = cells.map { $0.0 }.max() ?? 0
         let y0 = cells.map { $0.1 }.min() ?? 0, y1 = cells.map { $0.1 }.max() ?? 0
         let gh = grid == 12 ? 12 : 7
-        let ox = ((CGFloat(grid) - CGFloat(x1 - x0 + 1)) / 2).rounded(.down) - CGFloat(x0), oy = ((CGFloat(gh) - CGFloat(y1 - y0 + 1)) / 2).rounded(.down) - CGFloat(y0)
+        let ox = (CGFloat(grid) - CGFloat(x1 - x0 + 1)) / 2 - CGFloat(x0), oy = ((CGFloat(gh) - CGFloat(y1 - y0 + 1)) / 2).rounded(.down) - CGFloat(y0)
         let p = px
         return Canvas { ctx, _ in
             var path = Path()
@@ -1352,7 +1352,7 @@ struct DemoView: View {
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
                             tick.selectionChanged()
                         }
-                        .onLongPressGesture(minimumDuration: 0.07, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
+                        .onLongPressGesture(minimumDuration: 0.035, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
                                             perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
                     }
                 }

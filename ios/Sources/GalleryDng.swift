@@ -119,8 +119,10 @@ extension GalleryModel {
     }
 }
 
-/// prohlížeč klipu (místo systémového přehrávače): video bez ovládacích prvků, ťuknutí = pauza, stažení dolů = zavřít;
-/// FILM = řada filmů s náhledem prvního snímku klipu v každém filmu (po skupinách), velký náhled vybraného, VYVOLAT = znovu z originálu
+/// prohlížeč klipu (místo systémového přehrávače): video bez ovládacích prvků, ťuknutí = pauza, stažení dolů = zavřít,
+/// telefon na šířku = video a náhledy se otočí. UPRAVIT = záložky FILM (náhled prvního snímku klipu v každém filmu, po skupinách)
+/// a ÚPRAVY (expozice, teplota, kontrast, sytost, grain, halation); velký náhled = první snímek s vybraným nastavením,
+/// VYVOLAT = znovu z uloženého originálu
 struct ClipViewer: View {
     @ObservedObject var model: GalleryModel
     let item: GalItem
@@ -130,13 +132,26 @@ struct ClipViewer: View {
     @State private var looper: AVPlayerLooper?
     @State private var paused = false
     @State private var picking = false
+    @State private var tab = 0                     // 0 film, 1 úpravy
     @State private var pick = ""
+    @State private var adj: [String: Double] = [:]
     @State private var thumbs: [String: UIImage] = [:]
     @State private var big: UIImage?
+    @State private var bigGen = 0
     @State private var drag: CGFloat = 0
-    private static let q = DispatchQueue(label: "qclipfilm", qos: .userInitiated)
-    private var cur: String { (item.P["cf"] as? String) ?? item.film }
+    @State private var rot: Double = 0             // natočení telefonu (appka je jen na výšku)
+    private static let qt = DispatchQueue(label: "qclipthumbs", qos: .utility)
+    private static let qb = DispatchQueue(label: "qclipbig", qos: .userInitiated)
     private static let names = ["V2", "BAREVNÉ", "ČERNOBÍLÉ", "RECEPTY", "INFRA"]
+    struct AdjP { let k: String; let l: String; let lo: Double; let hi: Double; let d: Double }
+    private static let adjs = [AdjP(k: "exp", l: "Expozice", lo: -2, hi: 2, d: 0), AdjP(k: "temp", l: "Teplota", lo: -1, hi: 1, d: 0),
+                               AdjP(k: "con", l: "Kontrast", lo: -1, hi: 1, d: 0), AdjP(k: "sat", l: "Saturace", lo: -1, hi: 1, d: 0),
+                               AdjP(k: "grain", l: "Grain", lo: 0, hi: 1.5, d: 0.5), AdjP(k: "hal", l: "Halation", lo: 0, hi: 3, d: 1)]
+    private var cur: String { (item.P["cf"] as? String) ?? item.film }
+    private var cp: [String: Any] { (item.P["cp"] as? [String: Any]) ?? [:] }
+    private func base(_ a: AdjP) -> Double { FilmParams.num(cp[a.k]) ?? a.d }
+    private func val(_ a: AdjP) -> Double { adj[a.k] ?? base(a) }
+    private var changed: Bool { pick != cur || Self.adjs.contains { abs(val($0) - base($0)) > 0.004 } }
     static func group(_ c: String) -> Int {
         let f = FilmParams.film(c) ?? [:]
         if f["rc"] != nil { return 3 }
@@ -151,50 +166,75 @@ struct ClipViewer: View {
             return a.isEmpty ? nil : (g, a)
         }
     }
+    private var land: Bool { abs(rot) == 90 }
+
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
             ZStack {
-                PlayerLayerView(player: player).opacity(picking ? 0 : 1)
-                if picking {
-                    if let b = big { Image(uiImage: b).resizable().aspectRatio(contentMode: .fit).transition(.opacity) }
-                    else { ProgressView().tint(QC.amber) }
-                }
-                if paused && !picking {
-                    Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(QC.fg).frame(width: 76, height: 76).qGlass(Circle())
-                }
-            }
-            .padding(.top, picking ? 70 : 0).padding(.bottom, picking ? 230 : 0)
-            .offset(y: drag).scaleEffect(1 - Swift.min(0.18, drag / 1600))
-            .contentShape(Rectangle())
-            .onTapGesture { togglePlay() }
-            .gesture(DragGesture(minimumDistance: 14)
-                .onChanged { v in if !picking { drag = Swift.max(0, v.translation.height) } }
-                .onEnded { v in
-                    if !picking, v.translation.height > 110 || v.predictedEndTranslation.height > 400 { player?.pause(); close() }
-                    else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
-                })
-            VStack(spacing: 0) {
-                HStack {
-                    Button { player?.pause(); close() } label: { PixelIcon("x", px: 2, color: QC.fg).frame(width: 44, height: 44).contentShape(Circle()) }
-                        .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+                Color.black.ignoresSafeArea()
+                media(geo.size)
+                VStack(spacing: 0) {
+                    HStack {
+                        Button { player?.pause(); close() } label: { PixelIcon("x", px: 2, color: QC.fg).frame(width: 44, height: 44).contentShape(Circle()) }
+                            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+                        Spacer()
+                        filmChip(picking ? pick : cur)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 8)
                     Spacer()
-                    filmChip(picking ? pick : cur)
+                    if picking { editBar.transition(.move(edge: .bottom).combined(with: .opacity)) } else { bottomBar }
                 }
-                .padding(.horizontal, 16).padding(.top, 8)
-                Spacer()
-                if picking { pickBar.transition(.move(edge: .bottom).combined(with: .opacity)) } else { bottomBar }
+                .opacity(1 - Double(Swift.min(1, drag / 160)))
             }
-            .opacity(1 - Double(Swift.min(1, drag / 160)))
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: picking)
+        .animation(.spring(response: 0.5, dampingFraction: 0.82), value: rot)
         .onAppear {
             let p = AVQueuePlayer()
             if let u = item.clip { looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(url: u)) }
             player = p
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            orient()
             if pickAtStart { startPick() } else { p.play() }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear { player?.pause(); UIDevice.current.endGeneratingDeviceOrientationNotifications() }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in orient() }
+    }
+    private func orient() {
+        switch UIDevice.current.orientation {
+        case .landscapeLeft: rot = 90
+        case .landscapeRight: rot = -90
+        case .portrait: rot = 0
+        default: break
+        }
+    }
+    /// video / velký náhled; na šířku otočené a zvětšené přes celou plochu
+    private func media(_ S: CGSize) -> some View {
+        let bottom: CGFloat = picking ? (tab == 0 ? 236 : 330) : 0, top: CGFloat = picking ? 64 : 0
+        let W = S.width, H = Swift.max(100, S.height - top - bottom)
+        return ZStack {
+            PlayerLayerView(player: player).opacity(picking ? 0 : 1)
+            if picking {
+                if let b = big { Image(uiImage: b).resizable().aspectRatio(contentMode: .fit) }
+                else { ProgressView().tint(QC.amber) }
+            }
+            if paused && !picking {
+                Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(QC.fg).frame(width: 76, height: 76).qGlass(Circle())
+            }
+        }
+        .frame(width: land ? H : W, height: land ? W : H)
+        .rotationEffect(.degrees(rot))
+        .frame(width: W, height: H)
+        .padding(.top, top).padding(.bottom, bottom)
+        .offset(y: drag).scaleEffect(1 - Swift.min(0.18, drag / 1600))
+        .contentShape(Rectangle())
+        .onTapGesture { togglePlay() }
+        .gesture(DragGesture(minimumDistance: 14)
+            .onChanged { v in if !picking { drag = Swift.max(0, v.translation.height) } }
+            .onEnded { v in
+                if !picking, v.translation.height > 110 || v.predictedEndTranslation.height > 400 { player?.pause(); close() }
+                else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
+            })
     }
     private func togglePlay() {
         guard !picking, let p = player else { return }
@@ -212,7 +252,7 @@ struct ClipViewer: View {
     }
     private var bottomBar: some View {
         HStack(spacing: 10) {
-            if model.native, item.csrc { barBtn("film", "FILM") { startPick() } }
+            if model.native, item.csrc { barBtn("sliders", "UPRAVIT") { startPick() } }
             barBtn("share", "EXPORT") { model.export(item) }
         }
         .padding(.bottom, 24)
@@ -224,62 +264,86 @@ struct ClipViewer: View {
         }
         .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
     }
-    private var pickBar: some View {
+    private var editBar: some View {
         VStack(spacing: 12) {
-            ScrollViewReader { sr in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 18) {
-                        ForEach(groups, id: \.0) { g in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(Self.names[g.0]).font(QFont.pixel(9)).foregroundStyle(QC.mute).padding(.leading, 2)
-                                HStack(spacing: 8) { ForEach(g.1, id: \.self) { f in tile(f).id(f) } }
-                            }
-                        }
+            HStack(spacing: 0) {
+                ForEach(0..<2, id: \.self) { i in
+                    Button { UISelectionFeedbackGenerator().selectionChanged(); tab = i } label: {
+                        Text(["FILM", "ÚPRAVY"][i]).font(QFont.pixel(10)).foregroundStyle(tab == i ? Color.black : QC.fg.opacity(0.8))
+                            .frame(width: 104, height: 34).background(Capsule().fill(tab == i ? QC.amber : Color.clear)).contentShape(Capsule())
                     }
-                    .padding(.horizontal, 16)
+                    .buttonStyle(.plain)
                 }
-                .onAppear { sr.scrollTo(cur, anchor: .center) }
             }
+            .padding(3).qGlass(Capsule())
+            if tab == 0 { filmStrip } else { adjRows }
             HStack(spacing: 10) {
-                Button { picking = false; big = nil; player?.play(); paused = false } label: {
+                Button { picking = false; big = nil; adj = [:]; player?.play(); paused = false } label: {
                     Text("ZRUŠIT").font(QFont.pixel(10)).foregroundStyle(QC.fg).padding(.horizontal, 22).frame(height: 44).contentShape(Capsule())
                 }
                 .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    model.onClipFilm?(item.id, pick); player?.pause(); close()
+                    var a: [String: Double] = [:]
+                    for p in Self.adjs where abs(val(p) - base(p)) > 0.004 { a[p.k] = val(p) }
+                    model.onClipFilm?(item.id, pick, a); player?.pause(); close()
                 } label: {
-                    Text(pick == cur ? "STEJNÝ FILM" : "VYVOLAT S \(pick)").font(QFont.pixel(10)).foregroundStyle(pick == cur ? QC.mute : Color.black)
-                        .padding(.horizontal, 22).frame(height: 44)
-                        .background(Capsule().fill(pick == cur ? Color.white.opacity(0.08) : QC.amber))
+                    Text(changed ? "VYVOLAT" : "BEZ ZMĚNY").font(QFont.pixel(10)).foregroundStyle(changed ? Color.black : QC.mute)
+                        .padding(.horizontal, 26).frame(height: 44)
+                        .background(Capsule().fill(changed ? QC.amber : Color.white.opacity(0.08)))
                 }
-                .buttonStyle(.plain).disabled(pick == cur)
+                .buttonStyle(.plain).disabled(!changed)
             }
         }
         .padding(.top, 14).padding(.bottom, 22)
-        .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+    }
+    private var filmStrip: some View {
+        ScrollViewReader { sr in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 18) {
+                    ForEach(groups, id: \.0) { g in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(Self.names[g.0]).font(QFont.pixel(9)).foregroundStyle(QC.mute).padding(.leading, 2)
+                            HStack(spacing: 8) { ForEach(g.1, id: \.self) { f in tile(f).id(f) } }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .onAppear { sr.scrollTo(pick, anchor: .center) }
+        }
+    }
+    private var adjRows: some View {
+        VStack(spacing: 2) {
+            ForEach(Self.adjs, id: \.k) { p in
+                QRangeRow(label: p.l, value: val(p), min: p.lo, max: p.hi, def: p.d,
+                          text: { v in p.k == "exp" ? String(format: "%+.1f", v).replacingOccurrences(of: ".", with: ",") : String(Int((v * 100).rounded())) },
+                          set: { adj[p.k] = $0 }, end: { renderBig() })
+            }
+        }
+        .padding(.horizontal, 20)
     }
     private func tile(_ f: String) -> some View {
         let on = f == pick
-        return Button { choose(f) } label: {
-            VStack(spacing: 5) {
-                ZStack {
-                    Color.white.opacity(0.06)
-                    if let t = thumbs[f] { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill) }
-                }
-                .frame(width: 62, height: 78).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? QC.amber : Color.clear, lineWidth: 2))
-                Text(f).font(QFont.pixel(8)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.75)).lineLimit(1).fixedSize()
+        return VStack(spacing: 5) {
+            ZStack {
+                Color.white.opacity(0.06)
+                if let t = thumbs[f] { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill).rotationEffect(.degrees(rot)) }
             }
+            .frame(width: 62, height: 78).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? QC.amber : Color.clear, lineWidth: 2))
+            Text(f).font(QFont.pixel(8)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.75)).lineLimit(1).fixedSize()
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .onTapGesture { choose(f) }
     }
     private func startPick() {
         player?.pause(); paused = true
-        pick = cur; picking = true; big = nil
-        renderBig(cur)
+        pick = cur; adj = [:]; tab = 0; picking = true; big = nil
+        renderBig()
         let films = groups.flatMap { $0.1 }, it = item, m = model
-        Self.q.async {
+        Self.qt.async {
             for f in films {
                 let im = m.clipPreview(it, f, side: 200)
                 DispatchQueue.main.async { thumbs[f] = im }
@@ -287,15 +351,17 @@ struct ClipViewer: View {
         }
     }
     private func choose(_ f: String) {
-        guard f != pick else { return }
         UISelectionFeedbackGenerator().selectionChanged()
-        pick = f; renderBig(f)
+        guard f != pick else { return }
+        pick = f; renderBig()
     }
-    private func renderBig(_ f: String) {
-        let it = item, m = model
-        Self.q.async {
-            let im = m.clipPreview(it, f, side: 1000)
-            DispatchQueue.main.async { if pick == f { withAnimation(.easeOut(duration: 0.18)) { big = im } } }
+    /// velký náhled vlastní frontou (náhledy filmů ho nezdrží); starší výsledek se zahodí
+    private func renderBig() {
+        bigGen += 1
+        let g = bigGen, it = item, m = model, f = pick, a = adj
+        Self.qb.async {
+            let im = m.clipPreview(it, f, side: 1000, adj: a)
+            DispatchQueue.main.async { if g == bigGen { withAnimation(.easeOut(duration: 0.15)) { big = im } } }
         }
     }
 }

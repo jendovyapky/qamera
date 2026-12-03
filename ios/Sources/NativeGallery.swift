@@ -34,7 +34,7 @@ final class GalleryModel: ObservableObject {
     @Published var storageOpen = false
     @Published var clipFilmFor: GalItem?
     var pickOnOpen = false                   // „Změnit film“ z nabídky → prohlížeč klipu rovnou s výběrem filmu
-    var onClipFilm: ((Int, String) -> Void)? // změna filmu u klipu (NativeApp vyvolá znovu z originálu)
+    var onClipFilm: ((Int, String, [String: Double]) -> Void)? // změna filmu u klipu (NativeApp vyvolá znovu z originálu)
     var filmOrder: [String] = []
     var native = false                       // appka bez webu: akce galerie zapisuje sama (kopírovat / vložit, DNG, výběr, úložiště)
     @Published var playing: URL?
@@ -226,7 +226,7 @@ final class GalleryModel: ObservableObject {
     }
 
     /// první snímek klipu v daném filmu (výběr filmu v prohlížeči klipu) – stejný recept jako při vyvolání, jen jiný film
-    func clipPreview(_ it: GalItem, _ film: String, side: Int) -> UIImage? {
+    func clipPreview(_ it: GalItem, _ film: String, side: Int, adj: [String: Double] = [:]) -> UIImage? {
         guard let r = NativeApp.rec(it.id), let cf = Self.ref(r["cframe"]),
               let s = CGImageSourceCreateWithURL(cf as CFURL, nil),
               let pr = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
@@ -234,6 +234,7 @@ final class GalleryModel: ObservableObject {
         var P = FilmParams.db.def
         for (k, v) in ((it.P["cp"] as? [String: Any]) ?? [:]) { P[k] = v }
         P["film"] = film
+        for (k, v) in adj { P[k] = v }
         P["crop"] = ["ar": 0, "s": 1, "x": 0, "y": 0, "rot": 0] as [String: Any]
         let fake = GalItem(id: it.id, file: cf, P: P, film: film, date: it.date, clip: nil, arch: false, key: "", ar: CGFloat(w / h))
         return renderItem(fake, side: side)
@@ -298,6 +299,8 @@ struct GalleryView: View {
     @State private var dragX: CGFloat = 0
     @State private var peeking = false
     @State private var closing = false
+    @State private var shown = false          // otevření: galerie vyroste z náhledu vpravo dole (místo probliknutí)
+    private static let fromThumb = UnitPoint(x: 0.9, y: 0.91)
     @State private var fullW: CGFloat = 400   // šířka celé galerie (ne 22bodového pruhu u okraje)
     @State private var ended = false
     @GestureState private var dragging = false
@@ -381,8 +384,12 @@ struct GalleryView: View {
             .frame(width: 22)
         }
         .background(GeometryReader { g in Color.clear.onAppear { fullW = g.size.width }.onChange(of: g.size.width) { _, v in fullW = v } })
+        .clipShape(RoundedRectangle(cornerRadius: shown ? 0 : 44, style: .continuous))
+        .scaleEffect(shown ? 1 : 0.14, anchor: Self.fromThumb)
+        .opacity(shown ? 1 : 0)
         .offset(x: dragX)
         .shadow(color: .black.opacity(dragX > 0 ? 0.5 : 0), radius: 18)
+        .onAppear { withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { shown = true } }
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in
@@ -413,7 +420,12 @@ struct GalleryView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { UISelectionFeedbackGenerator().selectionChanged(); model.onClose?(nil) } label: {
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                closing = true
+                if !peeking { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.95)) { shown = false } completion: { model.noAnim = true; model.onClose?(nil) }
+            } label: {
                 PixelIcon("back", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
             .buttonStyle(.plain).qGlass(Circle(), interactive: true)

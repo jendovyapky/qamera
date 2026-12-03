@@ -899,7 +899,6 @@ struct NcFilmPanel: View {
                 Spacer(minLength: 4)
                 roundBtn(fs.fav ? "heart" : "heartO", on: fs.fav) { m.call("fav") }
                 roundBtn("sliders", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
-                roundBtn("plus") { m.call("newFilm"); m.closeSheet() }
             }
             Text(fs.sub).font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
