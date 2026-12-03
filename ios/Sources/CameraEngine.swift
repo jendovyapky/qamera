@@ -26,6 +26,10 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private let ctx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
     private lazy var viewCube: CIFilter = Self.cubeFilter(Self.logCube(n: 48, linearScale: nil))
     private var stillWait: ((CIImage) -> Void)?
+    private var grabSink: ((CIImage) -> Bool)?   // dlouhá expozice v appce: každý snímek, false = konec
+    /// každý další snímek z kamery (fronta snímků) dokud f nevrátí false
+    func grab(_ f: @escaping (CIImage) -> Bool) { vq.async { self.grabSink = f } }
+    func grabStop() { vq.async { self.grabSink = nil } }
     private var refWait: ((CIImage) -> Void)?
     private var videoOut: AVCaptureVideoDataOutput?
     // klip ze stejné session (hledáček běží dál): snímky v logu jdou rovnou do AVAssetWriter; jen na frontě vq
@@ -658,6 +662,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         let img = CIImage(cvPixelBuffer: pb, options: [.colorSpace: NSNull()])
         if let w = stillWait { stillWait = nil; w(img) }
         if let w = refWait { refWait = nil; w(img) }
+        if let g = grabSink, !g(img) { grabSink = nil }
         if let r = rec {
             let ts = CMSampleBufferGetPresentationTimeStamp(sb)
             if r.t0 == nil { r.t0 = ts; r.writer.startSession(atSourceTime: ts); r.started?(); r.started = nil }

@@ -9,7 +9,9 @@ import UIKit
    pouští kameru appky (CameraEngine) s hledáčkem v Metalu (MetalViewfinder + CamBrain), fotí přes NativeShot,
    natáčí klip stejnou cestou jako dřív most (WebAppController.handle s clipSink) a ukládá rovnou do galerie appky.
    Nativní ovládání (NcModel / NcView) dostává stav ve stejném tvaru jako dřív z webu (apply {s}), akce jdou sem (nc.native).
-   Zatím bez: Double, Half, Dlouhá, jednorázovka, recepty, Film scan (ve webové verzi – přepínač v O appce). */
+   Dlouhá expozice (FrameStack – snímky sečtené v Metalu na lineárním světle), Half a Double (dvě fotky z logu → Compose) taky v appce.
+   Jednorázovka: snímky jdou do zamčené role (pole roll), po ukončení je role v galerii a vyvolá ji DispoArch.
+   Zatím bez: recepty, Film scan (ve webové verzi – přepínač v O appce). */
 final class NativeApp {
     private weak var ctl: WebAppController?
     private let nc: NcModel
@@ -43,6 +45,15 @@ final class NativeApp {
     private weak var gal: GalleryModel?
     private var pendDel: [Int: DispatchWorkItem] = [:]
     private var L = Lay()
+    private let ghost = UIImageView()          // Double: první snímek jako duch v hledáčku
+    private var pair1: (jpg: URL, hl: URL?)?   // Half / Double: první snímek čeká na druhý
+    private var stack: FrameStack?
+    private var expTimer: Timer?
+    private var expFlag = Flag()
+    private var expK = 0.0
+    final class Flag { var v = false }
+    static let slowMs: [Int: Double] = [1: 250, 2: 500, 3: 1000, 4: 2000, 5: 4000, 6: 8000, 7: 15000]
+    static let slowNames = ["STOPY", "POHYB", "HEDVÁBÍ"]
 
     struct Lay { var top = CGRect.zero, strip = CGRect.zero, modes = CGRect.zero, bot = CGRect.zero, vf = CGRect.zero, zr = CGRect.zero, er = CGRect.zero, cmp = false }
     static let isoStops = ["100", "200", "400", "800", "1600", "3200"]
@@ -57,7 +68,10 @@ final class NativeApp {
         loadState()
         rt.nat = true; rt.qraw = true; rt.qrawf = true; rt.qclip = true
         nc.native = { [weak self] op, a, b in self?.op(op, a, b) }
-        nc.modeFilter = ["FOTO", "KLIP"]
+        nc.modeFilter = nil
+        ghost.isUserInteractionEnabled = false; ghost.contentMode = .scaleAspectFill; ghost.clipsToBounds = true
+        ghost.layer.cornerRadius = 22; ghost.alpha = 0; ghost.isHidden = true
+        ctl.view.insertSubview(ghost, aboveSubview: mvf)
         nc.menu = [NcMenuItem(k: "gallery", ic: "gallery", l: "Galerie"), NcMenuItem(k: "sun", ic: "sun", l: "Světlo dnes"), NcMenuItem(k: "about", ic: "info", l: "O appce")]
         store.onChange = { [weak nc] _ in nc?.sheetSwift() }
         NativeShot.shared.cap = { [weak self] op, d in self?.cap(op, d) }
@@ -86,12 +100,18 @@ final class NativeApp {
         st.q = s("quality") ?? ((store.get("mp48") as? Bool) == true ? "p48" : "p12")
         st.clen = i("clen", 60)
         st.grid = b("nc.grid", false); st.timer = i("nc.timer", 0); st.zebra = i("nc.zebra", 0)
+        st.time0 = i("nc.time0", 0); st.slow = i("nc.slow", 0); st.fmt0 = s("nc.fmt0") ?? ""
+        if var d = store.get("dispo") as? [String: Any], let f = d["film"] as? String, d["rid"] == nil || d["rid"] is NSNull {
+            if FilmParams.num(d["roll"]) == nil { d["roll"] = NSNumber(value: Self.newId(7)); d["n"] = 0; store.set("dispo", d) } // jednorázovka z webové verze: snímky webu v ní nejsou
+            rt.dispo = true; st.film = CamSheet.info(f, sheetIn()) != nil ? f : st.film
+        }
         ev = FilmParams.num(store.get("nc.ev")) ?? 0
     }
     private func saveState() {
         store.set("film", st.film); store.set("nc.iso", st.iso); store.set("nc.fmt", st.fmt); store.set("nclip", st.nclip)
         store.set("quality", st.q); store.set("clen", st.clen); store.set("nc.grid", st.grid); store.set("nc.timer", st.timer); store.set("nc.zebra", st.zebra)
         store.set("nc.ev", ev)
+        store.set("nc.time0", st.timeIdx > 0 ? st.timeIdx : st.time0); store.set("nc.slow", st.slow); store.set("nc.fmt0", st.fmt0)
     }
     private func sheetIn() -> SheetIn { var i = SheetIn(); i.film = st.film; i.iso = st.iso; i.fmt = st.fmt; i.klip = mode == "KLIP"; return store.sheetIn(i) }
     private var mode: String { CamCore.mode(st, rt) }
@@ -123,6 +143,7 @@ final class NativeApp {
         L = l
         touch.vf = l.vf
         touch.grid = st.grid
+        ghost.frame = l.vf
         configureVf()
         push()
     }
@@ -227,6 +248,7 @@ final class NativeApp {
         if screen == "camera" { ctl?.volCam(true); startCam() }
     }
     func background() {
+        if rt.busy == "exp" { cancelLong() }
         rt.live = false; recT0 = nil; tick?.invalidate(); countdown?.invalidate(); countdown = nil
         if rt.busy == "timer" { rt.busy = "" }
         touch.count(nil)
@@ -269,7 +291,8 @@ final class NativeApp {
     private func r4(_ r: CGRect) -> [Double] { [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
     private static func fmtEv(_ v: Double) -> String { abs(v) < 0.01 ? "±0" : (v > 0 ? "+" : "\u{2212}") + String(format: "%.1f", abs(v)).replacingOccurrences(of: ".", with: ",") }
     func push() {
-        let rtd: [String: Any] = ["live": rt.live, "nat": true, "nlog": rt.nlog, "front": rt.front, "dispo": false, "busy": rt.busy, "half": false, "dbl1": false,
+        let rtd: [String: Any] = ["live": rt.live, "nat": true, "nlog": rt.nlog, "front": rt.front, "dispo": rt.dispo, "busy": rt.busy,
+                                  "half": pair1 != nil && st.fmt == "half", "dbl1": pair1 != nil && st.dbl,
                                   "recT": rt.recT, "qraw": true, "qrawf": true, "qclip": true, "heic": false]
         var pinfo: [String: Any]? = nil
         if !info.isEmpty { pinfo = ["fw": info["fw"] ?? 0, "fh": info["fh"] ?? 0, "og": info["og"] ?? false, "ogAvail": (info["ogAvail"] as? Bool) == false ? 0 : 1, "photo": info["photo"] ?? []] }
@@ -281,7 +304,7 @@ final class NativeApp {
         var s: [String: Any] = ["v": screen == "camera", "vf": r4(L.vf), "top": r4(L.top), "sr": r4(L.strip), "mr": r4(L.modes), "bot": r4(L.bot),
                                 "lens": lenses().map { l -> [String: Any] in ["z": l.z, "t": l.t, "on": abs(l.z - zsel) < 0.01] }, "narrow": false, "lh": false,
                                 "zr": r4(L.zr), "er": r4(L.er), "bw": 44, "ev": (L.cmp ? "" : "EV ") + Self.fmtEv(ev), "evOn": abs(ev) > 0.01, "evCmp": L.cmp,
-                                "cq": ["st": st.dict, "rt": rtd, "lit": 0] as [String: Any], "px": px, "rot": rot, "sh": sheet]
+                                "cq": ["st": st.dict, "rt": rtd, "lit": rt.busy == "exp" ? expK : 0] as [String: Any], "px": px, "rot": rot, "sh": sheet]
         if sheet == "film" { s["fq"] = ["film": st.film, "iso": st.iso, "fmt": st.fmt, "klip": mode == "KLIP"] as [String: Any] }
         nc.apply(["s": s])
     }
@@ -343,9 +366,12 @@ final class NativeApp {
     /// nový stav foťáku z ovládání (režim, pásek, film) → uložit, hledáček, kamera (open gate, mikrofon), rozložení
     private func coreChanged(_ n: CoreSt) {
         let old = st, oldMode = mode
-        var c = n
-        c.dbl = false; c.timeIdx = 0; if c.fmt == "half" { c.fmt = old.fmt == "half" ? "full" : old.fmt }
-        st = c
+        st = n
+        if rt.dispo, st.film != old.film { st.film = old.film; toast("Film je zamčený v jednorázovce") }
+        if pair1 != nil, mode != oldMode {
+            dropPair()
+            toast(oldMode == "HALF" ? "Rozpracovaná půlka zahozena" : "První snímek Double zahozen")
+        }
         if st.film != old.film { UISelectionFeedbackGenerator().selectionChanged() }
         saveState()
         brain()
@@ -369,7 +395,7 @@ final class NativeApp {
             st.q = ["p12", "p48", "raw"][max(0, min(2, n - 1))]
         } else if id.hasPrefix("#popFmt > :nth-child("), let n = Int(id.dropFirst(21).prefix { $0.isNumber }) {
             let f = ["full", "tall", "35", "66", "67"][max(0, min(4, n - 1))]
-            st.fmt = f
+            if st.fmt != "half" { st.fmt = f } else { st.fmt0 = f }
         } else {
             switch id {
             case "#tGrid": st.grid.toggle()
@@ -414,7 +440,8 @@ final class NativeApp {
     }
     /// spoušť, kterou NativeShot nevzal: klip, samospoušť, nebo zrovna nejde
     private func shootFallback() {
-        if mode == "KLIP" { shootClip(); return }
+        if mode == "KLIP" && !rt.dispo { shootClip(); return }
+        if rt.busy == "exp" { cancelLong(); return }
         if rt.busy == "timer" { countdown?.invalidate(); countdown = nil; rt.busy = ""; touch.count(nil); push(); return }
         guard rt.busy.isEmpty, !NativeShot.shared.busy else { return }
         guard rt.live, rt.nlog else { toast(rt.live ? "Bez Apple Logu appka zatím nefotí" : "Kamera ještě neběží"); return }
@@ -426,10 +453,17 @@ final class NativeApp {
                 left -= 1
                 if left > 0 { self.touch.count(left); UISelectionFeedbackGenerator().selectionChanged(); return }
                 t.invalidate(); self.countdown = nil; self.touch.count(nil); self.rt.busy = ""; self.push()
-                if !NativeShot.shared.shoot(self.st, self.rt, web: true) { self.toast("Teď to nevyfotí") }
+                self.fire()
             }
             return
         }
+        fire()
+    }
+    /// skutečná spoušť podle režimu: dlouhá expozice, Half / Double, jinak RAW / fotka z logu
+    private func fire() {
+        if rt.dispo { shootDispo(); return }
+        if CamCore.path(st, rt) == "long" { shootLong(); return }
+        if st.fmt == "half" || st.dbl { shootPair(); return }
         if !NativeShot.shared.shoot(st, rt, web: true) { toast("Teď to nevyfotí") }
     }
     private func cap(_ op: String, _ d: Any?) {
@@ -442,7 +476,7 @@ final class NativeApp {
             rt.busy = ""; startCam()
         case "done":
             rt.busy = ""; blur = false; configureVf()
-            if let o = d as? [String: Any], let rec = o["saved"] as? [String: Any] { thumbFrom(rec) }
+            if let o = d as? [String: Any], let rec = o["saved"] as? [String: Any] { thumbFrom(rec); Self.dropPv(o["pv"]) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             if !cam.isOn, screen == "camera" { startCam() }
         case "fail":
@@ -453,6 +487,244 @@ final class NativeApp {
         }
         push()
     }
+    static func dropPv(_ v: Any?) {
+        guard let s = v as? String else { return }
+        let n = s.hasPrefix("/__cap/") ? String(s.dropFirst(7)) : s
+        try? FileManager.default.removeItem(at: RawCapture.dir.appendingPathComponent(n))
+    }
+
+    // MARK: dlouhá expozice (snímky z běžící kamery sečtené v Metalu)
+
+    private func shootLong() {
+        guard rt.busy.isEmpty, !developing else { return }
+        guard rt.live, rt.nlog else { toast("Kamera ještě neběží"); return }
+        let dur = (Self.slowMs[st.timeIdx] ?? 1000) / 1000
+        guard let sk = FrameStack.make(size: cam.frameSize, mode: st.slow) else { toast("Dlouhá expozice teď nejde"); return }
+        guard var P = CamBrain.shared.liveP(eb: Double(cam.ebNow)) else { return }
+        P["apl"] = nil
+        let fl = Flag()
+        stack = sk; expFlag = fl; expK = 0
+        rt.busy = "exp"; push()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if dur >= 4 { toast("Dlouhá expozice: drž telefon v klidu. Spoušť ji zruší.") }
+        let t0 = CACurrentMediaTime(), mode = st.slow
+        let sv: [String: Any] = ["ar": CamParams.format(st.fmt)?.ar ?? 0.75, "vz": st.vz, "va": 0, "mir": false, "rot": CameraEngine.orient, "P": P,
+                                 "kind": "live", "tags": ["kamera", "dlouha"], "heic": false]
+        cam.grab { img in
+            if fl.v || CACurrentMediaTime() - t0 > dur + 0.05 { return false }
+            sk.add(img); return true
+        }
+        expTimer?.invalidate()
+        expTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] t in
+            guard let self, !fl.v else { t.invalidate(); return }
+            let k = min(1, (CACurrentMediaTime() - t0) / dur)
+            self.expK = k; self.push()
+            guard k >= 1 else { return }
+            t.invalidate(); self.expTimer = nil; fl.v = true
+            self.cam.grabStop()
+            self.finishLong(sk, sv, dur: dur, mode: mode)
+        }
+    }
+    private func cancelLong() {
+        expFlag.v = true; expTimer?.invalidate(); expTimer = nil
+        cam.grabStop(); stack = nil; expK = 0
+        rt.busy = ""; push()
+        toast("Expozice zrušená")
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    private func finishLong(_ sk: FrameStack, _ sv0: [String: Any], dur: Double, mode: Int) {
+        rt.busy = "dev"; expK = 1; push()
+        clipN += 1
+        let rid = Int64(Date().timeIntervalSince1970 * 1000) * 10 + Int64(clipN % 10)
+        var sv = sv0; sv["rid"] = NSNumber(value: rid)
+        sk.finish { [weak self] lin, n, drop in
+            var saved: CaptureSave.Saved?
+            var err = "žádný snímek"
+            if let lin {
+                do {
+                    let o = try RawDevelop.develop(image: lin, fixedEV: 0)
+                    try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
+                    let id = UUID().uuidString
+                    var r = RawCapture.Result(label: "DLOUHÁ", lensZoom: 1, ev: Double(o.ev))
+                    try o.jpg.write(to: RawCapture.dir.appendingPathComponent(id + ".jpg")); r.files["jpg"] = id + ".jpg"
+                    if let hl = o.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(id + "-hl.png")); r.files["hl"] = id + "-hl.png" }
+                    saved = try CaptureSave.save(r, sv, ref: nil, zoom: 1, ultra: false, still: true)
+                } catch { err = error.localizedDescription }
+            }
+            Ladeni.log("dlouhá expozice \(Self.slowNames[max(0, min(2, mode))]) \(dur) s: \(n) snímků, vypadlo \(drop), \(sk.w)x\(sk.h)\(saved == nil ? " CHYBA " + err : "")")
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.stack = nil; self.expK = 0; self.rt.busy = ""
+                if let saved {
+                    self.thumbFrom(saved.rec); Self.dropPv(saved.pv)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } else { self.toast("Dlouhá expozice se nepovedla: " + String(err.prefix(60))) }
+                self.push()
+            }
+        }
+    }
+
+    // MARK: jednorázovka
+
+    static func newId(_ k: Int) -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) * 10 + Int64(k % 10) }
+    private func dispoStart(_ film: String, _ from: String, _ to: String, _ dev: String) {
+        let f = CamSheet.info(film, sheetIn()) != nil ? film : "P400"
+        store.set("dispo", ["film": f, "from": from, "to": to, "dev": dev, "rid": NSNull(), "roll": NSNumber(value: Self.newId(7)), "n": 0] as [String: Any])
+        dropPair()
+        rt.dispo = true
+        var c = st
+        c.film = f; c.dbl = false; c.nclip = false; c.timeIdx = 0
+        if c.fmt == "half" { c.fmt = !c.fmt0.isEmpty && c.fmt0 != "half" ? c.fmt0 : "full" }
+        st = c
+        saveState(); brain(); syncAudio(); layout(); ctlLists()
+        Ladeni.log("jednorázovka v appce: start \(f) \(from)–\(to), vyvolat \(dev)")
+        toast("Jednorázovka \(f): fotky z \(from)–\(to) se vyvolají v \(dev)")
+    }
+    private func dispoEnd() {
+        guard let d = store.get("dispo") as? [String: Any] else { return }
+        store.set("dispo", nil)
+        rt.dispo = false
+        let n = Int(FilmParams.num(d["n"]) ?? 0), dev = (d["dev"] as? String) ?? "", film = (d["film"] as? String) ?? st.film
+        if n > 0, let roll = FilmParams.num(d["roll"]) {
+            var arr = (store.get("rolls") as? [[String: Any]]) ?? []
+            let meta = "\(n) \(n < 5 ? "snímky" : "snímků") · \(dev)"
+            arr.insert(["id": NSNumber(value: Int64(roll)), "name": "Jednorázovka " + film, "meta": meta, "film": film, "glow": ["#e6493a", "#efa73b"], "lock": true, "dev": dev] as [String: Any], at: 0)
+            store.set("rolls", arr)
+            toast("Role je zamčená, vyvolá se v \(dev)")
+        } else { toast("Jednorázovka ukončená") }
+        Ladeni.log("jednorázovka v appce: konec, \(n) snímků")
+        loadThumb(); push()
+    }
+    private func shootDispo() {
+        guard rt.busy.isEmpty else { return }
+        guard rt.live, rt.nlog else { toast("Kamera ještě neběží"); return }
+        guard var d = store.get("dispo") as? [String: Any], let roll = FilmParams.num(d["roll"]) else { rt.dispo = false; push(); return }
+        guard var P = CamBrain.shared.liveP(eb: Double(cam.ebNow)) else { return }
+        P["apl"] = nil
+        clipN += 1
+        let rid = Self.newId(clipN)
+        let sv: [String: Any] = ["rid": NSNumber(value: rid), "ar": CamParams.format(st.fmt)?.ar ?? 0.75, "vz": st.vz, "va": 0, "mir": false, "rot": 0,
+                                 "P": P, "kind": "dispo", "tags": [String](), "heic": false]
+        rt.busy = "dispo"; push()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        flash()
+        let film = st.film
+        cam.still { [weak self] r in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var ok = false, err = "snímek se nepovedl"
+                if case .success(let res) = r {
+                    do {
+                        let s = try CaptureSave.save(res, sv, ref: nil, zoom: 1, ultra: false, still: true)
+                        Self.dropPv(s.pv)
+                        var rec = s.rec
+                        rec["roll"] = NSNumber(value: Int64(roll))
+                        ok = Self.putRec(Int(rid), rec)
+                        if !ok { err = "snímek se nezapsal" }
+                    } catch { err = error.localizedDescription }
+                } else if case .failure(let e) = r { err = e.localizedDescription }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.rt.busy = ""
+                    if ok {
+                        let n = Int(FilmParams.num(d["n"]) ?? 0) + 1
+                        d["n"] = n
+                        if self.store.get("dispo") != nil { self.store.set("dispo", d) }
+                        self.toast("Jednorázovka \(film) · \(n)")
+                    } else { self.toast("Snímek se nepovedl: " + String(err.prefix(60))) }
+                    self.push()
+                }
+            }
+        }
+    }
+
+    // MARK: Half a Double (dvě fotky z logu)
+
+    private func shootPair() {
+        guard rt.busy.isEmpty else { return }
+        guard rt.live, rt.nlog else { toast("Kamera ještě neběží"); return }
+        let half = st.fmt == "half", ar = CamParams.format(st.fmt)?.ar ?? 0.75, z = st.vz
+        rt.busy = "pair"; push()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        flash()
+        cam.still { [weak self] r in DispatchQueue.main.async { self?.pairShot(r, half: half, ar: ar, z: z) } }
+    }
+    private func pairShot(_ r: Swift.Result<RawCapture.Result, Error>, half: Bool, ar: Double, z: Double) {
+        rt.busy = ""
+        guard case .success(let res) = r, let jn = res.files["jpg"] else {
+            if case .failure(let e) = r { toast("Snímek se nepovedl: " + e.localizedDescription) } else { toast("Snímek se nepovedl") }
+            push(); return
+        }
+        let dir = RawCapture.dir
+        let cur: (jpg: URL, hl: URL?) = (dir.appendingPathComponent(jn), res.files["hl"].map { dir.appendingPathComponent($0) })
+        guard let first = pair1 else {
+            pair1 = cur
+            toast(half ? "Půlka políčka hotová, vyfoť druhou" : "První expozice hotová, vyfoť druhou přes ni")
+            if !half { showGhost(cur.jpg, ar: ar, z: z) }
+            push(); return
+        }
+        pair1 = nil; showGhost(nil, ar: ar, z: z)
+        guard var P = CamBrain.shared.liveP(eb: Double(cam.ebNow)) else { push(); return }
+        P["apl"] = nil
+        rt.busy = "dev"; push()
+        clipN += 1
+        let rid = Int64(Date().timeIntervalSince1970 * 1000) * 10 + Int64(clipN % 10)
+        let ev = res.ev
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var saved: CaptureSave.Saved?
+            var err = "snímek chybí"
+            var tmp: [URL] = [first.jpg, cur.jpg]
+            if let h = first.hl { tmp.append(h) }
+            if let h = cur.hl { tmp.append(h) }
+            if let a0 = Compose.load(first.jpg), let b0 = Compose.load(cur.jpg), let a = Compose.crop(a0, ar: ar, z: z), let b = Compose.crop(b0, ar: ar, z: z),
+               let c = half ? Compose.half(a, b) : Compose.screen(a, b) {
+                let id = UUID().uuidString
+                var rr = RawCapture.Result(label: "LOG", lensZoom: 1, ev: ev)
+                let ju = dir.appendingPathComponent(id + ".jpg")
+                if Compose.write(c, ju, png: false) { rr.files["jpg"] = id + ".jpg"; tmp.append(ju) }
+                if let ha = first.hl.flatMap({ Compose.load($0) }), let hb = cur.hl.flatMap({ Compose.load($0) }),
+                   let ca = Compose.crop(ha, ar: ar, z: z), let cb = Compose.crop(hb, ar: ar, z: z),
+                   let hc = half ? Compose.half(ca, cb, gray: true) : Compose.screen(ca, cb, gray: true) {
+                    let hu = dir.appendingPathComponent(id + "-hl.png")
+                    if Compose.write(hc, hu, png: true) { rr.files["hl"] = id + "-hl.png"; tmp.append(hu) }
+                }
+                let sv: [String: Any] = ["rid": NSNumber(value: rid), "ar": Double(c.width) / Double(max(1, c.height)), "vz": 1.0, "va": 0, "mir": false, "rot": 0,
+                                         "P": P, "kind": "live", "tags": ["kamera", half ? "half" : "double"], "heic": false]
+                if rr.files["jpg"] != nil {
+                    do { saved = try CaptureSave.save(rr, sv, ref: nil, zoom: 1, ultra: false, still: true) } catch { err = error.localizedDescription }
+                } else { err = "obrázek se nezapsal" }
+            }
+            for u in tmp { try? FileManager.default.removeItem(at: u) }
+            Ladeni.log("\(half ? "half" : "double") v appce\(saved == nil ? " CHYBA " + err : " uloženo")")
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.rt.busy = ""
+                if let saved {
+                    self.thumbFrom(saved.rec); Self.dropPv(saved.pv)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                } else { self.toast((half ? "Half" : "Double") + " se nepovedl: " + String(err.prefix(60))) }
+                self.push()
+            }
+        }
+    }
+    private func dropPair() {
+        if let p = pair1 { try? FileManager.default.removeItem(at: p.jpg); if let h = p.hl { try? FileManager.default.removeItem(at: h) } }
+        pair1 = nil; showGhost(nil, ar: 1, z: 1)
+    }
+    private func showGhost(_ u: URL?, ar: Double, z: Double) {
+        guard let u else {
+            UIView.animate(withDuration: 0.25, animations: { self.ghost.alpha = 0 }) { _ in if self.pair1 == nil { self.ghost.isHidden = true; self.ghost.image = nil } }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let im = Compose.load(u).flatMap { Compose.crop($0, ar: ar, z: z) }
+            DispatchQueue.main.async {
+                guard let self, let im else { return }
+                self.ghost.image = UIImage(cgImage: im); self.ghost.isHidden = false
+                UIView.animate(withDuration: 0.3) { self.ghost.alpha = 0.38 }
+            }
+        }
+    }
+
     private func flash() {
         guard let v = ctl?.view else { return }
         let f = UIView(frame: L.vf); f.backgroundColor = .black; f.layer.cornerRadius = 22; f.isUserInteractionEnabled = false
@@ -656,7 +928,14 @@ final class NativeApp {
         else if s.contains("__qGalOld") { model.say("Starý editor je jen ve webové verzi (O appce)") }
         else if s.contains("natPick") { importPhotos(model) }
         else if s.contains("__qGalAdd") { model.reloadSoon() }
-        else if s.contains("__qDispoStart") || s.contains("__qDispoEnd") || s.contains("__qRollDone") { toast("Jednorázovka je zatím jen ve webové verzi") }
+        else if let r = s.range(of: "__qDispoStart(", options: .backwards) {
+            let tail = s[r.upperBound...]
+            if let e = tail.firstIndex(of: ")"), let d = ("[" + String(tail[..<e]) + "]").data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [String], a.count >= 4 {
+                dispoStart(a[0], a[1], a[2], a[3])
+            }
+        }
+        else if s.contains("__qDispoEnd") { dispoEnd() }
+        else if s.contains("__qRollDone") { loadThumb() }
         else if !s.hasPrefix("0") { Ladeni.log("galerie bez webu: \(s.prefix(80)) neumí") }
     }
     private func delLater(_ id: Int) {
