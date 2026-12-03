@@ -74,7 +74,7 @@ final class FilmScanModel: ObservableObject {
             return ar >= 1 ? (Int(side), max(2, Int((side / ar).rounded()))) : (max(2, Int((side * ar).rounded())), Int(side))
         }
         (tw, th) = size(160); (pw, ph) = size(900)
-        let crop: [String: Any] = ["ar": 0, "s": 1, "x": 0, "y": 0, "rot": 0]
+        let crop: [String: Double] = ["ar": 0, "s": 1, "x": 0, "y": 0, "rot": 0]
         tSrc = CropMath.apply(ci, crop, Double(tw), Double(th))
         pSrc = CropMath.apply(ci, crop, Double(pw), Double(ph))
         if refSig != nil { run(base) } else { before = nil; result = nil }
