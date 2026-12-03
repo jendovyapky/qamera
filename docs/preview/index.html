@@ -3720,20 +3720,33 @@ async function captureNativeClip() {
   const done = () => { clearInterval(NCLIP.iv); S.busy = null; drawShutter(); hud(); if (same && (!r || r.same)) return; if (S.screen === 'camera') { NCAM.wd = performance.now(); liveOn(); } else { CAM.switching = false; cc.style.filter = ''; } };
   const len = same ? NCLIP.max : NCLIP.sec;
   const np = nclippOk(P); // appka spočítá parametry i hodnoty shaderu sama (ClipParams.swift) → žádné kreslení naprázdno před natáčením
+  const nid = uid(), sv = clipSave(nid, film, P, cmsg.rot, ciso);
   try { r = await clipCall(() => {
-      if (np) return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd, rot: cmsg.rot, np: { P, iso: ciso, apl: CAM.nat && CAM.nlog ? 0 : APLK, uni: !!(CAM.nat && CAM.nlog) } });
+      if (np) return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd, rot: cmsg.rot, np: { P, iso: ciso, apl: CAM.nat && CAM.nlog ? 0 : APLK, uni: !!(CAM.nat && CAM.nlog) } }, sv);
       let lut = null; try { lut = clipLut(P, CAM.nat && CAM.nlog, camE && camE.st); } catch (e) { qlog('tabulka klipu se nepovedla', String(e.message || e)); }
       const uni = CAM.nat && CAM.nlog ? clipUni(P, camE && camE.st, 0, 0, 1, ciso) : null; // klip v logu = filmový shader fotky v Metalu
-      return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}); }, { len, cap: true }); }
+      return Object.assign({ sec: len, zoom, ultra: !!CAM.ultra, tele: !!CAM.tele, same, uhd: !!S.uhd }, cmsg, lut ? { lut } : {}, uni ? { uni } : {}, sv); }, { len, cap: true }); }
   catch (e) { done(); toast('Klip se nepovedl: ' + e.message); return; }
   done();
-  const nid = uid(), pend = { src: r.src, nid, log: !!r.log, film, rot: cmsg.rot, ciso, cp: cpOf(P) };
+  const pend = { src: r.src, nid, log: !!r.log, film, rot: cmsg.rot, ciso, cp: cpOf(P) };
+  if (r.saved) { await clipIngest(r, film, nid); return; }
   if (r.fail) { if (r.src) { clipPendAdd(Object.assign(pend, { err: r.fail })); toast('Klip se nevyvolal (' + String(r.fail).slice(0, 50) + ') – záběr je uložený, zkouším znovu'); setTimeout(clipPendRun, 800); }
     else toast('Klip se nevyvolal: ' + String(r.fail).slice(0, 60) + (r.tmp ? ' – originál zůstal jen v dočasné složce' : '')); return; }
   /* hotové video se uloží do galerie; když zápis selže, originál zůstane ve frontě obnovy (vyvolá se znovu) */
   if (!(await saveClipResult(r, film, P, cmsg.rot, nid, ciso)) && r.src) { clipPendAdd(Object.assign(pend, { err: 'zápis do galerie' })); setTimeout(clipPendRun, 3000); }
 }
 const cpOf = P => { const c = JSON.parse(JSON.stringify(P)); delete c.film; delete c.apl; delete c.vflash; return c; };
+/* recept uložené položky klipu (bez filmu – film je zapečený ve videu, cf = film pro nové vyvolání) */
+const clipN = (film, P, rot, ciso, log) => Object.assign(DEF(), { film: 'NONE', str: 0, grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, cf: film, clog: !!log, crot: rot, ciso: ciso || null, cp: cpOf(P) });
+/* appka uloží hotový klip do galerie sama (QNATIVE.clsave), web dostane jen záznam */
+const clsaveOk = () => !!(window.QNATIVE && QNATIVE.clsave && NST());
+const clipSave = (nid, film, P, rot, ciso) => clsaveOk() ? { save: { rid: nid, P: clipN(film, P, rot, ciso, false), tags: ['klip', 'video'] } } : {};
+async function clipIngest(r, film, nid) {
+  if (S.photos.some(p => p.id === nid && p.clip)) return true;
+  try { const ph = await natIngest(r.saved, null); ph.clip = r.saved.clip; ph.csrc = r.saved.csrc || null; ph.cframe = r.saved.cframe || null; ph.film = film === 'NONE' ? 'KLIP' : film; rethumb(ph);
+    $('#galThumb').src = ph.thumb; const gb = $('#galBtn'); spring(.85, 1, v => gb.style.transform = `scale(${v})`, { k: 300, c: 12 });
+    toast(r.keepErr ? 'Klip hotový, ale originál se neuložil – film nepůjde změnit' : r.log ? 'Klip hotový · Apple Log + ' + ph.film : 'Klip hotový (bez Apple Logu) · ' + ph.film); return true; }
+  catch (e) { qlog('klip z appky se nenačetl', nid, String((e && e.message) || e)); toast('Klip je uložený, ukáže se po restartu'); return true; } }
 async function saveClipResult(r, film, P, rot, nid, ciso) {
   nid = nid || uid(); if (S.photos.some(p => p.id === nid && p.clip && p.saved && !p._saveErr)) return true; // už uložený (restart mezi zápisem a potvrzením)
   let ph = null;
@@ -3742,7 +3755,7 @@ async function saveClipResult(r, film, P, rot, nid, ciso) {
     const [bv, bj, bs] = await Promise.all([st ? stQ(nid, () => stAdopt(nid, 'clip', r.mp4, 'mp4')) : capGet(r.mp4), capGet(r.jpg), r.sjpg ? capGet(r.sjpg).catch(() => null) : null]);
     if (!bv || !(bv.size || bv.n)) throw new Error('prázdný soubor');
     const src = bj ? await decodeTo(bj, PREV) : mk(360, 640);
-    const N = Object.assign(DEF(), { film: 'NONE', str: 0, grain: 0, hal: 0, bloom: 0, glow: 0, vig: 0, cf: film, clog: !!r.log, crot: rot, ciso: ciso || null, cp: cpOf(P) });
+    const N = clipN(film, P, rot, ciso, r.log);
     ph = addPhoto(src, N, 'klip', ['klip', 'video'].concat(r.log ? ['log'] : []), true, nid); ph.clip = bv; ph.blob = bj || null; if (r.src) { ph.csrc = r.src; ph.cframe = bs || null; } ph.film = film === 'NONE' ? 'KLIP' : film;
     ph.saved = true; if (!(await dbPut(ph))) throw new Error('zápis do galerie se nepovedl');
     window.webkit.messageHandlers.qamera.postMessage({ kind: 'rawDone', files: [st ? null : r.mp4, r.jpg, r.sjpg].filter(Boolean) });
@@ -3767,8 +3780,9 @@ async function clipPendRun(force) { if (clipPendBusy || !(window.QNATIVE && QNAT
       const iso = clipIso(it.film, it.film, it.ciso), P2 = Object.assign(DEF(), it.cp || {}, { film: it.film }), msg = clipParams(P2, iso, 0); msg.rot = it.rot || 0;
       const np = nclippOk(P2); let lut = null, uni = null; if (!np) try { lut = clipLut(P2, !!it.log, null); uni = it.log ? clipUni(P2, null, 0, 0, 1, iso) : null; } catch {}
       let err = '';
-      try { const r = await clipCall(np ? { src: it.src, log: it.log, sec: NCLIP.sec, same: true, rot: msg.rot, np: { P: P2, iso, apl: 0, uni: !!it.log } } : Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}));
-        r.src = it.src; r.log = it.log; if (r.fail) err = r.fail; else if (!(await saveClipResult(r, it.film, P2, it.rot, it.nid, it.ciso))) err = 'zápis do galerie'; }
+      const sv = clipSave(it.nid, it.film, P2, it.rot, it.ciso);
+      try { const r = await clipCall(np ? Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true, rot: msg.rot, np: { P: P2, iso, apl: 0, uni: !!it.log } }, sv) : Object.assign({ src: it.src, log: it.log, sec: NCLIP.sec, same: true }, msg, lut ? { lut } : {}, uni ? { uni } : {}, sv));
+        r.src = it.src; r.log = it.log; if (r.fail) err = r.fail; else if (r.saved) await clipIngest(r, it.film, it.nid); else if (!(await saveClipResult(r, it.film, P2, it.rot, it.nid, it.ciso))) err = 'zápis do galerie'; }
       catch (e) { err = String(e.message || e); }
       if (!err) { clipPendSet(clipPend().filter(x => x.src !== it.src)); continue; }
       qlog('nevyvolaný klip', it.src, 'pokus', it.n, err);

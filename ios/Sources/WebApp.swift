@@ -439,18 +439,24 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             let progress: (Double) -> Void = { [weak self] p in
                 DispatchQueue.main.async { self?.js("window.__qClipProg && window.__qClipProg(\(id), \(p))") }
             }
+            let saveSpec = m["save"] as? [String: Any]   // klip rovnou do galerie appky (web ho jen načte)
             let finish: (Swift.Result<ClipCapture.Result, Error>, Bool) -> Void = { [weak self] result, same in
+                var saved: [String: Any]? = nil
+                if case .success(let r) = result, let sv = saveSpec, r.fail.isEmpty, !r.mp4.isEmpty {
+                    do { saved = try CaptureSave.saveClip(r, sv) } catch { Ladeni.log("klip do galerie appky CHYBA: \(error.localizedDescription) → postaru přes web") }
+                }
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let r):
                         var o: [String: Any] = ["log": r.log, "lensZoom": r.lensZoom, "same": same]
-                        if !r.mp4.isEmpty { o["mp4"] = "/__cap/" + r.mp4 }
-                        if !r.jpg.isEmpty { o["jpg"] = "/__cap/" + r.jpg }
+                        if let saved { o["saved"] = saved }
+                        if saved == nil, !r.mp4.isEmpty { o["mp4"] = "/__cap/" + r.mp4 }
+                        if saved == nil, !r.jpg.isEmpty { o["jpg"] = "/__cap/" + r.jpg }
                         if !r.fail.isEmpty { o["fail"] = r.fail }
                         if r.keepErr { o["keepErr"] = true }
                         if r.tmp { o["tmp"] = true }
                         if !r.src.isEmpty { o["src"] = r.src }
-                        if !r.sjpg.isEmpty { o["sjpg"] = "/__cap/" + r.sjpg }
+                        if saved == nil, !r.sjpg.isEmpty { o["sjpg"] = "/__cap/" + r.sjpg }
                         let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                         self?.js("window.__qClip && window.__qClip(\(id), true, \(json))")
                     case .failure(let e):
@@ -834,7 +840,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     static let bridgeJS = """
     (() => {
       const post = (m) => window.webkit.messageHandlers.qamera.postMessage(m);
-      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, isave: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, nintro: 1, nabout: 1, nnews: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
+      window.QNATIVE = Object.assign({ iosv: '\(WebAppController.iosVer)', seg: 1, pick: 1, isave: 1, store: 1, raw: 2, rawf: 1, mvf: 1, og: 1, bayer: false, uhd: 1, clip: 1, crec: 1, cedit: 1, dngx: 1, demo: 1, ngal: 1, ncui: 1, csave: 1, nuni: 1, qstore: 1, nsheet: 1, ncore: 1, nshot: 1, nclipp: 1, npop: 1, nwin: 1, nintro: 1, nabout: 1, nnews: 1, clsave: 1, ncam: window.__qNcamOff ? 0 : 1 }, window.__qLens || {});
       navigator.vibrate = (ms) => { post({ kind: 'vibrate', ms: Array.isArray(ms) ? (ms[0] || 6) : (+ms || 6) }); return true; };
       const pend = new Map(); let seq = 0;
       window.__qShareDone = (id, ok, abort) => {

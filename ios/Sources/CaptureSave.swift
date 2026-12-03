@@ -137,6 +137,41 @@ enum CaptureSave {
         return "\(id)-\(f)-\(String(ms, radix: 36))\(String(Int.random(in: 0..<1_000_000), radix: 36)).\(ext)"
     }
 
+    /// hotový klip (tmp/qcap: mp4, náhled jpg, první snímek originálu) se přesune do galerie a zapíše se záznam ve tvaru webového dbPut;
+    /// sv = {rid, P (recept klipu bez filmu, cf, crot, ciso, cp), tags}. Při chybě se soubory vrátí do tmp (web je uloží postaru)
+    static func saveClip(_ r: ClipCapture.Result, _ sv: [String: Any]) throws -> [String: Any] {
+        guard let rid = (sv["rid"] as? NSNumber)?.int64Value, rid > 0 else { throw QError(message: "chybí id klipu") }
+        let id = String(rid)
+        var moved: [(String, String)] = []
+        func take(_ f: String, _ file: String, _ ext: String, _ t: String) -> [String: Any]? {
+            if file.isEmpty { return nil }
+            let n = name(id, f, ext)
+            guard let sz = GalleryStore.adopt(from: file, to: n) else { return nil }
+            moved.append((n, file))
+            return ["__n": n, "t": t, "n": sz]
+        }
+        func undo() {
+            for (n, file) in moved {
+                if let u = GalleryStore.file(n) { try? FileManager.default.moveItem(at: u, to: RawCapture.dir.appendingPathComponent(file)) }
+            }
+        }
+        guard let clip = take("clip", r.mp4, "mp4", "video/mp4") else { throw QError(message: "video se nepřesunulo") }
+        guard let blob = take("blob", r.jpg, "jpg", "image/jpeg") else { undo(); throw QError(message: "náhled klipu se nepřesunul") }
+        let cframe: Any = take("cframe", r.sjpg, "jpg", "image/jpeg") ?? NSNull()
+        var P = (sv["P"] as? [String: Any]) ?? [:]
+        P["clog"] = r.log
+        var tags = (sv["tags"] as? [String]) ?? ["klip", "video"]
+        if r.log && !tags.contains("log") { tags.append("log") }
+        let csrc: Any = r.src.isEmpty ? NSNull() : r.src
+        let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "klip", "tags": tags, "date": NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000)),
+                                  "P": P, "blob": blob, "depth": NSNull(), "hl": NSNull(), "raw": NSNull(), "clip": clip,
+                                  "csrc": csrc, "cframe": cframe, "dng": NSNull(), "dngx": NSNull(), "dirty": false]
+        guard let body = try? JSONSerialization.data(withJSONObject: rec), GalleryStore.putRecord(id, data: body) else { undo(); throw QError(message: "záznam klipu se nezapsal") }
+        let kb = ((clip["n"] as? Int) ?? 0) / 1024
+        Ladeni.log("klip do galerie appky \(id) \(r.log ? "log" : "video") \(kb) kB")
+        return rec
+    }
+
     /// r = výsledek spouště (soubory v tmp/qcap), sv = parametry z webu (rid, ar, vz, va, mir, rot, P, kind, tags, heic),
     /// zoom / ultra = optický zoom hledáčku (RAW: co objektiv appky nepokryl, se dořízne), still = fotka z logu
     static func save(_ r: RawCapture.Result, _ sv: [String: Any], ref: Px?, zoom: Double, ultra: Bool, still: Bool) throws -> Saved {
