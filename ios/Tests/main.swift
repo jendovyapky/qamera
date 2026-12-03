@@ -172,11 +172,13 @@ if args.count > 8, let sd = FileManager.default.contents(atPath: args[8]), let s
 var coLBad = 0, coLN = 0
 if args.count > 9, let cd = FileManager.default.contents(atPath: args[9]), let cc = (try? JSONSerialization.jsonObject(with: cd)) as? [String: Any] {
     func cn(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
-    let imgs = cc["imgs"] as? [[Any]] ?? [], cis = cc["cis"] as? [[String: Any]] ?? []
+    let imgs: [[Any]] = (cc["imgs"] as? [[Any]]) ?? [], cis: [[String: Any]] = (cc["cis"] as? [[String: Any]]) ?? []
     var got: [ColIdx] = []
     for (i, d) in imgs.enumerated() {
         let g = ColorSearch.ci(d.map { UInt8(cn($0)) }); got.append(g); coLN += 1
-        let e = cis[i], eh = (e["hb"] as? [Any] ?? []).map(cn), es = (e["sb"] as? [Any] ?? []).map(cn), en = (e["nb"] as? [Any] ?? []).map(cn)
+        let e = cis[i]
+        let hbA: [Any] = (e["hb"] as? [Any]) ?? [], sbA: [Any] = (e["sb"] as? [Any]) ?? [], nbA: [Any] = (e["nb"] as? [Any]) ?? []
+        let eh: [Double] = hbA.map { cn($0) }, es: [Double] = sbA.map { cn($0) }, en: [Double] = nbA.map { cn($0) }
         var ok = eh.count == 36 && es.count == 36 && en.count == 3
         if ok { for k in 0..<36 { let a1: Double = abs(Double(g.hb[k]) - eh[k]), a2: Double = abs(Double(g.sb[k]) - es[k]); if a1 > 1e-9 || a2 > 1e-9 { ok = false } } }
         if ok { for k in 0..<3 { let a3: Double = abs(g.nb[k] - en[k]); if a3 > 1e-9 { ok = false } } }
@@ -186,7 +188,8 @@ if args.count > 9, let cd = FileManager.default.contents(atPath: args[9]), let c
         let c = m["C"] as? [String: Any] ?? [:]
         let C = c["n"] != nil ? QColor(n: Int(cn(c["n"]))) : QColor(h: cn(c["h"]), s: cn(c["s"]))
         let o = ColorSearch.matches(got.map { Optional($0) }, C), s4 = ColorSearch.matches(got.prefix(4).map { Optional($0) }, C)
-        let eo = (m["order"] as? [Any] ?? []).map { Int(cn($0)) }, es = (m["sub"] as? [Any] ?? []).map { Int(cn($0)) }
+        let oA: [Any] = (m["order"] as? [Any]) ?? [], sA: [Any] = (m["sub"] as? [Any]) ?? []
+        let eo: [Int] = oA.map { Int(cn($0)) }, es: [Int] = sA.map { Int(cn($0)) }
         var ok = o == eo && s4 == es && ColorSearch.name(C) == (m["name"] as? String ?? "")
         if C.n == nil { ok = ok && abs(ColorSearch.autoTol(C) - cn(m["tol"])) < 1e-9 }
         coLN += 1
