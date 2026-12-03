@@ -20,6 +20,7 @@ struct GalItem: Identifiable {
     let key: String
     var ar: CGFloat
     var dng: URL? = nil
+    var csrc = false      // klip má uložený originál → jde změnit film
 }
 
 final class GalleryModel: ObservableObject {
@@ -31,6 +32,9 @@ final class GalleryModel: ObservableObject {
     @Published var undoAct: (() -> Void)?   // VRÁTIT v toastu (smazání, DNG, originály klipů)
     @Published var selMode = "arch"          // arch = výběr na arch, bulk = výběr víc fotek (export, vložit úpravy, smazat)
     @Published var storageOpen = false
+    @Published var clipFilmFor: GalItem?
+    var onClipFilm: ((Int, String) -> Void)? // změna filmu u klipu (NativeApp vyvolá znovu z originálu)
+    var filmOrder: [String] = []
     var native = false                       // appka bez webu: akce galerie zapisuje sama (kopírovat / vložit, DNG, výběr, úložiště)
     @Published var playing: URL?
     @Published var full: UIImage?
@@ -64,6 +68,7 @@ final class GalleryModel: ObservableObject {
         var f: [String: (String, [Color])] = [:]
         for x in films { if let c = x["code"] as? String { f[c] = ((x["sub"] as? String) ?? "", ((x["c"] as? [String]) ?? []).map { Color(hex: $0) }) } }
         self.films = f.mapValues { (sub: $0.0, colors: $0.1) }
+        filmOrder = films.compactMap { $0["code"] as? String }.filter { $0 != "NONE" }
         QFont.register()
         load(); loadRolls()
     }
@@ -87,7 +92,7 @@ final class GalleryModel: ObservableObject {
             ar = CGFloat(o >= 5 ? h / w : w / h)
         }
         return GalItem(id: Int(idn), file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
-                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)), dng: Self.ref(r["dng"]))
+                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)), dng: Self.ref(r["dng"]), csrc: r["csrc"] is String)
     }
 
     func load() {
@@ -135,10 +140,14 @@ final class GalleryModel: ObservableObject {
             ok = await Self.photosAdd(nil, file: it.clip ?? it.file, video: it.clip != nil)
         } else {
             guard Self.nativeOk(it.P) else { return false }
-            let m = DemoModel(file: it.file, P: it.P, films: []); exportModel = m
             let film = (it.P["film"] as? String) ?? "", sub = films[film]?.sub ?? ""
-            let d = await m.exportJPEG()
-            exportModel = nil
+            var d: Data? = nil
+            if native, it.dng != nil { d = await dngExport(it) }
+            if d == nil {
+                let m = DemoModel(file: it.file, P: it.P, films: []); exportModel = m
+                d = await m.exportJPEG()
+                exportModel = nil
+            }
             guard let d else { return false }
             var kw = ["Qamera"]; if !film.isEmpty, film != "NONE" { kw.append(film); if !sub.isEmpty { kw.append(sub) } }
             let data = WebAppController.tagged(d, kw: kw)
@@ -365,6 +374,10 @@ struct GalleryView: View {
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
+        .sheet(item: $model.clipFilmFor) { it in
+            ClipFilmSheet(model: model, item: it)
+                .presentationDetents([.height(320)]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
+        }
         .sheet(isPresented: $model.storageOpen) {
             StorageView(model: model)
                 .presentationDetents([.medium, .large]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
@@ -533,6 +546,12 @@ struct GalleryView: View {
                 Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }
             }
             Button { model.export(it) } label: { Label("Export", systemImage: "square.and.arrow.up") }
+            if model.native, it.clip != nil, it.csrc {
+                Button { model.clipFilmFor = it } label: { Label("Změnit film", systemImage: "film") }
+            }
+            if model.native, it.dng != nil, it.clip == nil {
+                Button { model.dngAbc(it) } label: { Label("Pokus A / B / C z DNG", systemImage: "flask") }
+            }
             if model.native {
                 if it.clip == nil && !it.arch {
                     Button { model.copyLook(it) } label: { Label("Kopírovat úpravy", systemImage: "doc.on.doc") }

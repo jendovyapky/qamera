@@ -86,6 +86,7 @@ final class NativeApp {
         touch.onHold = { [weak self] p in self?.focus(p, lock: true) }
         touch.onEv = { [weak self] dy, end in self?.evDrag(dy, end) }
         loadThumb()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runPend() }
     }
 
     // MARK: stav
@@ -807,10 +808,94 @@ final class NativeApp {
                                 "uhd": flag("uhd", false), "rot": rot, "np": ["P": P, "iso": iso, "apl": 0, "uni": true] as [String: Any], "save": save]
         rt.busy = "clip"; rt.recT = 0; push()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        clipReqs[clipN] = m
         ctl?.handle(m)
+    }
+
+    // MARK: nevyvolané klipy (originál uložený, vyvolání selhalo) – fronta jako webová clipPend, vyvolá se znovu z originálu
+
+    private var clipReqs: [Int: [String: Any]] = [:]
+    private var pendIds: [Int: String] = [:]
+    private var pendBusy = false
+    private func addPend(_ m: [String: Any], src: String, log: Bool) {
+        var e: [String: Any] = ["src": src, "log": log, "n": 0]
+        for k in ["sec", "rot", "np", "save"] { if let v = m[k] { e[k] = v } }
+        var a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+        a.removeAll { ($0["src"] as? String) == src }
+        a.append(e)
+        store.set("nc.clipPend", a)
+        Ladeni.log("klip do fronty nevyvolaných \(src.prefix(8)), ve frontě \(a.count)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.runPend() }
+    }
+    private func runPend() {
+        guard !pendBusy, !developing, rt.busy.isEmpty else { return }
+        let a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+        guard let e = a.first(where: { (FilmParams.num($0["n"]) ?? 0) < 5 }), let src = e["src"] as? String else { return }
+        guard FileManager.default.fileExists(atPath: ClipStore.url(src).path) else { dropPend(src); return }
+        pendBusy = true
+        clipN += 1
+        pendIds[clipN] = src
+        var m: [String: Any] = ["kind": "clip", "id": clipN, "src": src, "log": (e["log"] as? Bool) ?? true]
+        for k in ["sec", "rot", "np", "save"] { if let v = e[k] { m[k] = v } }
+        Ladeni.log("nevyvolaný klip znovu z originálu \(src.prefix(8)), pokus \(Int(FilmParams.num(e["n"]) ?? 0) + 1)")
+        ctl?.handle(m)
+    }
+    private func dropPend(_ src: String) {
+        var a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+        a.removeAll { ($0["src"] as? String) == src }
+        store.set("nc.clipPend", a.isEmpty ? nil : a)
+    }
+    private func pendEv(_ e: String, _ id: Int, _ d: Any?, _ src: String) {
+        guard e == "ok" || e == "fail" else { return }
+        pendIds[id] = nil; pendBusy = false
+        if e == "ok", let o = d as? [String: Any], let rec = o["saved"] as? [String: Any] {
+            dropPend(src); thumbFrom(rec); gal?.reloadSoon()
+            toast("Nevyvolaný klip je hotový")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.runPend() }
+            return
+        }
+        var a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+        if let i = a.firstIndex(where: { ($0["src"] as? String) == src }) {
+            let n = Int(FilmParams.num(a[i]["n"]) ?? 0) + 1
+            a[i]["n"] = n
+            store.set("nc.clipPend", a)
+            if n >= 5 { toast("Klip se nedaří vyvolat – natočený záběr zůstává uložený"); Ladeni.log("nevyvolaný klip \(src.prefix(8)): 5 chyb, automatika stojí") }
+        }
+    }
+    /// změna filmu u hotového klipu: vyvolat znovu z uloženého originálu, záznam (datum, první snímek) zůstane
+    private var reIds: Set<Int> = []
+    private func redevelopClip(_ id: Int, _ film: String, _ model: GalleryModel) {
+        if developing || pendBusy || !reIds.isEmpty { model.say("Ještě se vyvolává jiný klip"); return }
+        guard let r = Self.rec(id), let src = r["csrc"] as? String, var N = r["P"] as? [String: Any] else { model.say("Klip nemá uložený originál"); return }
+        guard FileManager.default.fileExists(atPath: ClipStore.url(src).path) else { model.say("Originál klipu už v telefonu není"); return }
+        let cp = (N["cp"] as? [String: Any]) ?? [:]
+        var P = FilmParams.db.def
+        for (k, v) in cp { P[k] = v }
+        P["film"] = film
+        let same = (N["cf"] as? String) == film
+        let iso = same ? (FilmParams.num(N["ciso"]) ?? CamParams.filmIso(film)) : CamParams.filmIso(film)
+        let tags = (r["tags"] as? [String]) ?? ["klip", "video"]
+        let imp = tags.contains("import"), apl = imp ? 0.5 : 0.0
+        N["cf"] = film; N["ciso"] = iso
+        var save: [String: Any] = ["rid": NSNumber(value: Int64(id)), "P": N, "tags": tags]
+        if let dt = r["date"] { save["date"] = dt }
+        if let c = r["cframe"] as? [String: Any] { save["cframe"] = c }
+        clipN += 1
+        devIds[clipN] = model; reIds.insert(clipN)
+        model.say("Vyvolávám klip s \(film)…", 60)
+        Ladeni.log("klip \(id) nový film \(film)")
+        ctl?.handle(["kind": "clip", "id": clipN, "src": src, "log": (N["clog"] as? Bool) ?? !imp, "sec": 60.0, "rot": Int(FilmParams.num(N["crot"]) ?? 0),
+                     "np": ["P": P, "iso": iso, "apl": apl, "uni": apl == 0] as [String: Any], "save": save] as [String: Any])
     }
     private func clipEv(_ e: String, _ id: Int, _ d: Any?) {
         if let g = devIds[id] { devEv(e, id, d, g); return }
+        if let s = pendIds[id] { pendEv(e, id, d, s); return }
+        if e == "ok" || e == "fail" {
+            let m = clipReqs.removeValue(forKey: id)
+            // vyvolání selhalo, ale originál je uložený → do fronty, vyvolá se znovu (dřív to dělal web)
+            if e == "ok", let o = d as? [String: Any], o["saved"] == nil, let s = o["src"] as? String, let m { addPend(m, src: s, log: (o["log"] as? Bool) ?? true) }
+            if e == "ok", (d as? [String: Any])?["saved"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.runPend() } }
+        }
         switch e {
         case "rec":
             recT0 = Date()
@@ -862,13 +947,18 @@ final class NativeApp {
         case "prog": if let p = FilmParams.num(d) { g.say("Vyvolávám video \(Int(p * 100)) %", 30) }
         case "ok":
             devIds[id] = nil
+            let re = reIds.remove(id) != nil
             let o = d as? [String: Any] ?? [:]
-            if o["saved"] != nil { g.say("Video hotové · \(st.film)", 2.5) } else {
-                g.say("Video se nevyvolalo" + ((o["fail"] as? String).map { ": " + String($0.prefix(50)) } ?? ""), 3.5)
-                if let s = o["src"] as? String { ClipStore.remove(s) }
+            if let rec = o["saved"] as? [String: Any] {
+                let f = ((rec["P"] as? [String: Any])?["cf"] as? String) ?? st.film
+                g.say(re ? "Klip vyvolaný s \(f)" : "Video hotové · \(f)", 2.5)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } else {
+                g.say((re ? "Klip se nevyvolal" : "Video se nevyvolalo") + ((o["fail"] as? String).map { ": " + String($0.prefix(50)) } ?? ""), 3.5)
+                if !re, let s = o["src"] as? String { ClipStore.remove(s) } // nový import: originál pryč; u změny filmu originál zůstává
             }
             g.reloadSoon(); loadThumb()
-        case "fail": devIds[id] = nil; g.say("Video se nevyvolalo: " + ((d as? String) ?? ""), 3.5)
+        case "fail": devIds[id] = nil; reIds.remove(id); g.say("Video se nevyvolalo: " + ((d as? String) ?? ""), 3.5)
         default: break
         }
     }
@@ -907,6 +997,7 @@ final class NativeApp {
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
         model.native = true
+        model.onClipFilm = { [weak self, weak model] id, f in if let model { self?.redevelopClip(id, f, model) } }
         gal = model
         model.onEdit = { [weak self] id in self?.openEditor(id) }
         model.onWeb = { [weak self, weak model] s in if let model { self?.galJS(s, model) } }

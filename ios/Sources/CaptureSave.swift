@@ -132,7 +132,7 @@ enum CaptureSave {
         return CGImageDestinationFinalize(dst) ? out as Data : nil
     }
 
-    private static func name(_ id: String, _ f: String, _ ext: String) -> String {
+    static func name(_ id: String, _ f: String, _ ext: String) -> String {
         let ms = Int64(Date().timeIntervalSince1970 * 1000)
         return "\(id)-\(f)-\(String(ms, radix: 36))\(String(Int.random(in: 0..<1_000_000), radix: 36)).\(ext)"
     }
@@ -157,13 +157,14 @@ enum CaptureSave {
         }
         guard let clip = take("clip", r.mp4, "mp4", "video/mp4") else { throw QError(message: "video se nepřesunulo") }
         guard let blob = take("blob", r.jpg, "jpg", "image/jpeg") else { undo(); throw QError(message: "náhled klipu se nepřesunul") }
-        let cframe: Any = take("cframe", r.sjpg, "jpg", "image/jpeg") ?? NSNull()
+        let cframe: Any = take("cframe", r.sjpg, "jpg", "image/jpeg") ?? (sv["cframe"] as? [String: Any]) ?? NSNull() // nové vyvolání: první snímek originálu zůstává
         var P = (sv["P"] as? [String: Any]) ?? [:]
         P["clog"] = r.log
         var tags = (sv["tags"] as? [String]) ?? ["klip", "video"]
         if r.log && !tags.contains("log") { tags.append("log") }
         let csrc: Any = r.src.isEmpty ? NSNull() : r.src
-        let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "klip", "tags": tags, "date": NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000)),
+        let date = (sv["date"] as? NSNumber) ?? NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000)) // nové vyvolání: klip zůstane na svém místě v galerii
+        let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "klip", "tags": tags, "date": date,
                                   "P": P, "blob": blob, "depth": NSNull(), "hl": NSNull(), "raw": NSNull(), "clip": clip,
                                   "csrc": csrc, "cframe": cframe, "dng": NSNull(), "dngx": NSNull(), "dirty": false]
         guard let body = try? JSONSerialization.data(withJSONObject: rec), GalleryStore.putRecord(id, data: body) else { undo(); throw QError(message: "záznam klipu se nezapsal") }
