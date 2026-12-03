@@ -73,7 +73,7 @@ final class NativeApp {
         ghost.isUserInteractionEnabled = false; ghost.contentMode = .scaleAspectFill; ghost.clipsToBounds = true
         ghost.layer.cornerRadius = 22; ghost.alpha = 0; ghost.isHidden = true
         ctl.view.insertSubview(ghost, aboveSubview: mvf)
-        nc.menu = [NcMenuItem(k: "gallery", ic: "gallery", l: "Galerie"), NcMenuItem(k: "films", ic: "film", l: "Moje filmy"), NcMenuItem(k: "recipes", ic: "recipe", l: "Recepty"),
+        nc.menu = [NcMenuItem(k: "gallery", ic: "gallery", l: "Galerie"), NcMenuItem(k: "films", ic: "film", l: "Moje filmy"), NcMenuItem(k: "scan", ic: "ref", l: "Film scan"), NcMenuItem(k: "recipes", ic: "recipe", l: "Recepty"),
                    NcMenuItem(k: "sun", ic: "sun", l: "Světlo dnes"), NcMenuItem(k: "about", ic: "info", l: "O appce")]
         camRecipe = store.get("nc.recipe") as? [String: Any]
         store.onChange = { [weak nc] _ in nc?.sheetSwift() }
@@ -387,13 +387,14 @@ final class NativeApp {
             }
         case "tuneSeg": if let k = a as? String { let v = (b as? String) ?? ""; tune(k, v.isEmpty ? nil : v); UISelectionFeedbackGenerator().selectionChanged() }
         case "tuneDef": var cs = camSet(); cs[st.film] = nil; store.set("camSet", cs); brain(); push(); nc.sheetSwift()
-        case "newFilm": toast("Film scan je zatím jen ve webové verzi")
+        case "newFilm": sheet = ""; nc.closeSheet(); openFilmScan()
         case "fact": toast("Úpravy vlastních filmů jsou zatím jen ve webové verzi")
         case "menuK":
             switch (a as? String) ?? "" {
             case "gallery": openGallery()
             case "about": ctl?.presentAbout()
             case "films": openMyFilms()
+            case "scan": openFilmScan()
             case "recipes": openRecipes()
             default: break
             }
@@ -445,6 +446,21 @@ final class NativeApp {
         }
         weak var wk: UIViewController?
         let hc = UIHostingController(rootView: MyFilmsView(model: m) { wk?.dismiss(animated: true) })
+        wk = hc
+        hc.modalPresentationStyle = .fullScreen
+        hc.overrideUserInterfaceStyle = .dark
+        ctl.topController().present(hc, animated: true)
+    }
+    private func openFilmScan() {
+        guard let ctl else { return }
+        let m = FilmScanModel()
+        m.onSaved = { [weak self] code in
+            guard let self else { return }
+            self.setFilm(code); self.ctlLists(); self.push(); self.nc.sheetSwift()
+            self.toast("Film \(code) uložený a vybraný")
+        }
+        weak var wk: UIViewController?
+        let hc = UIHostingController(rootView: FilmScanView(model: m) { wk?.dismiss(animated: true) })
         wk = hc
         hc.modalPresentationStyle = .fullScreen
         hc.overrideUserInterfaceStyle = .dark
