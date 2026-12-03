@@ -46,6 +46,7 @@ final class NcModel: ObservableObject {
     @Published var strip = CGRect.zero
     @Published var modesR = CGRect.zero
     @Published var bot = CGRect.zero
+    var galRect = CGRect.zero        // náhled galerie na obrazovce (galerie se z něj rozevře)
     @Published var film = ""
     @Published var filmC: [Color] = []
     @Published var push = ""
@@ -482,6 +483,7 @@ struct NcView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(hex: "#3b3631"), lineWidth: 2))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(GeometryReader { g in Color.clear.onAppear { m.galRect = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { _, v in m.galRect = v } })
             }
             .buttonStyle(NcPress())
         }

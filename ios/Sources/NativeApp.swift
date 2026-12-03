@@ -1128,6 +1128,7 @@ final class NativeApp {
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
         model.native = true
+        model.from = nc.galRect; model.fromImg = nc.thumb
         store.set("nc.resume", ["gal": 1])
         model.onClipFilm = { [weak self, weak model] id, f, a in if let model { self?.redevelopClip(id, f, a, model) } }
         gal = model
@@ -1187,6 +1188,19 @@ final class NativeApp {
             model.onSave = onSave
         }
         weak var wk: UIViewController?
+        let fileURL = url, date = Date(timeIntervalSince1970: (FilmParams.num(r["date"]) ?? Date().timeIntervalSince1970 * 1000) / 1000)
+        MainActor.assumeIsolated {
+            model.onBlob = { [weak self, weak model] in   // Blob karta s aktuálními úpravami editoru
+                guard let model, let top = wk else { return }
+                let it = GalItem(id: id, file: fileURL, P: model.P, film: (model.P["film"] as? String) ?? "NONE", date: date, clip: nil, arch: false, key: "ed\(id)", ar: model.cropAR)
+                weak var bk: UIViewController?
+                let bh = UIHostingController(rootView: BlobHost(item: it, gal: self?.gal) { bk?.dismiss(animated: true) }.preferredColorScheme(.dark))
+                bk = bh
+                bh.modalPresentationStyle = .fullScreen
+                bh.overrideUserInterfaceStyle = .dark
+                top.present(bh, animated: true)
+            }
+        }
         store.set("nc.resume", ["ed": id])
         let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in
             wk?.dismiss(animated: true); self?.gal?.reloadSoon()

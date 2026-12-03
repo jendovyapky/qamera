@@ -56,6 +56,8 @@ final class GalleryModel: ObservableObject {
     var onWeb: ((String) -> Void)?      // JS pro web (starý editor, export, smazat, vrátit, přidat)
     var onClose: ((String?) -> Void)?
     var noAnim = false
+    var from = CGRect.zero           // náhled galerie ve foťáku (globálně) – galerie se z něj rozevře a zpět do něj zavře
+    var fromImg: UIImage?
     private var pending: Set<Int> = []
     private var queued: Set<Int> = []
     let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .utility)
@@ -300,7 +302,15 @@ struct GalleryView: View {
     @State private var dragX: CGFloat = 0
     @State private var peeking = false
     @State private var closing = false
-    @State private var shown = false          // otevření: galerie vyroste z náhledu vpravo dole (místo probliknutí)
+    @State private var shown = false          // otevření: galerie se rozevře z náhledu ve foťáku (výřez roste, náhled se prolne do galerie)
+    @State private var tilesIn = false        // dlaždice naskočí postupně
+    @State private var gOrg = CGPoint.zero      // počátek galerie na obrazovce (pod výřezem) → globální souřadnice na místní
+    private var revFull: CGRect { let b = UIScreen.main.bounds; return CGRect(x: -gOrg.x, y: -gOrg.y, width: b.width, height: b.height) }
+    private var revFrom: CGRect {
+        let f = model.from
+        if f.width > 4 { return f.offsetBy(dx: -gOrg.x, dy: -gOrg.y) }
+        let F = revFull; return CGRect(x: F.minX + F.width * 0.9 - 28, y: F.minY + F.height * 0.91 - 28, width: 56, height: 56)
+    }
     private static let fromThumb = UnitPoint(x: 0.9, y: 0.91)
     @State private var fullW: CGFloat = 400   // šířka celé galerie (ne 22bodového pruhu u okraje)
     @State private var ended = false
@@ -384,13 +394,16 @@ struct GalleryView: View {
             }
             .frame(width: 22)
         }
-        .background(GeometryReader { g in Color.clear.onAppear { fullW = g.size.width }.onChange(of: g.size.width) { _, v in fullW = v } })
-        .clipShape(RoundedRectangle(cornerRadius: shown ? 0 : 44, style: .continuous))
-        .scaleEffect(shown ? 1 : 0.14, anchor: Self.fromThumb)
-        .opacity(shown ? 1 : 0)
+        .background(GeometryReader { g in Color.clear.onAppear { fullW = g.size.width; gOrg = g.frame(in: .global).origin }.onChange(of: g.size.width) { _, v in fullW = v } })
+        .scaleEffect(shown ? 1 : 0.94, anchor: Self.fromThumb)
+        .overlay { RevealThumb(t: shown ? 1 : 0, from: revFrom, full: revFull, img: model.fromImg).allowsHitTesting(false) }
+        .clipShape(RevealShape(t: shown ? 1 : 0, from: revFrom, full: revFull))
         .offset(x: dragX)
         .shadow(color: .black.opacity(dragX > 0 ? 0.5 : 0), radius: 18)
-        .onAppear { withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { shown = true } }
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.88)) { shown = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { tilesIn = true }
+        }
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: $model.blob) { it in BlobHost(item: it, gal: model) { model.blob = nil }.preferredColorScheme(.dark) }
@@ -532,11 +545,18 @@ struct GalleryView: View {
     /// dva sloupce, každá fotka do kratšího (horní hrany sedí jako ve webu)
     private var masonry: some View {
         let list = model.shown
-        var cols: [[GalItem]] = [[], []], hg: [CGFloat] = [0, 0]
-        for it in list { let i = hg[0] <= hg[1] ? 0 : 1; cols[i].append(it); hg[i] += 1 / it.ar + 0.04 }
+        var cols: [[GalItem]] = [[], []], hg: [CGFloat] = [0, 0], order: [Int: Int] = [:]
+        for (n, it) in list.enumerated() { let i = hg[0] <= hg[1] ? 0 : 1; cols[i].append(it); hg[i] += 1 / it.ar + 0.04; order[it.id] = n }
         return HStack(alignment: .top, spacing: 8) {
             ForEach(0..<2, id: \.self) { c in
-                LazyVStack(spacing: 8) { ForEach(cols[c]) { it in cell(it) } }.frame(maxWidth: .infinity)
+                LazyVStack(spacing: 8) { ForEach(cols[c]) { it in
+                    let n = order[it.id] ?? 0
+                    cell(it)
+                        .opacity(tilesIn || n > 11 ? 1 : 0)
+                        .offset(y: tilesIn || n > 11 ? 0 : 26)
+                        .scaleEffect(tilesIn || n > 11 ? 1 : 0.96)
+                        .animation(.spring(response: 0.48, dampingFraction: 0.8).delay(Double(min(n, 11)) * 0.035), value: tilesIn)
+                } }.frame(maxWidth: .infinity)
             }
         }
     }
@@ -698,5 +718,41 @@ struct ColorPanel: View {
         if d < 0.3 { C.s = 0.15 }
         if model.color?.n != nil || model.color == nil { UISelectionFeedbackGenerator().selectionChanged() }
         model.setColor(C)
+    }
+}
+
+/// výřez galerie: zaoblený obdélník z náhledu ve foťáku na celou obrazovku (t 0 → 1)
+struct RevealShape: Shape {
+    var t: CGFloat
+    let from: CGRect, full: CGRect
+    var animatableData: CGFloat { get { t } set { t = newValue } }
+    static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    }
+    func path(in rect: CGRect) -> Path {
+        if t >= 0.999 { return Path(rect.insetBy(dx: -400, dy: -400)) }
+        let r = Self.lerp(from, full, max(0, t)), k = max(0, 1 - t)
+        return Path(roundedRect: r, cornerRadius: 16 * k + 6 * (1 - k), style: .continuous)
+    }
+}
+
+/// náhled z foťáku v rozevírajícím se výřezu – na začátku přesně jako tlačítko galerie, pak se prolne do galerie
+struct RevealThumb: View, Animatable {
+    var t: CGFloat
+    let from: CGRect, full: CGRect
+    let img: UIImage?
+    var animatableData: CGFloat { get { t } set { t = newValue } }
+    var body: some View {
+        GeometryReader { _ in
+            let r = RevealShape.lerp(from, full, max(0, t))
+            ZStack {
+                Color(hex: "#1a1816")
+                if let img { Image(uiImage: img).resizable().aspectRatio(contentMode: .fill) }
+            }
+            .frame(width: r.width, height: r.height).clipped()
+            .position(x: r.midX, y: r.midY)
+            .opacity(Double(max(0, 1 - t * 2.4)))
+        }
     }
 }

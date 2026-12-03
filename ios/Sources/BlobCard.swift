@@ -232,6 +232,8 @@ final class BlobModel: ObservableObject {
     weak var gal: GalleryModel?
     @Published var photo: UIImage?
     @Published var layer: UIImage?
+    @Published var lver = 0          // nová verze vrstvy → prolnutí ve view
+    @Published var pulse = false     // karta se při změně tvaru nadechne
     @Published var glow: UIImage?
     @Published var pal: [String] = []
     @Published var custom: [String] = []
@@ -328,20 +330,25 @@ final class BlobModel: ObservableObject {
         }
     }
 
-    func redraw() {
+    func redraw(anim: Bool = false) {
         gen += 1; let g = gen
+        if anim { withAnimation(.spring(response: 0.2, dampingFraction: 0.9)) { pulse = true } }
         let L = BlobRender.Look(shape: shape, inv: inv, size: size, dis: dis, blend: blend, color: color, mix: mixMode ? mix : [], mixSeed: mixSeed)
         q.async { [weak self] in
             let (a, b) = BlobRender.layers(L, W: Self.prevW, H: Self.prevH)
             DispatchQueue.main.async {
                 guard let self, g == self.gen else { return }
-                self.layer = a.map { UIImage(cgImage: $0) }; self.glow = b.map { UIImage(cgImage: $0) }
+                let set = { self.layer = a.map { UIImage(cgImage: $0) }; self.glow = b.map { UIImage(cgImage: $0) }; self.lver += 1 }
+                if anim {
+                    withAnimation(.easeInOut(duration: 0.34)) { set() }
+                    withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { self.pulse = false }
+                } else { set() }
             }
         }
     }
 
     // MARK: akce
-    func pick(_ s: BlobShape) { shape = s; UISelectionFeedbackGenerator().selectionChanged(); redraw() }
+    func pick(_ s: BlobShape) { shape = s; UISelectionFeedbackGenerator().selectionChanged(); redraw(anim: true) }
     func pickColor(_ c: String) {
         if mixMode {
             if mix.contains(c) { mix.removeAll { $0 == c } } else { mix.append(c) }
@@ -371,7 +378,7 @@ final class BlobModel: ObservableObject {
         if !allColors.isEmpty { color = allColors[Int.random(in: 0..<min(5, allColors.count))] }
         mixSeed = Int.random(in: 1..<99999)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        redraw()
+        redraw(anim: true)
     }
 
     func savePreset() {
@@ -385,7 +392,7 @@ final class BlobModel: ObservableObject {
         shape = s; inv = p.inv; blend = p.blend; size = p.size; dis = p.dis
         if !allColors.contains(p.color) { custom.append(p.color) }
         color = p.color
-        UISelectionFeedbackGenerator().selectionChanged(); say(p.name); redraw()
+        UISelectionFeedbackGenerator().selectionChanged(); say(p.name); redraw(anim: true)
     }
     func deletePreset(_ p: BlobPreset) {
         guard let i = presets.firstIndex(where: { $0.id == p.id }) else { return }
@@ -417,7 +424,7 @@ final class BlobModel: ObservableObject {
         let s = BlobShape(id: "d" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36), k: "draw", pts: pts)
         shapes.append(s); saveCustom()
         shape = s; size = 1; cat = "moje"; QStore.shared.set("nc.blobCat", "moje")
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred(); redraw()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred(); redraw(anim: true)
     }
     func addImageShape(_ mask: CGImage) {
         let id = "i" + String(Int(Date().timeIntervalSince1970 * 1000), radix: 36)
@@ -426,7 +433,7 @@ final class BlobModel: ObservableObject {
         let s = BlobShape(id: id, k: "img")
         shapes.append(s); saveCustom()
         shape = s; size = 1; cat = "moje"; QStore.shared.set("nc.blobCat", "moje")
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred(); redraw()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred(); redraw(anim: true)
     }
     func deleteShape(_ s: BlobShape) {
         guard !s.builtin, let i = shapes.firstIndex(of: s) else { return }
@@ -523,7 +530,7 @@ struct BlobView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cw = min(geo.size.width - 96, max(200, (geo.size.height - 520) * 0.8))
+            let cw = min(geo.size.width - 64, max(200, (geo.size.height - 440) * 0.8))
             ZStack(alignment: .bottom) {
                 QC.bg.ignoresSafeArea()
                 dots.ignoresSafeArea()
@@ -608,8 +615,8 @@ struct BlobView: View {
             if let p = model.photo {
                 Image(uiImage: p).resizable().frame(width: r.width, height: r.height).position(x: r.midX, y: r.midY)
             }
-            if let g = model.glow { Image(uiImage: g).resizable().frame(width: cw, height: ch).blendMode(.screen) }
-            if let l = model.layer { Image(uiImage: l).resizable().frame(width: cw, height: ch).blendMode(model.blend == "normal" ? .normal : .screen) }
+            if let g = model.glow { Image(uiImage: g).resizable().frame(width: cw, height: ch).blendMode(.screen).id("g\(model.lver)").transition(.opacity) }
+            if let l = model.layer { Image(uiImage: l).resizable().frame(width: cw, height: ch).blendMode(model.blend == "normal" ? .normal : .screen).id("l\(model.lver)").transition(.opacity) }
             if drawing, stroke.count > 1 {
                 Path { p in p.addLines(stroke.map { CGPoint(x: $0.x * u, y: $0.y * u) }) }
                     .stroke(QC.amber, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
@@ -628,6 +635,7 @@ struct BlobView: View {
         }
         .frame(width: cw, height: ch)
         .clipShape(RoundedRectangle(cornerRadius: cw * 26 / 300, style: .continuous))
+        .scaleEffect(model.pulse ? 0.965 : 1)
         .contentShape(Rectangle())
         .gesture(drawing ? nil : SimultaneousGesture(
             DragGesture(minimumDistance: 2).onChanged { v in

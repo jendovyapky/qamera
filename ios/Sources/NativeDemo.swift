@@ -198,6 +198,7 @@ final class DemoModel: ObservableObject {
     weak var canvas: DemoCanvasView?
     var uni: ((String, Int, Int, @escaping (String?) -> Void) -> Void)?
     var onSave: ((String) -> Void)?
+    var onBlob: (() -> Void)?        // Blob karta z editoru (appka bez webu)
     private var busy = false, dirty = false
     private let off = OffRenderer()
     private var thumbGen = 0
@@ -1132,6 +1133,7 @@ struct DemoView: View {
             .qGlass(Capsule(), interactive: true)
             Spacer(minLength: 0)
             HStack(spacing: 0) {
+                if model.onBlob != nil { iconBtn("blob") { model.onSave?(model.json); model.onBlob?() } }
                 iconBtn("reset") { model.resetSection() }
                 iconBtn(model.exporting ? "clock" : "share") { model.export() }
             }
@@ -1573,16 +1575,16 @@ struct QRangeRow: View {
         HStack(spacing: 12) {
             Text(label).font(QFont.text(13)).foregroundStyle(QC.mute).frame(width: 96, alignment: .leading).lineLimit(1)
             GeometryReader { g in
-                let W = g.size.width, f = { (v: Double) in CGFloat((v - min) / (max - min)) * W }
+                let W = g.size.width - 26, f = { (v: Double) in 13 + CGFloat((v - min) / (max - min)) * W } // jezdec nepřesahuje začátek / konec dráhy
                 let x = f(value), d = f(def)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(QC.line).frame(height: 4)
+                    Capsule().fill(QC.line).frame(width: W, height: 4).offset(x: 13)
                     Capsule().fill(tintEnd).frame(width: Swift.max(2, abs(x - d)), height: 4).offset(x: Swift.min(x, d)).shadow(color: tintEnd.opacity(0.5), radius: 3)
                     Capsule().fill(Color.white).frame(width: 26, height: 18).shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                         .qGlass(Capsule(), interactive: true)
                         .offset(x: x - 13)
                 }
-                .frame(width: W, height: g.size.height)
+                .frame(width: g.size.width, height: g.size.height)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged { v in
                     let t = v.translation.width, r = max - min
