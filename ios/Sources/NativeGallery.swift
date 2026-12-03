@@ -30,6 +30,12 @@ final class GalleryModel: ObservableObject {
     @Published var undoId: Int?
     @Published var playing: URL?
     @Published var full: UIImage?
+    // jednorázovka a arch (DispoArch.swift)
+    @Published var rolls: [Roll] = []
+    @Published var dispoFilm: String?
+    @Published var sel: [Int]?
+    @Published var devState: DevState?
+    var busy = false
     // hledání podle barvy (ColorSearch): otisk z náhledu (s filmem, jako web z ph.thumb), klíč = úpravy
     @Published var color: QColor?
     @Published var colorOpen = false
@@ -42,7 +48,7 @@ final class GalleryModel: ObservableObject {
     var noAnim = false
     private var pending: Set<Int> = []
     private var queued: Set<Int> = []
-    private let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .utility)
+    let q = DispatchQueue(label: "qamera.gallery.thumbs", qos: .utility)
     private let off = OffRenderer()
     static let cache: URL = {
         let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("qthumb", isDirectory: true)
@@ -55,35 +61,39 @@ final class GalleryModel: ObservableObject {
         for x in films { if let c = x["code"] as? String { f[c] = ((x["sub"] as? String) ?? "", ((x["c"] as? [String]) ?? []).map { Color(hex: $0) }) } }
         self.films = f.mapValues { (sub: $0.0, colors: $0.1) }
         QFont.register()
-        load()
+        load(); loadRolls()
     }
 
     static func num(_ v: Any?) -> Double? { (v as? Double) ?? (v as? NSNumber)?.doubleValue }
     static func ref(_ v: Any?) -> URL? { ((v as? [String: Any])?["__n"] as? String).flatMap { GalleryStore.file($0) } }
+
+    static func item(_ r: [String: Any]) -> GalItem? {
+        guard let idn = Self.num(r["id"]) else { return nil }
+        let clip = Self.ref(r["clip"]), arch = (r["kind"] as? String) == "arch"
+        guard let file = Self.ref(r["blob"]) ?? Self.ref(r["cframe"]) else { return nil }
+        let P = (r["P"] as? [String: Any]) ?? [:]
+        let pj = (try? JSONSerialization.data(withJSONObject: P, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let film = arch ? "ARCH" : clip != nil ? (((P["cf"] as? String) ?? (P["film"] as? String)) ?? "") : ((P["film"] as? String) ?? "")
+        var ar: CGFloat = 0.75
+        let c = (P["crop"] as? [String: Any]) ?? [:]
+        if clip == nil, !arch, let a = Self.num(c["ar"]), a > 0 { ar = CGFloat(a) }
+        else if let s = CGImageSourceCreateWithURL(file as CFURL, nil), let pr = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
+                let w = Self.num(pr[kCGImagePropertyPixelWidth]), let h = Self.num(pr[kCGImagePropertyPixelHeight]), h > 0 {
+            let o = Int(Self.num(pr[kCGImagePropertyOrientation]) ?? 1)
+            ar = CGFloat(o >= 5 ? h / w : w / h)
+        }
+        return GalItem(id: Int(idn), file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
+                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)))
+    }
 
     func load() {
         let t0 = Date()
         guard let arr = (try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] else { items = []; return }
         var out: [GalItem] = []
         for r in arr {
-            guard r["roll"] == nil || r["roll"] is NSNull, let idn = Self.num(r["id"]) else { continue } // snímky jednorázovky / role ne
-            let id = Int(idn)
-            if pending.contains(id) { continue }
-            let clip = Self.ref(r["clip"]), arch = (r["kind"] as? String) == "arch"
-            guard let file = Self.ref(r["blob"]) ?? Self.ref(r["cframe"]) else { continue }
-            let P = (r["P"] as? [String: Any]) ?? [:]
-            let pj = (try? JSONSerialization.data(withJSONObject: P, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            let film = clip != nil ? (((P["cf"] as? String) ?? (P["film"] as? String)) ?? "") : ((P["film"] as? String) ?? "")
-            var ar: CGFloat = 0.75
-            let c = (P["crop"] as? [String: Any]) ?? [:]
-            if clip == nil, !arch, let a = Self.num(c["ar"]), a > 0 { ar = CGFloat(a) }
-            else if let s = CGImageSourceCreateWithURL(file as CFURL, nil), let pr = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any],
-                    let w = Self.num(pr[kCGImagePropertyPixelWidth]), let h = Self.num(pr[kCGImagePropertyPixelHeight]), h > 0 {
-                let o = Int(Self.num(pr[kCGImagePropertyOrientation]) ?? 1)
-                ar = CGFloat(o >= 5 ? h / w : w / h)
-            }
-            out.append(GalItem(id: id, file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
-                               key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar))))
+            guard r["roll"] == nil || r["roll"] is NSNull else { continue } // snímky jednorázovky / role ne
+            guard let it = Self.item(r), !pending.contains(it.id) else { continue }
+            out.append(it)
         }
         let old = Dictionary(items.map { ($0.id, $0.key) }, uniquingKeysWith: { a, _ in a })
         for it in out where old[it.id] != nil && old[it.id] != it.key { want(it) } // po úpravě nový náhled (starý zůstává do té doby)
@@ -145,7 +155,7 @@ final class GalleryModel: ObservableObject {
         if C != nil { for it in items where ckey[it.id] != it.key { want(it) } }
     }
     var filmCounts: [(String, Int)] {
-        var d: [String: Int] = [:]; for i in items where !i.film.isEmpty && i.film != "NONE" { d[i.film, default: 0] += 1 }
+        var d: [String: Int] = [:]; for i in items where !i.film.isEmpty && i.film != "NONE" && i.film != "ARCH" { d[i.film, default: 0] += 1 }
         return d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
     }
 
@@ -158,7 +168,7 @@ final class GalleryModel: ObservableObject {
             guard let self else { return }
             var img: UIImage? = (try? Data(contentsOf: cu)).flatMap { UIImage(data: $0) }
             if img == nil {
-                img = self.render(it)
+                img = self.renderItem(it)
                 if let d = img?.jpegData(compressionQuality: 0.85) {
                     for n in ((try? FileManager.default.contentsOfDirectory(atPath: Self.cache.path)) ?? []) where n.hasPrefix("\(it.id)-") { try? FileManager.default.removeItem(at: Self.cache.appendingPathComponent(n)) }
                     try? d.write(to: cu)
@@ -172,12 +182,12 @@ final class GalleryModel: ObservableObject {
             }
         }
     }
-    private func render(_ it: GalItem) -> UIImage? {
-        guard let base = DemoModel.load(it.file, 640), let cg = base.cgImage else { return nil }
+    func renderItem(_ it: GalItem, side: Int = 480) -> UIImage? {
+        guard let base = DemoModel.load(it.file, max(640, side)), let cg = base.cgImage else { return nil }
         if it.clip != nil || it.arch { return base }
         let c = (it.P["crop"] as? [String: Any]) ?? [:]
         let crop: [String: Double] = ["ar": Self.num(c["ar"]) ?? 0, "s": Self.num(c["s"]) ?? 1, "x": Self.num(c["x"]) ?? 0, "y": Self.num(c["y"]) ?? 0, "rot": Self.num(c["rot"]) ?? 0]
-        let tw = it.ar >= 1 ? 480 : max(2, Int((480 * it.ar).rounded())), th = it.ar >= 1 ? max(2, Int((480 / it.ar).rounded())) : 480
+        let S = Double(side), tw = it.ar >= 1 ? side : max(2, Int((S * Double(it.ar)).rounded())), th = it.ar >= 1 ? max(2, Int((S / Double(it.ar)).rounded())) : side
         let src = CropMath.apply(CIImage(cgImage: cg), crop, Double(tw), Double(th))
         let iso = FilmParams.num(FilmParams.film(it.P["film"] as? String)?["iso"]) ?? 0
         guard let u = FilmParams.uniforms(it.P, w: tw, h: th, iso: iso > 0 ? iso : 400, seed: 7, hasE: false) else { return UIImage(cgImage: CIContext().createCGImage(src, from: CGRect(x: 0, y: 0, width: tw, height: th)) ?? cg) }
@@ -212,6 +222,7 @@ final class GalleryModel: ObservableObject {
         }
     }
     func open(_ it: GalItem) {
+        if sel != nil { if !it.arch && it.clip == nil { toggleSel(it.id) }; return }
         UISelectionFeedbackGenerator().selectionChanged()
         if let c = it.clip { playing = c; return }
         if it.arch { Task { @MainActor in let im = DemoModel.load(it.file, 2048); withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im } }; return }
@@ -236,7 +247,11 @@ struct GalleryView: View {
     @State private var closing = false
     @State private var fullW: CGFloat = 400   // šířka celé galerie (ne 22bodového pruhu u okraje)
     @State private var ended = false
-    @GestureState private var dragging = false   // false i po zrušeném tahu (systém si dotyk vzal) → galerie se vrátí, nezasekne se
+    @GestureState private var dragging = false
+    @State private var dispoOpen = false
+    @State private var devRoll: Roll?
+    @State private var devName = ""
+    @State private var rollMenu: Roll?   // false i po zrušeném tahu (systém si dotyk vzal) → galerie se vrátí, nezasekne se
     var body: some View {
         ZStack(alignment: .bottom) {
             QC.bg.ignoresSafeArea()
@@ -248,7 +263,21 @@ struct GalleryView: View {
                 }
                 .scrollIndicators(.hidden)
             }
-            if let t = model.toast {
+            if let s = model.sel {
+                HStack(spacing: 10) {
+                    Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.sel = nil } } label: {
+                        Text("ZRUŠIT").font(QFont.pixel(10)).foregroundStyle(QC.fg).padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Text(Self.count(s.count)).font(QFont.mono(12)).foregroundStyle(QC.mute).contentTransition(.numericText()).frame(minWidth: 70)
+                    Button { model.selGo() } label: {
+                        Text("VYTVOŘIT ARCH").font(QFont.pixel(10)).foregroundStyle(.black).padding(.horizontal, 16).frame(height: 36)
+                            .background(QC.amber.opacity(s.isEmpty ? 0.35 : 1), in: Capsule())
+                    }.buttonStyle(.plain).disabled(s.isEmpty)
+                }
+                .padding(.horizontal, 6).frame(height: 48).qGlass(Capsule())
+                .padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)).zIndex(2)
+            }
+            if let t = model.toast, model.sel == nil {
                 HStack(spacing: 14) {
                     Text(t).font(QFont.text(14)).foregroundStyle(QC.fg)
                     if model.undoId != nil {
@@ -266,6 +295,7 @@ struct GalleryView: View {
                                             removal: .scale(scale: 0.08, anchor: .topTrailing).combined(with: .opacity))).zIndex(4)
             }
             if let im = model.full { FullView(image: im, before: nil) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
+            if let d = model.devState { DevelopView(st: d).transition(.opacity).zIndex(6) }
         }
         .overlay(alignment: .leading) {
             Group {
@@ -295,7 +325,22 @@ struct GalleryView: View {
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
+        .sheet(isPresented: $dispoOpen) {
+            DispoSheet(model: model) { dispoOpen = false }
+                .presentationDetents([.height(430)]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
+        }
+        .confirmationDialog(rollMenu?.name ?? "", isPresented: Binding(get: { rollMenu != nil }, set: { if !$0 { rollMenu = nil } }), titleVisibility: .visible) {
+            if let r = rollMenu {
+                Button("Vyvolat hned") { devName = r.name; devRoll = r }
+            }
+        } message: { Text(rollMenu.map { "\($0.meta) · vyvolá se v \($0.dev)" } ?? "") }
+        .alert("Vyvolat roli", isPresented: Binding(get: { devRoll != nil }, set: { if !$0 { devRoll = nil } })) {
+            TextField("Název role", text: $devName)
+            Button("Zrušit", role: .cancel) { devRoll = nil }
+            Button("Vyvolat") { if let r = devRoll { model.develop(r, name: devName) }; devRoll = nil }
+        } message: { Text("Jak se má role jmenovat? Název bude na archu.") }
     }
+    static func count(_ n: Int) -> String { n == 1 ? "1 fotka" : n > 1 && n < 5 ? "\(n) fotky" : "\(n) fotek" }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -326,10 +371,17 @@ struct GalleryView: View {
             }
             .buttonStyle(.plain).qGlass(Circle(), interactive: true)
             Menu {
-                // import jde bez zavření galerie (fotky se uloží rovnou do galerie appky); jednorázovka a arch zatím na webu
+                // import, jednorázovka i arch bez zavření galerie (ukládá appka); start jednorázovky zavře galerii do foťáku
                 Button { model.onWeb?("natPick(true)") } label: { Label("Importovat z Fotek", systemImage: "photo.on.rectangle") }
-                Button { model.onClose?("window.NGALO = false; natCam(); setTimeout(dispoPick, 260)") } label: { Label("Jednorázovka", systemImage: "film") }
-                Button { model.onClose?("window.NGALO = false; natCam(); setTimeout(archActs, 260)") } label: { Label("Arch", systemImage: "square.grid.3x3") }
+                if let f = model.dispoFilm {
+                    Button(role: .destructive) { model.endDispo() } label: { Label("Ukončit jednorázovku \(f)", systemImage: "film") }
+                } else {
+                    Button { dispoOpen = true } label: { Label("Jednorázovka", systemImage: "film") }
+                }
+                Menu {
+                    Button { model.archToday() } label: { Label("Dnešek · od půlnoci do teď", systemImage: "clock") }
+                    Button { model.startSelect() } label: { Label("Vybrat fotky z galerie", systemImage: "checkmark.circle") }
+                } label: { Label("Arch", systemImage: "square.grid.3x3") }
             } label: {
                 PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
@@ -342,12 +394,32 @@ struct GalleryView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip(nil, "VŠE", model.items.count)
+                ForEach(model.rolls) { r in rollChip(r) }
                 Rectangle().fill(QC.line).frame(width: 1, height: 30)
                 ForEach(model.filmCounts, id: \.0) { f in chip(f.0, f.0, f.1) }
             }
             .padding(.horizontal, 16).padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
+    }
+    /// zamčená role jednorázovky (jako webová karta role): ťuknutí = nabídka Vyvolat hned
+    private func rollChip(_ r: Roll) -> some View {
+        let cols = model.films[r.film]?.colors ?? []
+        return Button { UISelectionFeedbackGenerator().selectionChanged(); rollMenu = r } label: {
+            HStack(spacing: 8) {
+                if !cols.isEmpty {
+                    HStack(spacing: 0) { ForEach(0..<min(3, cols.count), id: \.self) { i in cols[i].frame(width: 5, height: 18) } }
+                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(r.name.uppercased()).font(QFont.pixel(9)).foregroundStyle(QC.fg.opacity(0.9)).lineLimit(1)
+                    Text(r.meta).font(QFont.mono(9)).foregroundStyle(QC.amber).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .qGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
     }
     private func chip(_ f: String?, _ t: String, _ n: Int) -> some View {
         let on = model.filter == f, cols = f.flatMap { model.films[$0]?.colors } ?? []
@@ -388,6 +460,16 @@ struct GalleryView: View {
             if it.clip != nil {
                 PixelIcon("clip", px: 1.5, color: QC.fg).padding(7).background(Circle().fill(Color.black.opacity(0.45))).padding(8)
             }
+            if let s = model.sel {
+                let i = s.firstIndex(of: it.id), ok = !it.arch && it.clip == nil
+                Color.black.opacity(i != nil ? 0 : ok ? 0.25 : 0.6)
+                VStack { HStack { Spacer()
+                    ZStack {
+                        Circle().fill(i != nil ? QC.amber : Color.black.opacity(0.35)).overlay(Circle().strokeBorder(QC.fg.opacity(0.8), lineWidth: i != nil ? 0 : 1.5))
+                        if let i { Text("\(i + 1)").font(QFont.mono(11, .semibold)).foregroundStyle(.black) }
+                    }.frame(width: 24, height: 24).padding(8).opacity(ok ? 1 : 0)
+                }; Spacer() }
+            }
         }
         .aspectRatio(it.ar, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -395,7 +477,7 @@ struct GalleryView: View {
         .animation(.easeOut(duration: 0.25), value: model.thumbs[it.id] != nil)
         .onAppear { model.want(it) }
         .onTapGesture { model.open(it) }
-        .contextMenu {
+        .contextMenu { if model.sel == nil {
             if it.clip == nil && !it.arch {
                 Button { model.onEdit?(it.id) } label: { Label("Upravit", systemImage: "slider.horizontal.3") }
                 Button { model.onClose?("window.__qGalOld && __qGalOld(\(it.id))") } label: { Label("Starý editor", systemImage: "rectangle.and.pencil.and.ellipsis") }
@@ -404,7 +486,7 @@ struct GalleryView: View {
             }
             Button { model.export(it) } label: { Label("Export", systemImage: "square.and.arrow.up") }
             Button(role: .destructive) { model.delete(it) } label: { Label("Smazat", systemImage: "trash") }
-        }
+        } }
     }
 }
 

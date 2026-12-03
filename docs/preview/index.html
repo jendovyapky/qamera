@@ -1299,7 +1299,7 @@ const outBack = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + 
 const store = { get(k, d) { try { const v = localStorage.getItem('qamera.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('qamera.' + k, JSON.stringify(v)); } catch {} storeMirror(k, v); } };
 /* zrcadlo nastavení foťáku do appky (QNATIVE.qstore, QStore.swift) – krok k foťáku bez webu: appka zná filmy, oblíbené, nastavení filmů… */
-const QMIRROR = ['film', 'fav', 'hiddenFilms', 'camSet', 'myDef', 'scans', 'recipes', 'nraw', 'nclip', 'nmic', 'og', 'ogf', 'uhd', 'quality', 'keepDng', 'clen', 'ffull', 'sunOn', 'lowmo', 'cam', 'geo'];
+const QMIRROR = ['film', 'fav', 'hiddenFilms', 'camSet', 'myDef', 'scans', 'recipes', 'nraw', 'nclip', 'nmic', 'og', 'ogf', 'uhd', 'quality', 'keepDng', 'clen', 'ffull', 'sunOn', 'lowmo', 'cam', 'geo', 'rolls', 'dispo'];
 function storeMirror(k, v) { try { if (window.QNATIVE && QNATIVE.qstore && QMIRROR.includes(k)) window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', k, v: v === undefined ? null : v }); } catch {} }
 function storeMirrorAll() { try { if (!(window.QNATIVE && QNATIVE.qstore)) return; const all = {}; for (const k of QMIRROR) { const v = localStorage.getItem('qamera.' + k); if (v != null) all[k] = JSON.parse(v); }
   window.webkit.messageHandlers.qamera.postMessage({ kind: 'store', all }); } catch {} }
@@ -4335,10 +4335,20 @@ function dispoPick() {
     <button class="go" id="dpGo">Spustit jednorázovku</button>`, root => {
     let film = list[0];
     $$('[data-c]', root).forEach(b => b.onclick = () => { film = b.dataset.c; $$('[data-c]', root).forEach(x => x.classList.toggle('on', x === b)); buzz(4); });
-    $('#dpGo').onclick = () => { closeActs(); S.dispo = { film, from: $('#dpFrom').value, to: $('#dpTo').value, dev: $('#dpDev').value, shots: [] }; saveDispo(); S.camRecipe = null; setFilm(film); updDispo(); stack.length = 0; go('camera', { back: true });
-      toast(`Jednorázovka ${film}: fotky z ${S.dispo.from}–${S.dispo.to} se vyvolají v ${S.dispo.dev}`); };
+    $('#dpGo').onclick = () => { closeActs(); dispoStart(film, $('#dpFrom').value, $('#dpTo').value, $('#dpDev').value); };
   });
 }
+function dispoStart(film, from, to, dev) {
+  S.dispo = { film, from, to, dev, shots: [] }; saveDispo(); S.camRecipe = null; setFilm(film); updDispo(); stack.length = 0; go('camera', { back: true });
+  toast(`Jednorázovka ${film}: fotky z ${from}–${to} se vyvolají v ${dev}`);
+}
+/* nativní galerie (DispoArch.swift): start jednorázovky, ukončení, arch uložený appkou, role vyvolaná appkou (záznamy už přepsané) */
+window.__qDispoStart = (film, from, to, dev) => { if (!FILM[film]) film = 'P400'; dispoStart(film, from, to, dev); };
+window.__qDispoEnd = () => endDispo();
+window.__qGalAdd = async rec => { try { const ph = await natIngest(rec, null); if (rec.kind === 'arch') ph.film = 'ARCH'; if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb; if (S.screen === 'gallery') renderGallery(); } catch (e) { qlog('arch z appky: načtení CHYBA', String(e.message || e)); } };
+window.__qRollDone = async (rid, recs) => { const i = ROLLS.findIndex(r => r.id === rid); if (i >= 0) ROLLS.splice(i, 1); saveRolls();
+  for (const r of recs || []) { try { await natIngest(r, null); } catch (e) { qlog('vyvolaná role: snímek CHYBA', r && r.id, String(e.message || e)); } }
+  if (S.photos[0]) $('#galThumb').src = S.photos[0].thumb; if (S.screen === 'gallery') renderGallery(); };
 function updDispo() {
   const d = S.dispo; $('#chipCode').innerHTML = d ? `<span class="dispo">${d.film} · ${d.shots.length}</span>` : S.film;
   if (d) $('#galThumb').src = 'data:image/svg+xml;utf8,' + encodeURIComponent(cassette(FILM[d.film]).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" style="background:#221f1c"'));
