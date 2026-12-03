@@ -86,11 +86,14 @@ final class NcModel: ObservableObject {
     private var px: PopX?   // údaje pro Pomůcky navíc ke stavu (QNATIVE.npop): řádky pak počítá CamPop
     var hot: [String: CGRect] = [:]           // vlastní prvky uvnitř hledáčku (zbytek hledáčku jde na web)
     var run: ((String) -> Void)?
+    var native: ((String, Any?, Any?) -> Void)?   // appka bez webu: akce jdou rovnou do NativeApp
+    var modeFilter: [String]?                      // režimy, které appka bez webu zatím umí
     var onVis: ((Bool) -> Void)?
     private var toastN = 0
     private var pkWork: DispatchWorkItem?
 
     func call(_ op: String, _ a: Any? = nil, _ b: Any? = nil) {
+        if let native { native(op, a, b); return }
         let arr: [Any] = [op, a ?? NSNull(), b ?? NSNull()]
         guard let d = try? JSONSerialization.data(withJSONObject: arr), let s = String(data: d, encoding: .utf8) else { return }
         run?("window.__qNc && __qNc.apply(null, \(s))")
@@ -196,7 +199,7 @@ final class NcModel: ObservableObject {
     /// režim, pásek, spoušť a film ze stavu (CamCore)
     private func derive() {
         func set<T: Equatable>(_ kp: ReferenceWritableKeyPath<NcModel, T>, _ v: T) { if self[keyPath: kp] != v { self[keyPath: kp] = v } }
-        set(\.modes, CamCore.modes(rt))
+        set(\.modes, CamCore.modes(rt).filter { modeFilter?.contains($0) ?? true })
         set(\.mode, CamCore.mode(core, rt))
         set(\.chips, Self.chipsOf(CamCore.strip(core, rt)))
         let sh = CamCore.shut(core, rt)

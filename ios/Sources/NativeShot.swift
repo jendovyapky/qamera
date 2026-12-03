@@ -8,6 +8,8 @@ import CoreGraphics
 final class NativeShot {
     static let shared = NativeShot()
     var js: ((String) -> Void)?
+    var cap: ((String, Any?) -> Void)?   // appka bez webu: stav spouště rovnou nativnímu foťáku (start / shot / done / fail)
+    private func out(_ op: String, _ d: Any?, _ s: String) { if let cap { cap(op, d) } else { js?(s) } }
     private let raw = RawCapture()
     private(set) var busy = false
     private var last = Date.distantPast
@@ -40,7 +42,7 @@ final class NativeShot {
         let sv: [String: Any] = ["rid": NSNumber(value: rid), "ar": ar, "vz": st.vz, "va": va, "mir": !still && front, "rot": rot, "P": P,
                                  "kind": "live", "tags": ["kamera", "raw"], "heic": rt.heic]
         Ladeni.log("spoušť appky: \(kind) \(st.film) \(st.fmt) zoom \(zoom)×\(st.vz) rot \(rot) \(st.q)")
-        js?("window.__qNcCap && __qNcCap('start', '\(kind)')")
+        out("start", kind, "window.__qNcCap && __qNcCap('start', '\(kind)')")
         let t0 = Date()
         if still {
             cam.still { [weak self] result in DispatchQueue.main.async { self?.finish(result, sv, ref: nil, zoom: 1, ultra: false, still: true, t0: t0) } }
@@ -53,7 +55,7 @@ final class NativeShot {
         let keep = (QStore.shared.get("keepDng") as? Bool) ?? false
         raw.capture(zoom: zoom, ultra: ultra, flash: false, tele: tele, front: front, bayer: bayer, mean: cam.viewMean, manual: manual, bias: hints.0,
                     lens: front ? nil : hints.1, wb: front ? nil : wbg, mp48: st.q == "p48", keep: keep,
-                    shot: { [weak self] in DispatchQueue.main.async { self?.js?("window.__qNcCap && __qNcCap('shot')") } }) { [weak self] result in
+                    shot: { [weak self] in DispatchQueue.main.async { self?.out("shot", nil, "window.__qNcCap && __qNcCap('shot')") } }) { [weak self] result in
             DispatchQueue.main.async { self?.finish(result, sv, ref: ref, zoom: zoom, ultra: ultra, still: false, t0: t0) }
         }
         return true
@@ -64,13 +66,13 @@ final class NativeShot {
         case .failure(let e):
             busy = false
             Ladeni.log("spoušť appky CHYBA: \(e.localizedDescription)")
-            js?("window.__qNcCap && __qNcCap('fail', \(Self.jsStr(e.localizedDescription)))")
+            out("fail", e.localizedDescription, "window.__qNcCap && __qNcCap('fail', \(Self.jsStr(e.localizedDescription)))")
         case .success(let r):
             guard r.files["jpg"] != nil else {
                 busy = false
                 for (_, f) in r.files { try? FileManager.default.removeItem(at: RawCapture.dir.appendingPathComponent(f)) }
                 Ladeni.log("spoušť appky: vyvolání v appce selhalo")
-                js?("window.__qNcCap && __qNcCap('fail', 'RAW se nepodařilo vyvolat')")
+                out("fail", "RAW se nepodařilo vyvolat", "window.__qNcCap && __qNcCap('fail', 'RAW se nepodařilo vyvolat')")
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -87,10 +89,10 @@ final class NativeShot {
                     if let err {
                         Ladeni.log("spoušť appky: uložení CHYBA \(err)")
                         for (_, f) in r.files { try? FileManager.default.removeItem(at: RawCapture.dir.appendingPathComponent(f)) }
-                        self.js?("window.__qNcCap && __qNcCap('fail', \(Self.jsStr("fotka se neuložila: " + err)))")
+                        self.out("fail", "fotka se neuložila: " + err, "window.__qNcCap && __qNcCap('fail', \(Self.jsStr("fotka se neuložila: " + err)))")
                     } else {
                         Ladeni.log("spoušť appky: hotovo \(r.label) \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
-                        self.js?("window.__qNcCap && __qNcCap('done', \(json))")
+                        self.out("done", o, "window.__qNcCap && __qNcCap('done', \(json))")
                     }
                 }
             }

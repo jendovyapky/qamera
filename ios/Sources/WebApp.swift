@@ -47,6 +47,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.047, green: 0.043, blue: 0.039, alpha: 1)
+        if Self.nativeOnly { nativeLoad(); return }
 
         if let webRoot = Bundle.main.resourceURL?.appendingPathComponent("Web") {
             let s = LocalServer(root: webRoot)
@@ -118,7 +119,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         let low = (QStore.shared.get("lowmo") as? Bool) ?? false
         if UserDefaults.standard.string(forKey: "introBuild") != build {
             UserDefaults.standard.set(build, forKey: "introBuild")
-            if !low { showIntro(webReady: false) }
+            if !low { showIntro(webReady: Self.nativeOnly) }
         }
     }
 
@@ -188,12 +189,13 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             var o = self.orient
             if abs(self.gx) > 0.72, abs(self.gx) > abs(self.gy) { o = self.gx < 0 ? 270 : 90 }
             else if abs(self.gy) > 0.72, abs(self.gy) > abs(self.gx) { o = self.gy < 0 ? 0 : 180 }
-            if o != self.orient { self.orient = o; CameraEngine.orient = o; self.js("window.__qOrient && window.__qOrient(\(o))") }
+            if o != self.orient { self.orient = o; CameraEngine.orient = o; self.napp?.push(); self.js("window.__qOrient && window.__qOrient(\(o))") }
         }
     }
 
     @objc private func foreground() {
         Ladeni.log("návrat do popředí")
+        if let napp { vol?.resume(); napp.foreground(); return }
         motionOn(camScreen)
         server?.restart()
         camWasOn = false
@@ -207,6 +209,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
         vol?.pause()
         motionOn(false)
         if CameraEngine.shared.isOn { CameraEngine.shared.stop(); camWasOn = true }
+        napp?.background()
         server?.liveClose()
     }
 
@@ -264,7 +267,12 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
 
     // Zprávy z JS
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let m0 = message.body as? [String: Any], let kind = m0["kind"] as? String else { return }
+        guard let m0 = message.body as? [String: Any] else { return }
+        handle(m0)
+    }
+    /// zpráva mostu (z webu, nebo bez webu z NativeApp)
+    func handle(_ m0: [String: Any]) {
+        guard let kind = m0["kind"] as? String else { return }
         let m = kind == "clip" ? Self.clipFill(m0) : m0
         if kind == "log" { Ladeni.log("web: " + ((m["t"] as? String) ?? "")); return }
         if kind != "vibrate", kind != "ncui", kind != "store", !(kind == "ncam" && ["ctl", "zoom", "focus", "focusBy", "vf", "uni", "look", "cst"].contains((m["op"] as? String) ?? "")) {
@@ -434,10 +442,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
             o.shader = m["uni"] as? [String: Any] // hodnoty filmového shaderu fotky (klip = stejný výpočet jako fotka)
             let opts = o
             let recording: () -> Void = { [weak self] in
-                DispatchQueue.main.async { self?.js("window.__qClipRec && window.__qClipRec(\(id))") }
+                DispatchQueue.main.async { if let k = self?.clipSink { k("rec", id, nil) } else { self?.js("window.__qClipRec && window.__qClipRec(\(id))") } }
             }
             let progress: (Double) -> Void = { [weak self] p in
-                DispatchQueue.main.async { self?.js("window.__qClipProg && window.__qClipProg(\(id), \(p))") }
+                DispatchQueue.main.async { if let k = self?.clipSink { k("prog", id, p) } else { self?.js("window.__qClipProg && window.__qClipProg(\(id), \(p))") } }
             }
             let saveSpec = m["save"] as? [String: Any]   // klip rovnou do galerie appky (web ho jen načte)
             let finish: (Swift.Result<ClipCapture.Result, Error>, Bool) -> Void = { [weak self] result, same in
@@ -458,10 +466,10 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
                         if !r.src.isEmpty { o["src"] = r.src }
                         if saved == nil, !r.sjpg.isEmpty { o["sjpg"] = "/__cap/" + r.sjpg }
                         let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-                        self?.js("window.__qClip && window.__qClip(\(id), true, \(json))")
+                        if let k = self?.clipSink { k("ok", id, o) } else { self?.js("window.__qClip && window.__qClip(\(id), true, \(json))") }
                     case .failure(let e):
                         Ladeni.log("CHYBA \(kind): \(e.localizedDescription)")
-                        self?.js("window.__qClip && window.__qClip(\(id), false, \(Self.jsStr(e.localizedDescription)))")
+                        if let k = self?.clipSink { k("fail", id, e.localizedDescription) } else { self?.js("window.__qClip && window.__qClip(\(id), false, \(Self.jsStr(e.localizedDescription)))") }
                     }
                 }
             }
@@ -793,6 +801,44 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     }
 
     weak var gal: GalleryModel?
+    var clipSink: ((String, Int, Any?) -> Void)?   // appka bez webu: průběh a výsledek klipu do NativeApp
+    private var napp: NativeApp?
+    func topController() -> UIViewController { topVC() }
+    func presentAbout() { showAbout() }
+    func volRecord(_ on: Bool, _ then: @escaping () -> Void) { if let vol { vol.setRecord(on, done: then) } else { then() } }
+    func volCam(_ on: Bool) { vol?.set(on); camScreen = on; motionOn(on) }
+    /// appka bez webu (výchozí od 0.18.126): foťák, galerie a editor jen nativně; webová verze jde zapnout v O appce
+    static let nativeOnly: Bool = {
+        let d = UserDefaults.standard
+        if d.string(forKey: "appMode") == "web" { return false }
+        // pojistka: dvakrát po sobě spadlo hned po startu → tentokrát web
+        let n = d.integer(forKey: "nativePending")
+        if n >= 2 { d.set(0, forKey: "nativePending"); Ladeni.log("appka bez webu dvakrát spadla po startu → tentokrát webová verze"); return false }
+        d.set(n + 1, forKey: "nativePending")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { d.set(0, forKey: "nativePending") }
+        return true
+    }()
+    private func nativeLoad() {
+        let gs = GalleryStore.summary(); Ladeni.log("start appky BEZ WEBU \(UIDevice.current.systemName) \(UIDevice.current.systemVersion), galerie: \(gs.n) záznamů, \(gs.bytes / 1_000_000) MB")
+        let mv = MetalViewfinder(frame: .zero)
+        view.addSubview(mv)
+        mvf = mv
+        let touch = NativeTouch(frame: view.bounds)
+        touch.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(touch)
+        setupNativeCamera()
+        let app = NativeApp(ctl: self, nc: nc, mvf: mv, touch: touch)
+        napp = app
+        if #available(iOS 17.2, *) {
+            let shutter = AVCaptureEventInteraction { [weak app] event in if event.phase == .ended { app?.hwShutter() } }
+            view.addInteraction(shutter)
+        }
+        vol = VolumeShutter(host: view) { [weak app] in app?.hwShutter() }
+        NotificationCenter.default.addObserver(self, selector: #selector(background), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(foreground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        app.start()
+    }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); napp?.layout() }
 
     /// nativní foťák: SwiftUI nad webem, v hledáčku propouští dotyky na web (NcHost)
     private func setupNativeCamera() {
@@ -826,6 +872,7 @@ final class WebAppController: UIViewController, WKUIDelegate, WKNavigationDelega
     }
     private func topVC() -> UIViewController { var t: UIViewController = self; while let p = t.presentedViewController, !p.isBeingDismissed { t = p }; return t }
     private func js(_ s: String) {
+        guard web != nil else { return }
         web.evaluateJavaScript(s, completionHandler: nil)
     }
 
