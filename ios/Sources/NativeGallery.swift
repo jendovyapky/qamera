@@ -30,6 +30,11 @@ final class GalleryModel: ObservableObject {
     @Published var undoId: Int?
     @Published var playing: URL?
     @Published var full: UIImage?
+    // hledání podle barvy (ColorSearch): otisk z náhledu (s filmem, jako web z ph.thumb), klíč = úpravy
+    @Published var color: QColor?
+    @Published var colorOpen = false
+    @Published var cidx: [Int: ColIdx] = [:]
+    private var ckey: [Int: String] = [:]
     let films: [String: (sub: String, colors: [Color])]
     var onEdit: ((Int) -> Void)?
     var onWeb: ((String) -> Void)?      // JS pro web (starý editor, export, smazat, vrátit, přidat)
@@ -129,7 +134,16 @@ final class GalleryModel: ObservableObject {
 
     static func hash(_ s: String) -> String { var h: UInt64 = 5381; for b in s.utf8 { h = (h &* 33) ^ UInt64(b) }; return String(h, radix: 36) }
 
-    var shown: [GalItem] { filter == nil ? items : items.filter { $0.film == filter } }
+    var shown: [GalItem] {
+        let base = filter == nil ? items : items.filter { $0.film == filter }
+        guard let C = color else { return base }
+        return ColorSearch.matches(base.map { cidx[$0.id] }, C).map { base[$0] }
+    }
+    /// barva vybraná → otisky všech fotek (náhledy jsou většinou v cache na disku)
+    func setColor(_ C: QColor?) {
+        color = C
+        if C != nil { for it in items where ckey[it.id] != it.key { want(it) } }
+    }
     var filmCounts: [(String, Int)] {
         var d: [String: Int] = [:]; for i in items where !i.film.isEmpty && i.film != "NONE" { d[i.film, default: 0] += 1 }
         return d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
@@ -150,7 +164,12 @@ final class GalleryModel: ObservableObject {
                     try? d.write(to: cu)
                 }
             }
-            DispatchQueue.main.async { self.queued.remove(it.id); if let img { self.thumbs[it.id] = img; self.tkey[it.id] = it.key } }
+            let ci = img?.cgImage.flatMap { ColorSearch.ci($0) }
+            DispatchQueue.main.async {
+                self.queued.remove(it.id)
+                if let img { self.thumbs[it.id] = img; self.tkey[it.id] = it.key }
+                if let ci { self.cidx[it.id] = ci; self.ckey[it.id] = it.key }
+            }
         }
     }
     private func render(_ it: GalItem) -> UIImage? {
@@ -239,6 +258,13 @@ struct GalleryView: View {
                 .padding(.horizontal, 18).frame(height: 44).qGlass(Capsule())
                 .padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if model.colorOpen {
+                Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity).zIndex(3)
+                    .onTapGesture { withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { model.colorOpen = false } }
+                VStack { ColorPanel(model: model).padding(.top, 58).padding(.horizontal, 16); Spacer() }
+                    .transition(.asymmetric(insertion: .scale(scale: 0.08, anchor: .topTrailing).combined(with: .opacity),
+                                            removal: .scale(scale: 0.08, anchor: .topTrailing).combined(with: .opacity))).zIndex(4)
+            }
             if let im = model.full { FullView(image: im, before: nil) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .overlay(alignment: .leading) {
@@ -278,8 +304,27 @@ struct GalleryView: View {
             }
             .buttonStyle(.plain).qGlass(Circle(), interactive: true)
             Text("GALERIE").font(QFont.pixel(13)).foregroundStyle(QC.fg).padding(.leading, 4)
-            Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute)
+            Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute).contentTransition(.numericText())
             Spacer(minLength: 0)
+            if let C = model.color {
+                HStack(spacing: 0) {
+                    Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.colorOpen = true } } label: {
+                        HStack(spacing: 7) {
+                            Circle().fill(Color(qc: C)).frame(width: 12, height: 12)
+                            Text(ColorSearch.name(C).uppercased()).font(QFont.pixel(9)).foregroundStyle(QC.fg)
+                        }
+                        .padding(.leading, 12).padding(.trailing, 4).frame(height: 36).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { model.setColor(nil) } } label: {
+                        PixelIcon("x", px: 1, color: QC.mute).frame(width: 26, height: 36).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                .padding(.trailing, 4).qGlass(Capsule(), interactive: true).transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.colorOpen.toggle() } } label: {
+                ColorDot(color: model.color).frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
             Menu {
                 // import jde bez zavření galerie (fotky se uloží rovnou do galerie appky); jednorázovka a arch zatím na webu
                 Button { model.onWeb?("natPick(true)") } label: { Label("Importovat z Fotek", systemImage: "photo.on.rectangle") }
@@ -385,5 +430,89 @@ struct ClipPlayer: View {
             looper = AVPlayerLooper(player: p, templateItem: item); player = p; p.play()
         }
         .onDisappear { player?.pause() }
+    }
+}
+
+extension Color {
+    init(qc C: QColor) { let c = ColorSearch.rgb(C); self.init(.sRGB, red: c.0, green: c.1, blue: c.2) }
+}
+
+/// tečka hledání podle barvy: bez barvy duha (jako web), s barvou vybraná barva
+struct ColorDot: View {
+    let color: QColor?
+    var body: some View {
+        ZStack {
+            if let C = color { Circle().fill(Color(qc: C)).frame(width: 18, height: 18) }
+            else { Circle().fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red], center: .center)).frame(width: 18, height: 18) }
+            Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1).frame(width: 18, height: 18)
+        }
+    }
+}
+
+/// okno barvy: kolečko (odstín = úhel, sytost = poloměr), černá / šedá / bílá, galerie se filtruje živě
+struct ColorPanel: View {
+    @ObservedObject var model: GalleryModel
+    @State private var appear = false
+    private static let wheelImg: UIImage? = ColorSearch.wheel(480).map { UIImage(cgImage: $0) }
+    private let D: CGFloat = 236
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("BARVA").font(QFont.pixel(11)).foregroundStyle(QC.fg)
+                Spacer()
+                Text(model.color.map { ColorSearch.name($0) } ?? "").font(QFont.text(13)).foregroundStyle(QC.fg.opacity(0.8))
+                Text(count).font(QFont.mono(12)).foregroundStyle(QC.mute).contentTransition(.numericText())
+            }
+            ZStack {
+                if let w = Self.wheelImg { Image(uiImage: w).resizable().frame(width: D, height: D) }
+                if let C = model.color, C.n == nil {
+                    let a = (C.h - 90) * .pi / 180, rr = (0.3 + 0.7 * C.s) * Double(D) / 2
+                    Circle().fill(Color(qc: C)).frame(width: 26, height: 26)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 3)).shadow(color: .black.opacity(0.45), radius: 4)
+                        .offset(x: cos(a) * rr, y: sin(a) * rr)
+                }
+            }
+            .frame(width: D, height: D).contentShape(Circle())
+            .rotationEffect(.degrees(appear ? 0 : -70)).scaleEffect(appear ? 1 : 0.82)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in pick(v.location) })
+            HStack(spacing: 8) {
+                ForEach(0..<3, id: \.self) { n in
+                    let on = model.color?.n == n
+                    Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.setColor(QColor(n: n)) } } label: {
+                        HStack(spacing: 7) {
+                            Circle().fill(Color(qc: QColor(n: n))).frame(width: 12, height: 12).overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+                            Text(["ČERNÁ", "ŠEDÁ", "BÍLÁ"][n]).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.85))
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 38).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).qGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? QC.amber : .clear, lineWidth: 1.5))
+                }
+            }
+            HStack(spacing: 8) {
+                Button { close(nil) } label: { Text("VYMAZAT").font(QFont.pixel(10)).foregroundStyle(QC.fg.opacity(0.85)).frame(maxWidth: .infinity).frame(height: 42).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                Button { close(model.color) } label: { Text("HOTOVO").font(QFont.pixel(10)).foregroundStyle(.black).frame(maxWidth: .infinity).frame(height: 42).background(Capsule().fill(QC.amber)).contentShape(Capsule()) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(18)
+        .qGlass(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .onAppear {
+            if model.color == nil { model.setColor(QColor(h: 60, s: 0.75)) } // jako web: rovnou žlutá
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.78).delay(0.05)) { appear = true }
+        }
+    }
+    private var count: String { let n = model.shown.count; return "\(n) " + (n == 1 ? "fotka" : n > 1 && n < 5 ? "fotky" : "fotek") }
+    private func close(_ C: QColor?) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { if C == nil { model.setColor(nil) }; model.colorOpen = false }
+    }
+    private func pick(_ p: CGPoint) {
+        let R = Double(D) / 2, dx = Double(p.x) - R, dy = Double(p.y) - R, d = min(1, (dx * dx + dy * dy).squareRoot() / R)
+        var C = QColor(h: (atan2(dy, dx) * 180 / .pi + 450).truncatingRemainder(dividingBy: 360), s: max(0, (d - 0.3) / 0.7))
+        if d < 0.3 { C.s = 0.15 }
+        if model.color?.n != nil || model.color == nil { UISelectionFeedbackGenerator().selectionChanged() }
+        model.setColor(C)
     }
 }
