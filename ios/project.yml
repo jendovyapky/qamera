@@ -41,6 +41,17 @@ targets:
         NSPhotoLibraryAddUsageDescription: Qamera ukládá vyfocené snímky do Fotek.
         BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).clip"]
         UIBackgroundModes: [processing]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: eu.jendovyapky.qamera.film
+            UTTypeDescription: Film Qamery
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [qfilm]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Film Qamery
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [eu.jendovyapky.qamera.film]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: eu.jendovyapky.qamera.dev

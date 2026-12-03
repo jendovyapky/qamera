@@ -74,8 +74,9 @@ final class AppController: UIViewController {
         let low = (QStore.shared.get("lowmo") as? Bool) ?? false
         if UserDefaults.standard.string(forKey: "introBuild") != build {
             UserDefaults.standard.set(build, forKey: "introBuild")
-            if !low { showIntro() }
+            if !low { showIntro(); return } // novinky až po intru
         }
+        showNews()
     }
 
     /// ovládání foťáku (SwiftUI) nad hledáčkem
@@ -122,10 +123,23 @@ final class AppController: UIViewController {
             self.introHC?.view.removeFromSuperview()
             self.introHC = nil
             self.intro = nil
+            self.showNews()
         }
         Ladeni.log("intro")
     }
 
+    /// Co je nového (AppNews) – jednou po aktualizaci
+    func showNews(force: Bool = false) {
+        guard let n = AppNews.pending(force: force) else { return }
+        let (v, items) = n
+        weak var wk: UIViewController?
+        let hc = UIHostingController(rootView: NewsView(version: v, items: items) { wk?.dismiss(animated: false) })
+        hc.view.backgroundColor = .clear
+        hc.modalPresentationStyle = .overFullScreen
+        hc.overrideUserInterfaceStyle = .dark
+        wk = hc
+        topVC().present(hc, animated: false)
+    }
     private func showAbout() {
         weak var wk: UIViewController?
         let v = AboutView(close: { wk?.dismiss(animated: true) },

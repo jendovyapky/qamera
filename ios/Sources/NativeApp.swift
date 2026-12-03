@@ -93,6 +93,12 @@ final class NativeApp {
             return [["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on]]
         }
         touch.spotMode = flag("nc.spot", false)
+        NotificationCenter.default.addObserver(forName: QIntent.note, object: nil, queue: .main) { [weak self] _ in self?.runIntent() }
+        NotificationCenter.default.addObserver(forName: FilmShare.toast, object: nil, queue: .main) { [weak self] n in
+            guard let self, let t = n.object as? String else { return }
+            if let g = self.gal { g.say(t, 3) } else { self.toast(t) }
+            self.ctlLists(); self.nc.sheetSwift()
+        }
         loadThumb()
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runPend() }
         // návrat po pádu: appka spadla na popředí (nc.alive zůstal true) → otevřít, kde uživatel byl
@@ -246,6 +252,7 @@ final class NativeApp {
         case "myfilms": openMyFilms()
         case "about": ctl?.presentAbout()
         case "recipes": openRecipes()
+        case "news": ctl?.showNews(force: true)
         default: break
         }
     }
@@ -254,6 +261,7 @@ final class NativeApp {
         layout()
         startCam()
         Ladeni.log("appka bez webu: foťák \(st.film) \(st.fmt) \(mode)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.runIntent() }
     }
     private func startCam() {
         startGen += 1
@@ -585,6 +593,21 @@ final class NativeApp {
 
     // MARK: spoušť
 
+    /// Zkratky / Akční tlačítko (QIntents): film, režim, rovnou vyfotit – až je foťák na obrazovce
+    func runIntent(_ tries: Int = 0) {
+        guard let p = QIntent.pending else { return }
+        guard screen == "camera", ctl?.topController() === ctl else { return } // provede se po návratu do foťáku
+        QIntent.pending = nil
+        if let f = p.film, f != st.film, CamSheet.info(f, sheetIn()) != nil { if !rt.dispo { setFilm(f) } }
+        if let m = p.mode, m != mode { nc.act("mode", m) }
+        Ladeni.log("zkratka: film \(p.film ?? "-") režim \(p.mode ?? "-") spoušť \(p.shoot)")
+        guard p.shoot else { return }
+        fireShot(0)
+    }
+    private func fireShot(_ n: Int) {
+        if rt.live, rt.busy.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.hwShutter() }; return }
+        if n < 40 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.fireShot(n + 1) } }
+    }
     func hwShutter() {
         guard screen == "camera", sheet.isEmpty, ctl?.topController() === ctl else { return }
         nc.shoot()
@@ -1131,6 +1154,7 @@ final class NativeApp {
         ctl?.volCam(on)
         if cam.isOn { cam.pause(!on) } else if on { startCam() }
         configureVf(); push()
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.runIntent() } }
     }
     static func rec(_ id: Int) -> [String: Any]? {
         guard let u = GalleryStore.file("\(id).json"), let d = try? Data(contentsOf: u) else { return nil }

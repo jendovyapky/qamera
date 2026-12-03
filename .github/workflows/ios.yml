@@ -109,7 +109,7 @@ jobs:
           xcrun simctl status_bar $UDID override --time 9:41 --batteryLevel 100 --cellularBars 4 || true
           xcrun simctl install $UDID $APP
           xcrun simctl privacy $UDID grant all $BID || true
-          for s in camera film pop menu sun klip cadj long gallery editor scan myfilms about recipes; do
+          for s in camera film pop menu sun klip cadj long gallery editor scan myfilms about recipes news; do
             xcrun simctl launch --terminate-running-process $UDID $BID -qshot $s >/dev/null 2>&1 || echo "start $s selhal"
             sleep 9
             xcrun simctl io $UDID screenshot shots/$s.png >/dev/null 2>&1 || echo "screenshot $s selhal"

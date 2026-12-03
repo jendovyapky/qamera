@@ -296,6 +296,7 @@ struct MyFilmsView: View {
         .confirmationDialog(acts.map { "Vlastní film \($0.id)" } ?? "", isPresented: Binding(get: { acts != nil }, set: { if !$0 { acts = nil } }), titleVisibility: .visible) {
             if let f = acts {
                 Button("Přejmenovat") { newName = f.id; renaming = f }
+                Button("Sdílet film") { FilmShare.share(f.id) }
                 Button("Smazat film", role: .destructive) { model.delete(f.id) }
             }
         }

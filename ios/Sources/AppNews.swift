@@ -1,0 +1,30 @@
+import SwiftUI
+
+/* Okno „Co je nového“ v appce bez webu: ukáže se jednou po aktualizaci (po intru), nový uživatel ho nevidí.
+   Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
+enum AppNews {
+    static let list: [(v: String, items: [String])] = [
+        ("0.8.93", [
+            "<b>Bodové měření</b> – zapneš v Pomůckách. Ťuknutí změří bod a ukáže, jak vyjde ve fotce (světla, střed, stíny).",
+            "<b>Úpravy klipu</b> – v režimu KLIP teplota, kontrast, saturace, grain a halation živě v hledáčku i v klipu.",
+            "<b>Film scan</b> – z fotky, která se ti líbí, najde nejbližší film a přidá jen posun barev. Uložíš ho jako vlastní film.",
+            "<b>Dlouhá expozice z ruky</b> – gyroskop srovnává snímky, rozmazání třesem je menší.",
+            "<b>Klip se vyvolá i na pozadí</b>, když z appky odejdeš.",
+            "<b>Návrat po pádu</b> – appka otevře, kde jsi byl, úpravy v editoru se ukládají průběžně.",
+            "Haptika po zaostření, „zrno“ se teď všude jmenuje grain.",
+        ]),
+    ]
+    static var current: String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?" }
+    /// co ukázat (nil = nic): položky pro aktuální verzi, jen po aktualizaci
+    static func pending(force: Bool = false) -> (String, [String])? {
+        let d = UserDefaults.standard, cur = current
+        let seen = d.string(forKey: "newsSeen")
+        guard let e = list.first(where: { $0.v == cur }) ?? (force ? list.first : nil) else { if seen == nil { d.set(cur, forKey: "newsSeen") }; return nil }
+        if force { return (e.v, e.items) }
+        if seen == cur { return nil }
+        d.set(cur, forKey: "newsSeen")
+        // nový uživatel (prázdná galerie a ještě nic neviděl) okno nedostane
+        if seen == nil, GalleryStore.summary().n == 0 { return nil }
+        return (e.v, e.items)
+    }
+}

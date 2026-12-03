@@ -22,10 +22,20 @@ extension GalleryModel {
         let crop = (P["crop"] as? [String: Any]) ?? [:]
         let car = Self.num(crop["ar"]) ?? 0
         let ar = car > 0 ? car : W / H
-        var ow = min(W, 4096).rounded(), oh = (ow / ar).rounded()
-        if oh > 4096 { oh = 4096; ow = (oh * ar).rounded() }
+        // DNG větší než fotka v galerii (48 Mpx) → export v rozlišení DNG po výřezu a ořezu (max 8192 px)
+        var mx = 4096.0
+        if let du = GalleryStore.file(dn), let ds = CGImageSourceCreateWithURL(du as CFURL, nil),
+           let dp = CGImageSourceCopyPropertiesAtIndex(ds, 0, nil) as? [CFString: Any],
+           let dw = (dp[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let dh = (dp[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue {
+            let cw = Self.num(x["cw"]) ?? 1, ch = Self.num(x["ch"]) ?? 1, z = max(1, Self.num(crop["s"]) ?? 1)
+            let long = max(dw, dh) * max(cw, ch) / z
+            if long > 4400 { mx = min(8192, long.rounded()) }
+        }
+        var ow = (mx > 4096 ? (ar >= 1 ? mx : mx * ar) : min(W, 4096)).rounded(), oh = (ow / ar).rounded()
+        if oh > mx { oh = mx; ow = (oh * ar).rounded() }
         guard let uni = FilmParams.uniforms(P, w: Int(ow), h: Int(oh)) else { return nil }
-        let m: [String: Any] = ["mode": "film", "file": dn, "x": x, "crop": crop, "max": 4096, "uni": uni, "id": it.id % 100000]
+        let m: [String: Any] = ["mode": "film", "file": dn, "x": x, "crop": crop, "max": Int(mx), "uni": uni, "id": it.id % 100000]
+        if mx > 4096 { Ladeni.log("export z DNG ve velkém: \(Int(ow))×\(Int(oh))") }
         let d: Data? = await withCheckedContinuation { (k: CheckedContinuation<Data?, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {

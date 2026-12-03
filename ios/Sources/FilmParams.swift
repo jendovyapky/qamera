@@ -23,7 +23,13 @@ enum FilmParams {
                   def: o["def"] as? [String: Any] ?? [:])
     }()
     /// vlastní filmy uživatele (varianty „Uložit jako film“) – definice jako ve webu
-    static func addFilms(_ defs: [[String: Any]]) { for f in defs { if let c = f["code"] as? String, db.films[c] == nil { db.films[c] = f } } }
+    // vlastní filmy zvlášť pod zámkem: náhledy na pozadí čtou filmy, zatímco hlavní vlákno ukládá nový (db.films se po startu nemění)
+    private static var extra: [String: [String: Any]] = [:]
+    private static let extraLock = NSLock()
+    static func addFilms(_ defs: [[String: Any]]) {
+        extraLock.lock(); defer { extraLock.unlock() }
+        for f in defs { if let c = f["code"] as? String, db.films[c] == nil, extra[c] == nil { extra[c] = f } }
+    }
     /// existuje soubor LUT (cesta jako ve webu, např. luts/log/P400.png)? V appce z balíčku Web/, v testu z repozitáře.
     static var lutExists: (String) -> Bool = { p in
         guard let r = Bundle.main.resourceURL else { return false }
@@ -61,7 +67,12 @@ enum FilmParams {
     private static func clamp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(b, max(a, x)) }
     private static func f32(_ x: Double) -> Double { Double(Float(x)) } // monoCurve ve webu vrací Float32Array
     private static func jsRound(_ x: Double) -> Double { (x + 0.5).rounded(.down) }
-    static func film(_ c: String?) -> [String: Any]? { c.flatMap { db.films[$0] } }
+    static func film(_ c: String?) -> [String: Any]? {
+        guard let c else { return nil }
+        if let f = db.films[c] { return f }
+        extraLock.lock(); defer { extraLock.unlock() }
+        return extra[c]
+    }
 
     /// monotónní kubická interpolace → 256 hodnot (monoCurve ve webu)
     static func monoCurve(_ pts0: [[Double]]) -> [Double] {

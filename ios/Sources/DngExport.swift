@@ -35,7 +35,8 @@ enum DngExport {
         // 1) vyvolání ve float; větší výřez hledáčku = vyvolat větší, ať má výřez stejné rozlišení jako fotka v galerii
         let cw = max(0.05, min(1, (x["cw"] as? Double) ?? 1)), ch = max(0.05, min(1, (x["ch"] as? Double) ?? 1))
         let dev = Double((x["dev"] as? Int) ?? 4096)
-        let ms = Int(min(5120, dev / max(cw, ch)))
+        let big = ((m["max"] as? Int) ?? 4096) > 4096   // velký export: vyvolat v plném rozlišení DNG
+        let ms = big ? 16384 : Int(min(5120, dev / max(cw, ch)))
         var img = try RawDevelop.developFloat(data, maxSide: ms, ev: ev, gains: gains, denoise: false, clean: clean)
         let E = img.extent
         // 2) výřez hledáčku (uprostřed), zrcadlo přední kamery, natočení telefonu (rotCanvas ve webu = po směru hodin)
@@ -50,7 +51,7 @@ enum DngExport {
             img = img.transformed(by: CGAffineTransform(translationX: -r.minX, y: -r.minY)).cropped(to: CGRect(x: 0, y: 0, width: r.width.rounded(), height: r.height.rounded()))
         }
         var W1 = Double(img.extent.width), H1 = Double(img.extent.height)
-        let galW = W1 * dev / Double(ms) // šířka fotky v galerii (web počítá výstup z ní)
+        let galW = big ? W1 : W1 * dev / Double(ms) // šířka fotky v galerii (web počítá výstup z ní)
         // 3) ořez z editoru: výstup jako renderFull ve webu
         let cr = (m["crop"] as? [String: Any]) ?? [:]
         let mx = Double((m["max"] as? Int) ?? 4096)

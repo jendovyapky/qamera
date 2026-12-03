@@ -9,6 +9,7 @@ struct QameraApp: App {
             AppView()
                 .ignoresSafeArea()
                 .preferredColorScheme(.dark)
+                .onOpenURL { FilmShare.open($0) }
         }
     }
 }
