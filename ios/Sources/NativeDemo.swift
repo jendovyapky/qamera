@@ -180,6 +180,7 @@ final class DemoModel: ObservableObject {
     var lastChip: String? = DemoModel.ud.string(forKey: "demo.lastChip") { didSet { Self.ud.set(lastChip, forKey: "demo.lastChip") } }
     @Published var before = false
     @Published var tuneOpen = false
+    @Published var recipesOpen = false
     @Published var full: UIImage?
     @Published var thumbs: [String: UIImage] = [:]
     @Published var toast: String?
@@ -262,6 +263,11 @@ final class DemoModel: ObservableObject {
     func setFilm(_ c: String) {
         guard c != film else { tuneOpen = true; return }
         P["film"] = c; render(); commit()
+    }
+    /// recept na fotku (MyFilms.swift Recipes): ořez, Double, masky a hloubka fotky zůstanou, vratné přes Zpět
+    func applyRecipe(_ r: [String: Any], _ name: String) {
+        P = Recipes.applied(r, to: P); render(); commit()
+        say("Recept \(name) použitý", undo: true)
     }
 
     var hsl: [[Double]] { (P["hsl"] as? [[Double]]) ?? Array(repeating: [0, 0, 0], count: 8) }
@@ -971,6 +977,13 @@ struct DemoView: View {
             if let im = model.full { FullView(image: im, before: model.beforeImg ?? model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $model.recipesOpen) {
+            RecipeSheet(camera: false, current: { model.P }) { r, n in
+                if let r { model.applyRecipe(r, n) }
+                model.recipesOpen = false
+            }
+            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(.ultraThinMaterial)
+        }
         .sheet(isPresented: $model.tuneOpen) {
             FilmTuneSheet(model: model).presentationDetents([.height(312)]).presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(312)))
@@ -1184,6 +1197,15 @@ struct DemoView: View {
         ScrollViewReader { sp in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
+                    VStack(spacing: 6) {
+                        PixelIcon("recipe", px: 2, color: QC.fg.opacity(0.75))
+                            .frame(width: 60, height: 75)
+                            .qGlass(RoundedRectangle(cornerRadius: 10, style: .continuous), interactive: true)
+                            .padding(3)
+                        Text("RECEPTY").font(QFont.mono(9.5)).foregroundStyle(QC.mute).lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { tick.selectionChanged(); model.recipesOpen = true }
                     ForEach(model.films) { f in
                         let on = f.id == model.film
                         VStack(spacing: 6) {
