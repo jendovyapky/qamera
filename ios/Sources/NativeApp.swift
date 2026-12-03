@@ -280,7 +280,7 @@ final class NativeApp {
             if let s = v as? String, let d = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [Any] { CamBrain.shared.setAwb(a.compactMap { FilmParams.num($0) }) }
         case "film":
             let films = CamSheet.ordered(st.film, sheetIn()).compactMap { $0["code"] as? String }
-            if let i = FilmParams.num(v).map({ Int($0) }), i >= 0, i < films.count, films[i] != st.film { setFilm(films[i]); toast(films[i]) }
+            if let i = FilmParams.num(v).map({ Int($0) }), i >= 0, i < films.count, films[i] != st.film { setFilm(films[i]) } // název ukazuje systém u tlačítka, vlastní bublina byla navíc
         case "ev": if let e = FilmParams.num(v) { ev = e; saveState(); brain(); push() }
         case "lens": let ls = lenses(); if let i = FilmParams.num(v).map({ Int($0) }), i >= 0, i < ls.count { setLens(ls[i].z) }
         case "str": if let s = FilmParams.num(v) { tune("str", s / 100) }

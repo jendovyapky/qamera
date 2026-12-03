@@ -418,9 +418,7 @@ struct NcView: View {
                 HStack(spacing: 2) {
                     ForEach(Array(m.lenses.enumerated()), id: \.offset) { _, l in
                         Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("zoom", l.z) } label: {
-                            Text(l.t).font(QFont.pixel(12)).lineLimit(1).fixedSize().minimumScaleFactor(0.6)
-                                .foregroundStyle(l.on ? QC.amber : Color(hex: "#cfc7bc"))
-                                .rotationEffect(.degrees(m.rot))
+                            NcLensLabel(t: l.t, on: l.on, rot: m.rot)
                                 .frame(width: m.bw, height: 34)
                                 .background(Capsule().fill(l.on ? QC.amber.opacity(0.18) : .clear))
                                 .contentShape(Capsule())
@@ -478,18 +476,11 @@ struct NcView: View {
     // MARK: Pomůcky
     /// telefon na šířku: kolik je natočený (−90 / 90), jinak 0
     private var land: Bool { let r = Int(m.rot.rounded()) % 180; return abs(r) == 90 }
-    @ViewBuilder private var popView: some View {
-        if land {
-            let W = UIScreen.main.bounds.width, H = UIScreen.main.bounds.height
-            popPanel(maxH: W - 40).frame(width: min(320, H - 160))
-                .rotationEffect(.degrees(m.rot))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let H = UIScreen.main.bounds.height
-            popPanel(maxH: max(200, H - m.top.maxY - 2 - 40)).frame(width: 252)
-                .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        }
+    // na šířku zůstává panel na výšku (otočený byl nepraktický), otáčí se jen ikony
+    private var popView: some View {
+        popPanel(maxH: max(200, UIScreen.main.bounds.height - m.top.maxY - 2 - 40)).frame(width: 252)
+            .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
     private func popPanel(maxH: CGFloat) -> some View {
         ScrollView {
@@ -902,15 +893,16 @@ struct NcFilmPanel: View {
     }
 
     private func header(_ fs: NcFilmSheet) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
                 Text(fs.code).font(QFont.pixel(20)).foregroundStyle(QC.fg).lineLimit(1)
-                Text(fs.sub).font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                roundBtn(fs.fav ? "heart" : "heartO", on: fs.fav) { m.call("fav") }
+                roundBtn("sliders", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
+                roundBtn("plus") { m.call("newFilm"); m.closeSheet() }
             }
-            Spacer(minLength: 4)
-            roundBtn(fs.fav ? "heart" : "heartO", on: fs.fav) { m.call("fav") }
-            roundBtn("sliders", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
-            roundBtn("plus") { m.call("newFilm"); m.closeSheet() }
+            Text(fs.sub).font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 4)
     }
@@ -1264,5 +1256,18 @@ struct NcActsPanel: View {
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { m.sheet = "" }
         f()
+    }
+}
+
+/// popisek objektivu jako samostatný pohled (hodnota rot) – v řádku tlačítka se po návratu na výšku občas neotočil zpět
+struct NcLensLabel: View {
+    let t: String
+    let on: Bool
+    let rot: Double
+    var body: some View {
+        Text(t).font(QFont.pixel(12)).lineLimit(1).fixedSize().minimumScaleFactor(0.6)
+            .foregroundStyle(on ? QC.amber : Color(hex: "#cfc7bc"))
+            .rotationEffect(.degrees(rot))
+            .animation(.spring(response: 0.6, dampingFraction: 0.62), value: rot)
     }
 }
