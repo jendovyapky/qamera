@@ -207,7 +207,8 @@ enum BlobRender {
         var pts: [(Double, Double, Double)] = []
         for i in 0..<(W * H) { pts.append((Double(px[i * 4]), Double(px[i * 4 + 1]), Double(px[i * 4 + 2]))) }
         let byL = pts.sorted { $0.0 + $0.1 + $0.2 < $1.0 + $1.1 + $1.2 }
-        var cen = (0..<5).map { byL[min(byL.count - 1, ($0 * 2 + 1) * byL.count / 10)] }
+        var cen: [(Double, Double, Double)] = []
+        for j in 0..<5 { let ix: Int = min(byL.count - 1, (j * 2 + 1) * byL.count / 10); cen.append(byL[ix]) }
         var cnt = [Int](repeating: 0, count: 5)
         for _ in 0..<10 {
             var sum = [(Double, Double, Double)](repeating: (0, 0, 0), count: 5); cnt = [Int](repeating: 0, count: 5)
@@ -249,7 +250,9 @@ final class BlobModel: ObservableObject {
     @Published var text = true
     @Published var lblL = ""
     @Published var lblR = ""
-    @Published var ox: CGFloat = 0, oy: CGFloat = 0, sc: CGFloat = 1
+    @Published var ox: CGFloat = 0
+    @Published var oy: CGFloat = 0
+    @Published var sc: CGFloat = 1
     @Published var toast: String?
     @Published var busy = false
     var undoAct: (() -> Void)?
