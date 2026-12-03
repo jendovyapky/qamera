@@ -98,7 +98,7 @@ final class NativeApp {
         // návrat po pádu: appka spadla na popředí (nc.alive zůstal true) → otevřít, kde uživatel byl
         let crashed = (store.get("nc.alive") as? Bool) ?? false
         store.set("nc.alive", true)
-        if crashed, let rs = store.get("nc.resume") as? [String: Any] {
+        if crashed, SimShots.name == nil, let rs = store.get("nc.resume") as? [String: Any] {
             Ladeni.log("návrat po pádu: \(rs)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.resume(rs) }
         }
@@ -225,6 +225,30 @@ final class NativeApp {
 
     // MARK: kamera
 
+    /// screenshoty ze simulátoru (SimShots): otevřít danou obrazovku
+    func simShot(_ n: String) {
+        SimShots.seed()
+        Ladeni.log("simulátor: obrazovka \(n)")
+        switch n {
+        case "film": op("film", nil, nil)
+        case "pop": nc.togglePop()
+        case "menu": op("menu", nil, nil)
+        case "sun": op("sheet", "sun", nil)
+        case "klip": nc.act("mode", "KLIP")
+        case "cadj": nc.act("mode", "KLIP"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.nc.openSheet("cadj") }
+        case "long": nc.act("mode", "DLOUHÁ")
+        case "gallery": openGallery()
+        case "editor", "editfilm", "editadj":
+            openGallery()
+            let ids = ((try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] ?? []).compactMap { FilmParams.num($0["id"]).map { Int($0) } }.sorted()
+            if let id = ids.last { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.openEditor(id) } }
+        case "scan": openFilmScan(ref: SimShots.sampleJPEG())
+        case "myfilms": openMyFilms()
+        case "about": ctl?.presentAbout()
+        case "recipes": openRecipes()
+        default: break
+        }
+    }
     func start() {
         ctl?.volCam(true)
         layout()
@@ -451,9 +475,10 @@ final class NativeApp {
         hc.overrideUserInterfaceStyle = .dark
         ctl.topController().present(hc, animated: true)
     }
-    private func openFilmScan() {
+    private func openFilmScan(ref: Data? = nil) {
         guard let ctl else { return }
         let m = FilmScanModel()
+        if let ref { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { m.setRef(ref) } }
         m.onSaved = { [weak self] code in
             guard let self else { return }
             self.setFilm(code); self.ctlLists(); self.push(); self.nc.sheetSwift()

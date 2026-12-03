@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -91,3 +91,37 @@ jobs:
           name: Qamera-DEV-ipa
           path: ios/out/Qamera-DEV.ipa
           retention-days: 30
+
+      # screenshoty obrazovek ze simulátoru (appka s -qshot <obrazovka> sama otevře danou obrazovku s testovacími fotkami)
+      - name: Screenshoty ze simulátoru
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          cd ios
+          mkdir -p shots
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for k,v in sorted(d.items()) if 'iOS' in k for x in v if x['name'].startswith('iPhone') and 'Pro' in x['name'] and 'Max' not in x['name']]; print(c[-1]['udid'] if c else '')")
+          echo "simulátor $UDID"; test -n "$UDID"
+          xcodebuild -project Qamera.xcodeproj -target Qamera -configuration Release -sdk iphonesimulator ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO             CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES build > sim.log 2>&1 || { grep -E "error:" sim.log | sort -u | head -20; exit 1; }
+          APP=build/Release-iphonesimulator/Qamera.app
+          BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" $APP/Info.plist)
+          xcrun simctl boot $UDID || true
+          xcrun simctl bootstatus $UDID -b
+          xcrun simctl status_bar $UDID override --time 9:41 --batteryLevel 100 --cellularBars 4 || true
+          xcrun simctl install $UDID $APP
+          xcrun simctl privacy $UDID grant all $BID || true
+          for s in camera film pop menu sun klip cadj long gallery editor scan myfilms about recipes; do
+            xcrun simctl launch --terminate-running-process $UDID $BID -qshot $s >/dev/null 2>&1 || echo "start $s selhal"
+            sleep 9
+            xcrun simctl io $UDID screenshot shots/$s.png >/dev/null 2>&1 || echo "screenshot $s selhal"
+          done
+          D=$(xcrun simctl get_app_container $UDID $BID data 2>/dev/null)
+          cp "$D/Documents/Ladeni/qamera-log.txt" shots/ 2>/dev/null || true
+          cp ~/Library/Logs/DiagnosticReports/Qamera* shots/ 2>/dev/null || true
+          ls -la shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Qamera-shots
+          path: ios/shots
+          retention-days: 7

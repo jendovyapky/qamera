@@ -66,6 +66,10 @@ final class AppController: UIViewController {
         super.viewDidAppear(animated)
         if introAsked { return }
         introAsked = true
+        if let n = SimShots.name { // simulátor v CI: bez intra rovnou obrazovka
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.napp?.simShot(n) }
+            return
+        }
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let low = (QStore.shared.get("lowmo") as? Bool) ?? false
         if UserDefaults.standard.string(forKey: "introBuild") != build {
