@@ -1228,7 +1228,7 @@ struct DemoView: View {
     }
     private var filmsPage: some View {
         VStack(spacing: 4) {
-            rulerFor(DemoModel.strP, label: "SÍLA FILMU · \(model.film)")
+            rulerFor(DemoModel.strP, label: model.film == "NONE" ? "BEZ FILMU" : "SÍLA FILMU · \(model.film)")
             filmStrip
         }
     }

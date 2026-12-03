@@ -11,6 +11,9 @@ enum AppNews {
             "<b>Dlouhá expozice z ruky</b> – gyroskop srovnává snímky, rozmazání třesem je menší.",
             "<b>Klip se vyvolá i na pozadí</b>, když z appky odejdeš.",
             "<b>Návrat po pádu</b> – appka otevře, kde jsi byl, úpravy v editoru se ukládají průběžně.",
+            "<b>Export z DNG ve velkém</b> – fotka s uloženým 48Mpx DNG se exportuje v plném rozlišení (až 8192 px).",
+            "<b>Zkratky a Akční tlačítko</b> – akce „Foťák Qamera“ otevře foťák s vybraným filmem a režimem, klidně rovnou vyfotí.",
+            "<b>Sdílení filmu</b> – vlastní film pošleš jako soubor .qfilm, otevřením se přidá do Qamery.",
             "Haptika po zaostření, „zrno“ se teď všude jmenuje grain.",
         ]),
     ]
