@@ -621,15 +621,18 @@ final class NativeApp {
         let ed = CamSheet.ordered((P["film"] as? String) ?? st.film, sheetIn()).map { f -> [String: Any] in
             ["code": f["code"] ?? "", "sub": f["sub"] ?? "", "c": f["c"] ?? [], "v2": (f["v2"] as? Bool) ?? ((FilmParams.num(f["v2"]) ?? 0) != 0), "gl": FilmParams.num(f["gl"]) ?? 0]
         }
-        let model = DemoModel(file: url, P: P, films: ed)
-        model.uni = { _, _, _, done in done(nil) }   // bez webu: hodnoty jen ze Swiftu
-        model.onSave = { pj in
+        let model: DemoModel = MainActor.assumeIsolated { DemoModel(file: url, P: P, films: ed) }
+        let onSave: (String) -> Void = { pj in
             guard let d = pj.data(using: .utf8), let nP = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], var rr = Self.rec(id) else { return }
             let before = (try? JSONSerialization.data(withJSONObject: rr["P"] ?? [:], options: [.sortedKeys])) ?? Data()
             let after = (try? JSONSerialization.data(withJSONObject: nP, options: [.sortedKeys])) ?? Data()
             guard before != after else { return }
             rr["P"] = nP; rr["dirty"] = true
             if !Self.putRec(id, rr) { Ladeni.log("editor bez webu: úpravy \(id) se nezapsaly") }
+        }
+        MainActor.assumeIsolated {
+            model.uni = { _, _, _, done in done(nil) }   // bez webu: hodnoty jen ze Swiftu
+            model.onSave = onSave
         }
         weak var wk: UIViewController?
         let hc = UIHostingController(rootView: DemoView(model: model) { [weak self] in wk?.dismiss(animated: true); self?.gal?.reloadSoon() })
