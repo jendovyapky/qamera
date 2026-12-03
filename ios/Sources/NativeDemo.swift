@@ -162,7 +162,7 @@ final class DemoModel: ObservableObject {
         DemoParam(id: "glow", label: "Glow", icon: "mist", min: 0, max: 1.5, step: 0.01, def: 0, film: true),
     ]
 
-    let films: [FilmItem]
+    @Published var films: [FilmItem]
     let file: URL
     let original: UIImage?
     let source: CIImage?
@@ -185,6 +185,7 @@ final class DemoModel: ObservableObject {
     @Published var thumbs: [String: UIImage] = [:]
     @Published var toast: String?
     @Published var toastUndo = false
+    @Published var toastAct: (label: String, fn: () -> Void)?
     @Published var exporting = false
     @Published var peek: String? { didSet { if peek != oldValue { render() } } }
     /// masky lokálních úprav (Vision předmět + odhad oblohy), počítají se na pozadí po otevření editoru
@@ -260,9 +261,54 @@ final class DemoModel: ObservableObject {
     func set(_ p: DemoParam, _ v: Double) { P[p.id] = v; render() }
     func reset(_ p: DemoParam) { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def }; render(); commit() }
     func changed(_ p: DemoParam) -> Bool { abs(value(p) - def(p)) > 1e-6 }
+    /// Uložit jako vlastní film (jako web saveFilmVariant): varianta `own:1, base` s chr / gl / fsoft / hal a násobky vm,
+    /// do QStore `scans` → ve výběru filmů i ve foťáku; fotka pak má nový film s výchozím nastavením
+    @discardableResult func saveAsFilm(_ nm0: String) -> String? {
+        let code0 = film
+        guard code0 != "NONE", let b = FilmParams.film(code0) else { return nil }
+        let t = nm0.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nm = t.isEmpty ? "vlastní" : String(t.prefix(14))
+        func n(_ k: String, _ d: Double) -> Double { FilmParams.num(P[k]) ?? d }
+        let vm0 = (b["vm"] as? [String: Any]) ?? [:]
+        func v(_ k: String) -> Double { FilmParams.num(vm0[k]) ?? 1 }
+        let ascii = nm.folding(options: .diacriticInsensitive, locale: nil).uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let tag = ascii.isEmpty ? "V" : String(ascii.prefix(3))
+        let root = String(((b["base"] as? String) ?? code0).prefix(5))
+        var code = root + "-" + tag, i = 2
+        while FilmParams.film(code) != nil { code = root + "-" + String(tag.prefix(2)) + String(i); i += 1 }
+        let scans0 = (QStore.shared.get("scans") as? [[String: Any]]) ?? []
+        let bm = CamSheet.meta[code0] ?? scans0.first { ($0["code"] as? String) == code0 } ?? [:]
+        var nf = b
+        for k in ["c", "chem"] { if let x = bm[k] { nf[k] = x } }
+        nf["fav"] = nil
+        nf["code"] = code; nf["own"] = 1
+        if let bb = b["base"] { nf["base"] = bb } else if b["scan"] == nil { nf["base"] = code0 } else { nf["base"] = nil }
+        let sub0 = ((bm["sub"] as? String) ?? (b["sub"] as? String) ?? "").components(separatedBy: " · ").first ?? ""
+        nf["sub"] = sub0 + " · " + nm
+        nf["desc"] = "Tvoje varianta filmu \(code0) (\(nm)). Podržením ji přejmenuješ nebo smažeš."
+        nf["chr"] = FilmParams.num(P["chr"]) ?? FilmParams.num(b["chr"]) ?? 0.6
+        nf["gl"] = FilmParams.num(P["glow"]) ?? FilmParams.num(b["gl"]) ?? 0.12
+        nf["fsoft"] = FilmParams.num(P["fsoft"]) ?? FilmParams.num(b["fsoft"]) ?? 0
+        nf["hal"] = n("hal", 1) * (FilmParams.num(b["hal"]) ?? 0.3)
+        nf["g"] = (P["gtype"] as? String) ?? (b["g"] as? String) ?? "classic"
+        nf["vm"] = ["str": Swift.min(1, Swift.max(0, n("str", 1))) * v("str"), "bloom": n("bloom", 0.15) / 0.15 * v("bloom"),
+                    "grain": n("grain", 0.5) / 0.5 * v("grain"), "gsize": n("gsize", 1) * v("gsize")]
+        FilmParams.addFilms([nf])
+        QStore.shared.set("scans", [nf] + scans0)
+        let cols = ((nf["c"] as? [String]) ?? []).map { Color(hex: $0) }
+        let v2 = (FilmParams.num(b["v2"]) ?? 0) != 0
+        films.insert(FilmItem(id: code, sub: (nf["sub"] as? String) ?? "", colors: cols, v2: v2, gl: (nf["gl"] as? Double) ?? 0.12), at: 0)
+        for k in ["chr", "fsoft", "glow", "gtype"] { P.removeValue(forKey: k) }
+        P["film"] = code; P["str"] = 1.0; P["hal"] = 1.0; P["bloom"] = 0.15; P["grain"] = 0.5; P["gsize"] = 1.0
+        render(); commit(); scheduleThumbs()
+        say("Film \(code) uložený – najdeš ho ve filmech i ve foťáku")
+        Ladeni.log("vlastní film \(code) z \(code0)")
+        return code
+    }
+
     func setFilm(_ c: String) {
         guard c != film else { tuneOpen = true; return }
-        P["film"] = c; render(); commit()
+        swapFilm(c); render(); commit()
     }
     /// recept na fotku (MyFilms.swift Recipes): ořez, Double, masky a hloubka fotky zůstanou, vratné přes Zpět
     func applyRecipe(_ r: [String: Any], _ name: String) {
@@ -618,6 +664,80 @@ final class DemoModel: ObservableObject {
         hist.append(last); if hist.count > 60 { hist.removeFirst() }
         fut = []; last = P
         scheduleThumbs(); refreshBefore()
+        learnFilm()
+    }
+
+    // MARK: tvoje výchozí (jako web factBase / filmBase / learnFilm / swapFilm)
+
+    static let frows: [(k: String, l: String, sc: Double)] = [("str", "Síla", 100), ("chr", "Charakter", 100), ("fsoft", "Měkkost", 100), ("nexp", "Exp. negativu", 10),
+                                                                ("hal", "Halation", 100), ("bloom", "Bloom", 100), ("glow", "Glow", 100), ("grain", "Grain", 100), ("gsize", "Velikost zrna", 100)]
+    static func factBase(_ code: String) -> [String: Double] {
+        let f = FilmParams.film(code) ?? FilmParams.film("P400") ?? [:]
+        return ["str": 1, "chr": FilmParams.num(f["chr"]) ?? 0.6, "fsoft": FilmParams.num(f["fsoft"]) ?? 0, "nexp": 0, "hal": 1, "bloom": 0.15,
+                "glow": FilmParams.num(f["gl"]) ?? 0.12, "grain": 0.5, "gsize": 1]
+    }
+    static func myDef(_ code: String) -> [String: Any] { ((QStore.shared.get("myDef") as? [String: Any])?[code] as? [String: Any]) ?? [:] }
+    static func filmBase(_ code: String) -> [String: Double] {
+        var b = factBase(code)
+        for (k, v) in myDef(code) { if let n = FilmParams.num(v) { b[k] = n } }
+        return b
+    }
+    /// po každém commitu: nastavení filmu posledních 8 fotek; ≥ 3 stejným směrem mimo výchozí → nabídka „tvoje výchozí“
+    private func learnFilm() {
+        let code = film
+        guard code != "NONE", !code.isEmpty else { return }
+        let F = Self.factBase(code), B = Self.filmBase(code)
+        var L = (QStore.shared.get("learn") as? [String: Any]) ?? [:]
+        var Lc = (L[code] as? [String: Any]) ?? [:]
+        var order = (Lc["_o"] as? [String]) ?? []
+        let pid = file.lastPathComponent
+        var row: [String: Double] = [:]
+        for r in Self.frows { row[r.k] = FilmParams.num(P[r.k]) ?? F[r.k] ?? 0 }
+        Lc[pid] = row
+        order.removeAll { $0 == pid }; order.append(pid)
+        while order.count > 8 { Lc[order.removeFirst()] = nil }
+        Lc["_o"] = order
+        L[code] = Lc
+        QStore.shared.set("learn", L)
+        let vals = order.compactMap { Lc[$0] as? [String: Any] }
+        guard vals.count >= 3 else { return }
+        var asked = (QStore.shared.get("learnAsked") as? [String: Any]) ?? [:]
+        for r in Self.frows where r.k != "str" {
+            let b = B[r.k] ?? 0
+            let xs = vals.map { FilmParams.num($0[r.k]) ?? b }.sorted()
+            let md = xs[xs.count / 2], th = r.k == "nexp" ? 0.3 : 0.12
+            let sg: (Double) -> Int = { $0 > 0 ? 1 : $0 < 0 ? -1 : 0 }
+            guard xs.allSatisfy({ sg($0 - b) == sg(md - b) && abs($0 - b) > th }), xs[xs.count - 1] - xs[0] <= abs(md - b) * 0.8 + th else { continue }
+            let v = (md * r.sc / 5).rounded() * 5 / r.sc, key = code + ":" + r.k
+            if let a = FilmParams.num(asked[key]), abs(a - v) < th { continue }
+            asked[key] = v
+            QStore.shared.set("learnAsked", asked)
+            let out = Self.fOut(r.k, (v * r.sc).rounded())
+            say("\(r.l) u \(code) pořád \(v < b ? "stahuješ" : "přidáváš") na \(out) – nastavit jako tvoje výchozí?", act: ("Nastavit", { [weak self] in
+                var md = (QStore.shared.get("myDef") as? [String: Any]) ?? [:]
+                var o = (md[code] as? [String: Any]) ?? [:]
+                o[r.k] = v; md[code] = o
+                QStore.shared.set("myDef", md)
+                self?.say("\(code): \(r.l) \(out) je teď tvoje výchozí")
+                Ladeni.log("tvoje výchozí \(code) \(r.k)=\(v)")
+            }))
+            return
+        }
+    }
+    static func fOut(_ k: String, _ v: Double) -> String {
+        if k == "nexp" { return (v > 0 ? "+" : v < 0 ? "−" : "") + String(format: "%.1f", abs(v / 10)) }
+        return String(Int(v))
+    }
+    /// změna filmu: nastavení filmu, na které uživatel nesáhl, přejde na výchozí nového filmu (+ tvoje výchozí)
+    private func swapFilm(_ code: String) {
+        let o = film, Fo = Self.factBase(o), Bo = Self.filmBase(o)
+        let lfB = Self.myDef(o)["lf"] as? String, lfP = P["lf"] as? String
+        let untouched = Self.frows.allSatisfy { abs((FilmParams.num(P[$0.k]) ?? Fo[$0.k] ?? 0) - (Bo[$0.k] ?? 0)) < 0.005 } && lfB == lfP
+        P["film"] = code
+        guard untouched else { return }
+        for k in ["chr", "fsoft", "glow", "nexp", "lf"] { P.removeValue(forKey: k) }
+        P["str"] = 1.0; P["hal"] = 1.0; P["bloom"] = 0.15; P["grain"] = 0.5; P["gsize"] = 1.0
+        for (k, v) in Self.myDef(code) { P[k] = v }
     }
     func undo() { guard let h = hist.popLast() else { say("Není co vracet"); return }; fut.append(P); P = h; last = h; render(); scheduleThumbs(); refreshBefore(); afterHist() }
     func redo() { guard let f = fut.popLast() else { return }; hist.append(P); P = f; last = f; render(); scheduleThumbs(); refreshBefore(); afterHist() }
@@ -636,11 +756,12 @@ final class DemoModel: ObservableObject {
         say("\(what): vráceno na původní", undo: true)
     }
     private var toastGen = 0
-    func say(_ t: String, undo: Bool = false) {
+    func say(_ t: String, undo: Bool = false, act: (label: String, fn: () -> Void)? = nil) {
         toastUndo = undo
+        toastAct = act
         toastGen += 1; let g = toastGen
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toast = t }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (undo ? 3.2 : 2.2)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (act != nil ? 5.5 : undo ? 3.2 : 2.2)) { [weak self] in
             guard let self, g == self.toastGen else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { self.toast = nil }
         }
@@ -1303,9 +1424,12 @@ struct DemoView: View {
 
     private func toastView(_ t: String) -> some View {
         HStack(spacing: 14) {
-            Text(t).font(QFont.text(13, .medium)).foregroundStyle(QC.fg)
+            Text(t).font(QFont.text(13, .medium)).foregroundStyle(QC.fg).lineLimit(3).multilineTextAlignment(.leading)
             if model.toastUndo {
                 Button("Zpět") { model.undo(); withAnimation { model.toast = nil } }.font(QFont.text(13, .semibold)).foregroundStyle(QC.amber)
+            }
+            if let a = model.toastAct {
+                Button(a.label) { withAnimation { model.toast = nil }; model.toastAct = nil; a.fn() }.font(QFont.text(13, .semibold)).foregroundStyle(QC.amber)
             }
         }
         .padding(.horizontal, 18).frame(height: 44)
@@ -1748,6 +1872,8 @@ struct GradeWheels: View {
 /// nastavení filmu (ťuknutí na vybraný film) – systémový list, na iOS 26 skleněný
 struct FilmTuneSheet: View {
     @ObservedObject var model: DemoModel
+    @State private var naming = false
+    @State private var name = "vlastní"
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -1755,7 +1881,25 @@ struct FilmTuneSheet: View {
                 Text(model.film).font(QFont.pixel(16)).foregroundStyle(QC.fg)
                 Text(model.filmItem?.sub ?? "").font(QFont.text(12)).foregroundStyle(QC.fg.opacity(0.45))
                 Spacer()
-                Button("Výchozí") { for p in DemoModel.tune { if p.film { model.P[p.id] = NSNull() } else { model.P[p.id] = p.def } }; model.render(); model.commit() }
+                if model.film != "NONE" {
+                    Button { name = "vlastní"; naming = true } label: { PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 32, height: 32) }
+                        .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+                        .accessibilityLabel("Uložit jako vlastní film")
+                }
+                Button("Výchozí") {
+                    let code = model.film, B = DemoModel.filmBase(code), F = DemoModel.factBase(code), md = DemoModel.myDef(code)
+                    let atMine = !md.isEmpty && DemoModel.frows.allSatisfy { abs((FilmParams.num(model.P[$0.k]) ?? F[$0.k] ?? 0) - (B[$0.k] ?? 0)) < 0.005 }
+                    for k in ["chr", "fsoft", "glow", "nexp", "lf"] { model.P.removeValue(forKey: k) }
+                    model.P["str"] = 1.0; model.P["hal"] = 1.0; model.P["bloom"] = 0.15; model.P["grain"] = 0.5; model.P["gsize"] = 1.0
+                    if !atMine { for (k, v) in md { model.P[k] = v } }
+                    model.render(); model.commit()
+                    if atMine {
+                        model.say("\(code): tovární nastavení", act: ("Zapomenout moje", {
+                            var all = (QStore.shared.get("myDef") as? [String: Any]) ?? [:]; all[code] = nil; QStore.shared.set("myDef", all)
+                            var L = (QStore.shared.get("learn") as? [String: Any]) ?? [:]; L[code] = nil; QStore.shared.set("learn", L)
+                        }))
+                    }
+                }
                     .font(QFont.text(13, .medium)).foregroundStyle(QC.amber).buttonStyle(.plain)
                     .padding(.horizontal, 14).frame(height: 32).qGlass(Capsule(), interactive: true)
             }.padding(.bottom, 4)
@@ -1767,6 +1911,11 @@ struct FilmTuneSheet: View {
         }
         .padding(.horizontal, 20).padding(.top, 20)
         .preferredColorScheme(.dark)
+        .alert("Uložit jako vlastní film · \(model.film)", isPresented: $naming) {
+            TextField("název, třeba jemná", text: $name)
+            Button("Uložit") { model.saveAsFilm(name) }
+            Button("Zrušit", role: .cancel) {}
+        }
     }
 }
 
