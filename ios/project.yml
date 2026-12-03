@@ -26,8 +26,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Qamera DEV
-        CFBundleShortVersionString: "0.8.84"
-        CFBundleVersion: "101"
+        CFBundleShortVersionString: "0.8.85"
+        CFBundleVersion: "102"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent

@@ -852,6 +852,7 @@ final class NativeApp {
         guard gal == nil, let ctl else { return }
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
+        model.native = true
         gal = model
         model.onEdit = { [weak self] id in self?.openEditor(id) }
         model.onWeb = { [weak self, weak model] s in if let model { self?.galJS(s, model) } }

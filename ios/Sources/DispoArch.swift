@@ -155,10 +155,10 @@ extension GalleryModel {
         guard !list.isEmpty else { say("Dnes zatím žádné fotky"); return }
         makeArch(Array(list.prefix(36)), title: "DNEŠEK", film: list[0].film.isEmpty ? "NONE" : list[0].film, marks: true)
     }
-    func startSelect() { withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { sel = [] }; say("Ťukáním vyber fotky na arch") }
+    func startSelect() { selMode = "arch"; withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { sel = [] }; say("Ťukáním vyber fotky na arch") }
     func toggleSel(_ id: Int) {
         guard var s = sel else { return }
-        if let i = s.firstIndex(of: id) { s.remove(at: i) } else if s.count < 36 { s.append(id) } else { say("Na arch se vejde 36 fotek"); return }
+        if let i = s.firstIndex(of: id) { s.remove(at: i) } else if s.count < 36 || selMode == "bulk" { s.append(id) } else { say("Na arch se vejde 36 fotek"); return }
         UISelectionFeedbackGenerator().selectionChanged(); sel = s
     }
     func selGo() {

@@ -19,6 +19,7 @@ struct GalItem: Identifiable {
     let arch: Bool
     let key: String
     var ar: CGFloat
+    var dng: URL? = nil
 }
 
 final class GalleryModel: ObservableObject {
@@ -27,7 +28,10 @@ final class GalleryModel: ObservableObject {
     @Published var thumbs: [Int: UIImage] = [:]
     private var tkey: [Int: String] = [:]       // pro jaké úpravy je náhled
     @Published var toast: String?
-    @Published var undoId: Int?
+    @Published var undoAct: (() -> Void)?   // VRÁTIT v toastu (smazání, DNG, originály klipů)
+    @Published var selMode = "arch"          // arch = výběr na arch, bulk = výběr víc fotek (export, vložit úpravy, smazat)
+    @Published var storageOpen = false
+    var native = false                       // appka bez webu: akce galerie zapisuje sama (kopírovat / vložit, DNG, výběr, úložiště)
     @Published var playing: URL?
     @Published var full: UIImage?
     // jednorázovka a arch (DispoArch.swift)
@@ -83,7 +87,7 @@ final class GalleryModel: ObservableObject {
             ar = CGFloat(o >= 5 ? h / w : w / h)
         }
         return GalItem(id: Int(idn), file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
-                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)))
+                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)), dng: Self.ref(r["dng"]))
     }
 
     func load() {
@@ -114,30 +118,47 @@ final class GalleryModel: ObservableObject {
     private var exportModel: DemoModel?
     /// Export fotky v appce: vyvolá ji FilmShader jako Export v editoru (masky, hloubka, ořez) a uloží rovnou do Fotek s klíčovými slovy
     @MainActor func export(_ it: GalItem) {
-        guard it.clip == nil, !it.arch, Self.nativeOk(it.P) else { onClose?("window.__qGalExport && __qGalExport(\(it.id))"); return }
+        let photoOk = it.clip == nil && !it.arch && Self.nativeOk(it.P)
+        guard photoOk || (native && (it.clip != nil || it.arch)) else { onClose?("window.__qGalExport && __qGalExport(\(it.id))"); return }
         guard !exporting else { return }
         exporting = true; say("Exportuju…", 30)
-        let m = DemoModel(file: it.file, P: it.P, films: []); exportModel = m
-        let film = (it.P["film"] as? String) ?? "", sub = films[film]?.sub ?? ""
         Task { @MainActor in
+            let ok = await self.exportOne(it)
+            self.exporting = false
+            if let ok { self.say(ok ? "Uloženo do Fotek" : "Uložení do Fotek se nepovedlo") }
+        }
+    }
+    /// jedna položka do Fotek: fotka přes FilmShader (jako Export v editoru), klip a arch jako soubor. nil = Fotky nepovolené
+    @MainActor func exportOne(_ it: GalItem) async -> Bool? {
+        var ok: Bool?
+        if it.clip != nil || it.arch {
+            ok = await Self.photosAdd(nil, file: it.clip ?? it.file, video: it.clip != nil)
+        } else {
+            guard Self.nativeOk(it.P) else { return false }
+            let m = DemoModel(file: it.file, P: it.P, films: []); exportModel = m
+            let film = (it.P["film"] as? String) ?? "", sub = films[film]?.sub ?? ""
             let d = await m.exportJPEG()
-            self.exportModel = nil
-            guard let d else { self.exporting = false; self.say("Export se nepovedl"); return }
+            exportModel = nil
+            guard let d else { return false }
             var kw = ["Qamera"]; if !film.isEmpty, film != "NONE" { kw.append(film); if !sub.isEmpty { kw.append(sub) } }
             let data = WebAppController.tagged(d, kw: kw)
+            ok = await Self.photosAdd(data, file: nil, video: false)
+            Ladeni.log("export z galerie \(it.id): \(ok == true ? "ok" : "chyba") \(data.count / 1000) kB")
+        }
+        if ok == nil { say("Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)", 3.5) }
+        if ok == true { UINotificationFeedbackGenerator().notificationOccurred(.success); onWeb?("window.__qGalExported && __qGalExported(\(it.id))") }
+        return ok
+    }
+    /// uložit do Fotek (data nebo soubor); nil = bez povolení
+    static func photosAdd(_ data: Data?, file: URL?, video: Bool) async -> Bool? {
+        await withCheckedContinuation { (k: CheckedContinuation<Bool?, Never>) in
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
-                guard st == .authorized || st == .limited else {
-                    DispatchQueue.main.async { self.exporting = false; self.say("Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)", 3.5) }
-                    return
-                }
-                PHPhotoLibrary.shared().performChanges({ PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil) }) { ok, _ in
-                    DispatchQueue.main.async {
-                        self.exporting = false
-                        if ok { UINotificationFeedbackGenerator().notificationOccurred(.success); self.onWeb?("window.__qGalExported && __qGalExported(\(it.id))") }
-                        self.say(ok ? "Uloženo do Fotek" : "Uložení do Fotek se nepovedlo")
-                        Ladeni.log("export z galerie \(it.id): \(ok ? "ok" : "chyba") \(data.count / 1000) kB")
-                    }
-                }
+                guard st == .authorized || st == .limited else { k.resume(returning: nil); return }
+                PHPhotoLibrary.shared().performChanges({
+                    let rq = PHAssetCreationRequest.forAsset()
+                    if let data { rq.addResource(with: .photo, data: data, options: nil) }
+                    else if let file { rq.addResource(with: video ? .video : .photo, fileURL: file, options: nil) }
+                }) { ok, _ in k.resume(returning: ok) }
             }
         }
     }
@@ -199,18 +220,26 @@ final class GalleryModel: ObservableObject {
         for d in [0.6, 1.8] { DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in withAnimation(.easeOut(duration: 0.25)) { self?.load() } } }
     }
 
-    func delete(_ it: GalItem) {
-        pending.insert(it.id)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { items.removeAll { $0.id == it.id } }
-        onWeb?("window.__qGalDel && __qGalDel(\(it.id))")
+    func delete(_ it: GalItem) { deleteMany([it.id]) }
+    func deleteMany(_ ids: [Int]) {
+        guard !ids.isEmpty else { return }
+        let set = Set(ids)
+        pending.formUnion(set)
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { items.removeAll { set.contains($0.id) } }
+        for id in ids { onWeb?("window.__qGalDel && __qGalDel(\(id))") }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        undoId = it.id; say("Fotka smazaná", 6.5)
+        say(ids.count == 1 ? "Fotka smazaná" : "Smazáno: " + GalleryView.count(ids.count), 6.5)
+        undoAct = { [weak self] in
+            guard let self else { return }
+            for id in ids { self.onWeb?("window.__qGalUndo && __qGalUndo(\(id))") }
+            self.pending.subtract(set)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self?.load() } }
+        }
     }
     func undo() {
-        guard let id = undoId else { return }
-        onWeb?("window.__qGalUndo && __qGalUndo(\(id))")
-        pending.remove(id); undoId = nil; toast = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self?.load() } }
+        guard let a = undoAct else { return }
+        undoAct = nil; toast = nil
+        a()
     }
     private var tg = 0
     func say(_ t: String, _ sec: Double = 2.2) {
@@ -218,11 +247,11 @@ final class GalleryModel: ObservableObject {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { toast = t }
         DispatchQueue.main.asyncAfter(deadline: .now() + sec) { [weak self] in
             guard let self, g == self.tg else { return }
-            withAnimation(.easeOut(duration: 0.3)) { self.toast = nil; self.undoId = nil }
+            withAnimation(.easeOut(duration: 0.3)) { self.toast = nil; self.undoAct = nil }
         }
     }
     func open(_ it: GalItem) {
-        if sel != nil { if !it.arch && it.clip == nil { toggleSel(it.id) }; return }
+        if sel != nil { if selMode == "bulk" || (!it.arch && it.clip == nil) { toggleSel(it.id) }; return }
         UISelectionFeedbackGenerator().selectionChanged()
         if let c = it.clip { playing = c; return }
         if it.arch { Task { @MainActor in let im = DemoModel.load(it.file, 2048); withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im } }; return }
@@ -269,10 +298,21 @@ struct GalleryView: View {
                         Text("ZRUŠIT").font(QFont.pixel(10)).foregroundStyle(QC.fg).padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     Text(Self.count(s.count)).font(QFont.mono(12)).foregroundStyle(QC.mute).contentTransition(.numericText()).frame(minWidth: 70)
-                    Button { model.selGo() } label: {
-                        Text("VYTVOŘIT ARCH").font(QFont.pixel(10)).foregroundStyle(.black).padding(.horizontal, 16).frame(height: 36)
-                            .background(QC.amber.opacity(s.isEmpty ? 0.35 : 1), in: Capsule())
-                    }.buttonStyle(.plain).disabled(s.isEmpty)
+                    if model.selMode == "bulk" {
+                        Menu {
+                            Button { model.bulkExport() } label: { Label("Export do Fotek", systemImage: "square.and.arrow.up") }
+                            if model.hasLook { Button { model.paste(s) } label: { Label("Vložit úpravy", systemImage: "doc.on.clipboard") } }
+                            Button(role: .destructive) { model.bulkDelete() } label: { Label("Smazat", systemImage: "trash") }
+                        } label: {
+                            Text("DALŠÍ").font(QFont.pixel(10)).foregroundStyle(.black).padding(.horizontal, 22).frame(height: 36)
+                                .background(QC.amber.opacity(s.isEmpty ? 0.35 : 1), in: Capsule())
+                        }.menuStyle(.button).buttonStyle(.plain).disabled(s.isEmpty)
+                    } else {
+                        Button { model.selGo() } label: {
+                            Text("VYTVOŘIT ARCH").font(QFont.pixel(10)).foregroundStyle(.black).padding(.horizontal, 16).frame(height: 36)
+                                .background(QC.amber.opacity(s.isEmpty ? 0.35 : 1), in: Capsule())
+                        }.buttonStyle(.plain).disabled(s.isEmpty)
+                    }
                 }
                 .padding(.horizontal, 6).frame(height: 48).qGlass(Capsule())
                 .padding(.bottom, 24).transition(.move(edge: .bottom).combined(with: .opacity)).zIndex(2)
@@ -280,7 +320,7 @@ struct GalleryView: View {
             if let t = model.toast, model.sel == nil {
                 HStack(spacing: 14) {
                     Text(t).font(QFont.text(14)).foregroundStyle(QC.fg)
-                    if model.undoId != nil {
+                    if model.undoAct != nil {
                         Button { model.undo() } label: { Text("VRÁTIT").font(QFont.pixel(10)).foregroundStyle(QC.amber) }.buttonStyle(.plain)
                     }
                 }
@@ -325,6 +365,10 @@ struct GalleryView: View {
         .allowsHitTesting(!closing)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: Binding(get: { model.playing.map { PlayURL(url: $0) } }, set: { model.playing = $0?.url })) { p in ClipPlayer(url: p.url) { model.playing = nil } }
+        .sheet(isPresented: $model.storageOpen) {
+            StorageView(model: model)
+                .presentationDetents([.medium, .large]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
+        }
         .sheet(isPresented: $dispoOpen) {
             DispoSheet(model: model) { dispoOpen = false }
                 .presentationDetents([.height(430)]).presentationBackground(.ultraThinMaterial).presentationCornerRadius(28)
@@ -382,6 +426,10 @@ struct GalleryView: View {
                     Button { model.archToday() } label: { Label("Dnešek · od půlnoci do teď", systemImage: "clock") }
                     Button { model.startSelect() } label: { Label("Vybrat fotky z galerie", systemImage: "checkmark.circle") }
                 } label: { Label("Arch", systemImage: "square.grid.3x3") }
+                if model.native {
+                    Button { model.startBulk(nil) } label: { Label("Vybrat víc fotek", systemImage: "checkmark.circle.badge.plus") }
+                    Button { model.storageOpen = true } label: { Label("Úložiště", systemImage: "internaldrive") }
+                }
             } label: {
                 PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
@@ -461,7 +509,7 @@ struct GalleryView: View {
                 PixelIcon("clip", px: 1.5, color: QC.fg).padding(7).background(Circle().fill(Color.black.opacity(0.45))).padding(8)
             }
             if let s = model.sel {
-                let i = s.firstIndex(of: it.id), ok = !it.arch && it.clip == nil
+                let i = s.firstIndex(of: it.id), ok = model.selMode == "bulk" || (!it.arch && it.clip == nil)
                 Color.black.opacity(i != nil ? 0 : ok ? 0.25 : 0.6)
                 VStack { HStack { Spacer()
                     ZStack {
@@ -485,6 +533,17 @@ struct GalleryView: View {
                 Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }
             }
             Button { model.export(it) } label: { Label("Export", systemImage: "square.and.arrow.up") }
+            if model.native {
+                if it.clip == nil && !it.arch {
+                    Button { model.copyLook(it) } label: { Label("Kopírovat úpravy", systemImage: "doc.on.doc") }
+                    if model.hasLook { Button { model.paste([it.id]) } label: { Label("Vložit úpravy", systemImage: "doc.on.clipboard") } }
+                }
+                if let d = it.dng {
+                    Button { model.saveDng(d) } label: { Label("Uložit DNG do Fotek", systemImage: "camera.aperture") }
+                    Button(role: .destructive) { model.dropDng([it.id]) } label: { Label("Smazat DNG (fotka zůstane)", systemImage: "trash.slash") }
+                }
+                Button { model.startBulk(it.id) } label: { Label("Vybrat víc fotek", systemImage: "checkmark.circle") }
+            }
             Button(role: .destructive) { model.delete(it) } label: { Label("Smazat", systemImage: "trash") }
         } }
     }
