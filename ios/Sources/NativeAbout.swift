@@ -83,14 +83,12 @@ struct AboutView: View {
     let replay: () -> Void
     let setLow: (Bool) -> Void
     @State private var low = (QStore.shared.get("lowmo") as? Bool) ?? false
-    @State private var webMode = UserDefaults.standard.string(forKey: "appMode") == "web"
-    @State private var modeSaid = false
     static var version: String {
         var w = ""
         if let u = Bundle.main.resourceURL?.appendingPathComponent("Web/ver.txt"), let t = try? String(contentsOf: u, encoding: .utf8),
            let r = t.range(of: "qamera-[0-9][^'\\s]*", options: .regularExpression) { w = String(t[r]).replacingOccurrences(of: "qamera-", with: "") }
         let dev = (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "").contains("DEV")
-        return [w.isEmpty ? nil : "WEB " + w, "APPKA " + WebAppController.iosVer, dev ? "DEV" : nil].compactMap { $0 }.joined(separator: " · ")
+        return [w.isEmpty ? nil : "WEB " + w, "APPKA " + AppController.iosVer, dev ? "DEV" : nil].compactMap { $0 }.joined(separator: " · ")
     }
     var body: some View {
         ZStack(alignment: .top) {
@@ -129,15 +127,6 @@ struct AboutView: View {
                             Spacer()
                             Toggle("", isOn: $low).labelsHidden().tint(QC.amber)
                                 .onChange(of: low) { _, v in QStore.shared.set("lowmo", v); setLow(v) }
-                        }
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Webová verze").foregroundStyle(QC.fg)
-                                Text(modeSaid ? "Projeví se po novém spuštění appky" : "Stará appka přes web (Double, Dlouhá, recepty…)").font(QFont.text(11)).foregroundStyle(modeSaid ? QC.amber : QC.mute)
-                            }
-                            Spacer()
-                            Toggle("", isOn: $webMode).labelsHidden().tint(QC.amber)
-                                .onChange(of: webMode) { _, v in UserDefaults.standard.set(v ? "web" : "native", forKey: "appMode"); modeSaid = true; Ladeni.log("režim appky: \(v ? "web" : "bez webu") (po restartu)") }
                         }
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {

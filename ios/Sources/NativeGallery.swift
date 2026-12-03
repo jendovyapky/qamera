@@ -151,7 +151,7 @@ final class GalleryModel: ObservableObject {
             }
             guard let d else { return false }
             var kw = ["Qamera"]; if !film.isEmpty, film != "NONE" { kw.append(film); if !sub.isEmpty { kw.append(sub) } }
-            let data = WebAppController.tagged(d, kw: kw)
+            let data = AppController.tagged(d, kw: kw)
             ok = await Self.photosAdd(data, file: nil, video: false)
             Ladeni.log("export z galerie \(it.id): \(ok == true ? "ok" : "chyba") \(data.count / 1000) kB")
         }

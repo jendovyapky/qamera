@@ -6,7 +6,7 @@ struct QameraApp: App {
     var body: some Scene {
         // Celá webová Qamera z balíčku appky; nativní CameraScreen (0.1) zůstává na napojení foťáku
         WindowGroup {
-            WebAppView()
+            AppView()
                 .ignoresSafeArea()
                 .preferredColorScheme(.dark)
         }

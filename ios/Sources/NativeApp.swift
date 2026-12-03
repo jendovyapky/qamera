@@ -7,13 +7,13 @@ import UIKit
 /* Appka bez webu (0.18.126): foťák, galerie a editor jedou jen nativně, WKWebView se vůbec nevytvoří.
    NativeApp drží stav foťáku (CoreSt – ukládá se do QStore), počítá rozložení obrazovky (stejné obdélníky jako dřív web),
    pouští kameru appky (CameraEngine) s hledáčkem v Metalu (MetalViewfinder + CamBrain), fotí přes NativeShot,
-   natáčí klip stejnou cestou jako dřív most (WebAppController.handle s clipSink) a ukládá rovnou do galerie appky.
+   natáčí klip stejnou cestou jako dřív most (AppController.handle s clipSink) a ukládá rovnou do galerie appky.
    Nativní ovládání (NcModel / NcView) dostává stav ve stejném tvaru jako dřív z webu (apply {s}), akce jdou sem (nc.native).
    Dlouhá expozice (FrameStack – snímky sečtené v Metalu na lineárním světle), Half a Double (dvě fotky z logu → Compose) taky v appce.
    Jednorázovka: snímky jdou do zamčené role (pole roll), po ukončení je role v galerii a vyvolá ji DispoArch.
    Zatím bez: recepty, Film scan (ve webové verzi – přepínač v O appce). */
 final class NativeApp {
-    private weak var ctl: WebAppController?
+    private weak var ctl: AppController?
     private let nc: NcModel
     private let mvf: MetalViewfinder
     private let touch: NativeTouch
@@ -58,7 +58,7 @@ final class NativeApp {
     struct Lay { var top = CGRect.zero, strip = CGRect.zero, modes = CGRect.zero, bot = CGRect.zero, vf = CGRect.zero, zr = CGRect.zero, er = CGRect.zero, cmp = false }
     static let isoStops = ["100", "200", "400", "800", "1600", "3200"]
 
-    init(ctl: WebAppController, nc: NcModel, mvf: MetalViewfinder, touch: NativeTouch) {
+    init(ctl: AppController, nc: NcModel, mvf: MetalViewfinder, touch: NativeTouch) {
         self.ctl = ctl; self.nc = nc; self.mvf = mvf; self.touch = touch
         QFont.register()
         let lj = (try? JSONSerialization.jsonObject(with: Data(RawCapture.lensJSON().utf8))) as? [String: Any] ?? [:]

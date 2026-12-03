@@ -27,13 +27,11 @@ jobs:
           swiftc -O ios/Sources/FilmParams.swift ios/Sources/FilmData.swift ios/Sources/CamParams.swift ios/Sources/CamSheet.swift ios/Sources/CamCore.swift ios/Sources/ClipParams.swift ios/Sources/CamPop.swift ios/Sources/SunCalc.swift ios/Sources/QStore.swift ios/Sources/ColorSearch.swift ios/Tests/main.swift -o /tmp/unitest
           /tmp/unitest ios/Tests/unicases.json . ios/Tests/camcases.json ios/Tests/sheetcases.json ios/Tests/corecases.json ios/Tests/clipcases.json ios/Tests/popcases.json ios/Tests/suncases.json ios/Tests/colcases.json
 
-      - name: Webová Qamera do balíčku appky
+      - name: LUT filmů do balíčku appky
         run: |
-          mkdir -p ios/Web/docs
-          cp -R index.html manifest.webmanifest LICENSE luts icons vendor ios/Web/
-          cp -R docs/preview ios/Web/docs/
-          grep -o "qamera-[0-9][0-9.]*" sw.js | head -1 > ios/Web/ver.txt # verze webu pro O appce (sw.js do balíčku nepatří)
-          python3 tools/offline.py ios/Web
+          mkdir -p ios/Web
+          cp -R LICENSE luts ios/Web/ # appka bez webu: z webu jen LUT filmů (+ licence CC BY-SA v luts/)
+          grep -o "qamera-[0-9][0-9.]*" sw.js | head -1 > ios/Web/ver.txt # verze pro O appce
           du -sh ios/Web
 
       - name: Fonty pro nativní obrazovky (TTF)

@@ -10,7 +10,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources
-      # Webová Qamera (index.html, docs/preview, luts, icons, vendor) – do ios/Web ji nakopíruje workflow
+      # LUT filmů (luts/ + licence) a ver.txt – do ios/Web je nakopíruje workflow (appka je bez webu)
       - path: Web
         type: folder
         buildPhase: resources
@@ -26,8 +26,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: Qamera DEV
-        CFBundleShortVersionString: "0.8.89"
-        CFBundleVersion: "106"
+        CFBundleShortVersionString: "0.8.90"
+        CFBundleVersion: "107"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent
