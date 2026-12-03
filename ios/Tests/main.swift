@@ -177,7 +177,9 @@ if args.count > 9, let cd = FileManager.default.contents(atPath: args[9]), let c
     for (i, d) in imgs.enumerated() {
         let g = ColorSearch.ci(d.map { UInt8(t($0)) }); got.append(g); coLN += 1
         let e = cis[i], eh = (e["hb"] as? [Any] ?? []).map(t), es = (e["sb"] as? [Any] ?? []).map(t), en = (e["nb"] as? [Any] ?? []).map(t)
-        let ok = (0..<36).allSatisfy { abs(Double(g.hb[$0]) - eh[$0]) < 1e-9 && abs(Double(g.sb[$0]) - es[$0]) < 1e-9 } && (0..<3).allSatisfy { abs(g.nb[$0] - en[$0]) < 1e-9 }
+        var ok = eh.count == 36 && es.count == 36 && en.count == 3
+        if ok { for k in 0..<36 { let a1: Double = abs(Double(g.hb[k]) - eh[k]), a2: Double = abs(Double(g.sb[k]) - es[k]); if a1 > 1e-9 || a2 > 1e-9 { ok = false } } }
+        if ok { for k in 0..<3 { let a3: Double = abs(g.nb[k] - en[k]); if a3 > 1e-9 { ok = false } } }
         if !ok { coLBad += 1; print("✗ Barva otisk #\(i)") }
     }
     for (i, m) in (cc["mt"] as? [[String: Any]] ?? []).enumerated() {
