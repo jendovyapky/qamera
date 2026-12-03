@@ -68,8 +68,13 @@ enum ColorSearch {
     static func name(_ C: QColor) -> String { if let n = C.n { return ["černá", "šedá", "bílá"][n] }; return names.first { C.h < $0.0 }?.1 ?? "červená" }
     /// barva tečky (jako webové colCss: HSL)
     static func rgb(_ C: QColor) -> (Double, Double, Double) {
-        if let n = C.n { return [(0x12, 0x11, 0x10), (0x8a, 0x84, 0x7c), (0xf4, 0xef, 0xe6)].map { (Double($0.0) / 255, Double($0.1) / 255, Double($0.2) / 255) }[n] }
-        return hsl(C.h, (40 + (C.s * 55).rounded()) / 100, (62 - (C.s * 12).rounded()) / 100)
+        if let n = C.n {
+            let t: [[Double]] = [[0x12, 0x11, 0x10], [0x8a, 0x84, 0x7c], [0xf4, 0xef, 0xe6]]
+            let c = t[max(0, min(2, n))]
+            return (c[0] / 255, c[1] / 255, c[2] / 255)
+        }
+        let sat: Double = (40 + (C.s * 55).rounded()) / 100, lig: Double = (62 - (C.s * 12).rounded()) / 100
+        return hsl(C.h, sat, lig)
     }
     static func hsl(_ h: Double, _ s: Double, _ l: Double) -> (Double, Double, Double) {
         let a = s * min(l, 1 - l)
