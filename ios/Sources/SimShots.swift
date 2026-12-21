@@ -1,5 +1,6 @@
 import UIKit
 import UniformTypeIdentifiers
+import AVFoundation
 
 /* Screenshoty ze simulátoru v CI: appka spuštěná s „-qshot <obrazovka>“ (UserDefaults z argumentů) přeskočí intro,
    naplní galerii syntetickými fotkami (jen když je prázdná – v simulátoru vždy) a otevře danou obrazovku.
@@ -26,6 +27,43 @@ enum SimShots {
             if let d = try? JSONSerialization.data(withJSONObject: rec) { _ = GalleryStore.putRecord(id, data: d) }
         }
         Ladeni.log("simulátor: galerie naplněná testovacími fotkami")
+    }
+    /// testovací klip 2 s (24 fps, číslo snímku přes obraz) – originál = běžné video; orphan = jen originál bez klipu v galerii
+    static func seedClip(orphan: Bool = false) {
+        let src = orphan ? "SIM-ORPHAN" : "SIM-CLIP"
+        guard !FileManager.default.fileExists(atPath: ClipStore.url(src).path) else { return }
+        try? FileManager.default.createDirectory(at: ClipStore.dir, withIntermediateDirectories: true)
+        let u = ClipStore.url(src), W = 720, H = 1280
+        guard let j = scene(W, H, 3), let bg = UIImage(data: j), let w = try? AVAssetWriter(outputURL: u, fileType: .mov) else { return }
+        let i = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: W, AVVideoHeightKey: H])
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H])
+        w.add(i); w.startWriting(); w.startSession(atSourceTime: .zero)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        for k in 0..<48 {
+            var pb: CVPixelBuffer?
+            guard let pool = ad.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let pb else { break }
+            let im = UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: fmt).image { _ in
+                bg.draw(in: CGRect(x: 0, y: 0, width: W, height: H))
+                ("\(k)" as NSString).draw(at: CGPoint(x: 60, y: 90), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 220), .foregroundColor: UIColor.white])
+            }
+            CVPixelBufferLockBaseAddress(pb, [])
+            if let c = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: W, height: H, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue), let cg = im.cgImage { c.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H)) }
+            CVPixelBufferUnlockBaseAddress(pb, [])
+            while !i.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
+            ad.append(pb, withPresentationTime: CMTime(value: CMTimeValue(k), timescale: 24))
+        }
+        i.markAsFinished()
+        let sem = DispatchSemaphore(value: 0); w.finishWriting { sem.signal() }; sem.wait()
+        if orphan { try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: u.path); return }
+        let rid = Int64(Date().timeIntervalSince1970 * 1000) * 10 + 9, id = String(rid), cn = "\(id)-clip-sim.mp4", bn = "\(id)-blob-sim.jpg"
+        guard let cu = GalleryStore.file(cn), (try? FileManager.default.copyItem(at: u, to: cu)) != nil, let bs = GalleryStore.putData(bn, j) else { return }
+        var P = FilmParams.db.def; var cp = P; cp["film"] = nil
+        P["film"] = "NONE"; P["cf"] = "P400"; P["clog"] = false; P["cp"] = cp; P["crot"] = 0
+        let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "klip", "tags": ["klip", "video", "import"], "date": NSNumber(value: rid / 10), "P": P,
+                                  "blob": ["__n": bn, "t": "image/jpeg", "n": bs], "clip": ["__n": cn, "t": "video/mp4", "n": 1], "csrc": src, "cframe": NSNull(),
+                                  "depth": NSNull(), "hl": NSNull(), "raw": NSNull(), "dng": NSNull(), "dngx": NSNull(), "dirty": false]
+        if let d = try? JSONSerialization.data(withJSONObject: rec) { _ = GalleryStore.putRecord(id, data: d) }
     }
     static func sampleJPEG() -> Data? { scene(1200, 900, 7) }
 

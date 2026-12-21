@@ -36,10 +36,10 @@ extension GalleryModel {
         Ladeni.log("galerie: vložené úpravy do \(n) fotek")
     }
 
-    func saveDng(_ u: URL) {
+    func saveDng(_ u: URL, _ date: Date) {
         say("Ukládám DNG…", 20)
         Task { @MainActor in
-            let ok = await Self.photosAdd(nil, file: u, video: false)
+            let ok = await Self.photosAdd(nil, file: u, video: false, date: date)
             self.say(ok == nil ? "Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)" : ok == true ? "DNG uložené do Fotek" : "DNG se nepovedlo uložit", 3)
         }
     }
@@ -120,6 +120,7 @@ extension GalleryModel {
 struct StorageView: View {
     @ObservedObject var model: GalleryModel
     @State private var info: Info?
+    @State private var pendN = 0
     struct Info {
         var photos = 0, clips = 0, orig = 0, dng = 0, ladeni = 0, tmp = 0, free = 0
         var origOld: [Int: String] = [:], origOldN = 0
@@ -127,9 +128,11 @@ struct StorageView: View {
         var dngAll: [Int] = []
         var origAll = 0
     }
-    var body: some View {
+    var body: some View { ScrollView(showsIndicators: false) { content } }
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("ÚLOŽIŠTĚ").font(QFont.pixel(12)).foregroundStyle(QC.fg).padding(.top, 22)
+            PendRows(model: model) { pendN += 1; refresh(after: 0.3) }.id(pendN)
             if let i = info {
                 VStack(spacing: 8) {
                     row("Fotky a mapy", i.photos)
@@ -153,7 +156,7 @@ struct StorageView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 22).padding(.bottom, 24)
         .onAppear { refresh(after: 0) }
     }
     static func sz(_ n: Int) -> String {

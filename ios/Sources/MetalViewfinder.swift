@@ -88,11 +88,14 @@ final class MetalViewfinder: UIView {
     // MARK: snímky (fronta kamery)
 
     /// src = snímek z kamery appky (kódy Apple Logu, na výšku); vrací hned, kreslí se na vlastní frontě (když nestíhá, snímek vypadne)
+    private var skip = false
     private var bw: Float = 0 // EV kamery, se kterým web spočítal uExp
     func frame(_ src: CIImage, log: Bool, peak: Float = 0, eb: Float = 0) {
         guard log, let fs else { return }
         lock.lock()
         guard on, hasUni, !busy, px.width > 2 else { lock.unlock(); return }
+        let heat = PhoneState.heat
+        if heat >= 2 { skip.toggle(); if skip { lock.unlock(); return } }   // kriticky horký telefon: každý druhý snímek hledáčku
         busy = true
         let mir = mirror, z = zoom, adj = max(-6, min(6, bw - eb))
         lock.unlock()
@@ -102,7 +105,7 @@ final class MetalViewfinder: UIView {
             var fail: String?
             let exc = QCatch.run {
                 guard let drawable = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: peak > 0 ? 2160 : 1280, out: drawable.texture, cb: cb, expAdj: adj) }
+                do { try fs.encode(src, log: true, mirror: mir, zoom: z, time: Float(tS - self.t0), peak: peak, maxSide: heat > 0 ? (peak > 0 ? 1280 : 900) : (peak > 0 ? 2160 : 1280), out: drawable.texture, cb: cb, expAdj: adj) }
                 catch { fail = error.localizedDescription; return }
                 cb.present(drawable)
                 cb.commit()

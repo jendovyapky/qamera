@@ -35,6 +35,9 @@ final class GalleryModel: ObservableObject {
     @Published var clipFilmFor: GalItem?
     var pickOnOpen = false                   // „Změnit film“ z nabídky → prohlížeč klipu rovnou s výběrem filmu
     var onClipFilm: ((Int, String, [String: Double]) -> Void)? // změna filmu u klipu (NativeApp vyvolá znovu z originálu)
+    var pendList: (() -> [ClipPend.Item])?   // nevyvolané záběry (Úložiště)
+    var onPend: ((String, String) -> Void)?
+    var frameOnOpen = false                  // „Fotka z klipu“ z nabídky → prohlížeč rovnou s výběrem snímku
     var filmOrder: [String] = []
     var native = false                       // appka bez webu: akce galerie zapisuje sama (kopírovat / vložit, DNG, výběr, úložiště)
     @Published var playing: URL?
@@ -141,7 +144,7 @@ final class GalleryModel: ObservableObject {
     @MainActor func exportOne(_ it: GalItem) async -> Bool? {
         var ok: Bool?
         if it.clip != nil || it.arch {
-            ok = await Self.photosAdd(nil, file: it.clip ?? it.file, video: it.clip != nil)
+            ok = await Self.photosAdd(nil, file: it.clip ?? it.file, video: it.clip != nil, date: it.date)
         } else {
             guard Self.nativeOk(it.P) else { return false }
             let film = (it.P["film"] as? String) ?? "", sub = films[film]?.sub ?? ""
@@ -154,8 +157,8 @@ final class GalleryModel: ObservableObject {
             }
             guard let d else { return false }
             var kw = ["Qamera"]; if !film.isEmpty, film != "NONE" { kw.append(film); if !sub.isEmpty { kw.append(sub) } }
-            let data = AppController.tagged(d, kw: kw)
-            ok = await Self.photosAdd(data, file: nil, video: false)
+            let data = AppController.tagged(d, kw: kw, date: it.date)
+            ok = await Self.photosAdd(data, file: nil, video: false, date: it.date)
             Ladeni.log("export z galerie \(it.id): \(ok == true ? "ok" : "chyba") \(data.count / 1000) kB")
         }
         if ok == nil { say("Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)", 3.5) }
@@ -163,12 +166,13 @@ final class GalleryModel: ObservableObject {
         return ok
     }
     /// uložit do Fotek (data nebo soubor); nil = bez povolení
-    static func photosAdd(_ data: Data?, file: URL?, video: Bool) async -> Bool? {
+    static func photosAdd(_ data: Data?, file: URL?, video: Bool, date: Date? = nil) async -> Bool? {
         await withCheckedContinuation { (k: CheckedContinuation<Bool?, Never>) in
             PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
                 guard st == .authorized || st == .limited else { k.resume(returning: nil); return }
                 PHPhotoLibrary.shared().performChanges({
                     let rq = PHAssetCreationRequest.forAsset()
+                    if let date, date.timeIntervalSince1970 > 1 { rq.creationDate = date }   // datum focení, ne exportu
                     if let data { rq.addResource(with: .photo, data: data, options: nil) }
                     else if let file { rq.addResource(with: video ? .video : .photo, fileURL: file, options: nil) }
                 }) { ok, _ in k.resume(returning: ok) }
@@ -596,6 +600,7 @@ struct GalleryView: View {
             Button { model.export(it) } label: { Label("Export", systemImage: "square.and.arrow.up") }
             if model.native, it.clip != nil, it.csrc {
                 Button { model.pickOnOpen = true; model.playing = it.clip } label: { Label("Změnit film", systemImage: "film") }
+                Button { model.frameOnOpen = true; model.playing = it.clip } label: { Label("Fotka z klipu", systemImage: "photo.on.rectangle") }
             }
             if model.native, it.dng != nil, it.clip == nil {
                 Button { model.dngAbc(it) } label: { Label("Pokus A / B / C z DNG", systemImage: "flask") }
@@ -606,7 +611,7 @@ struct GalleryView: View {
                     if model.hasLook { Button { model.paste([it.id]) } label: { Label("Vložit úpravy", systemImage: "doc.on.clipboard") } }
                 }
                 if let d = it.dng {
-                    Button { model.saveDng(d) } label: { Label("Uložit DNG do Fotek", systemImage: "camera.aperture") }
+                    Button { model.saveDng(d, it.date) } label: { Label("Uložit DNG do Fotek", systemImage: "camera.aperture") }
                     Button(role: .destructive) { model.dropDng([it.id]) } label: { Label("Smazat DNG (fotka zůstane)", systemImage: "trash.slash") }
                 }
                 Button { model.startBulk(it.id) } label: { Label("Vybrat víc fotek", systemImage: "checkmark.circle") }

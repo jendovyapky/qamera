@@ -227,7 +227,7 @@ enum CaptureSave {
             let pvName = UUID().uuidString + "-p.jpg"
             try pvData.write(to: RawCapture.dir.appendingPathComponent(pvName))
             var rec: [String: Any] = ["id": NSNumber(value: rid), "kind": (sv["kind"] as? String) ?? "live", "tags": (sv["tags"] as? [String]) ?? ["kamera", "raw"],
-                                      "date": NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000)), "P": (sv["P"] as? [String: Any]) ?? [:],
+                                      "date": (sv["date"] as? NSNumber) ?? NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000)), "P": (sv["P"] as? [String: Any]) ?? [:],
                                       "blob": ["__n": bn, "t": heic ? "image/heic" : "image/jpeg", "n": main.count],
                                       "depth": NSNull(), "hl": NSNull(), "raw": r.label, "clip": NSNull(), "csrc": NSNull(), "cframe": NSNull(),
                                       "dng": NSNull(), "dngx": NSNull(), "dirty": false]

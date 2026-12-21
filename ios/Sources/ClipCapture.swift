@@ -16,6 +16,7 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
 
     struct Opts {
         var seconds = 5.0
+        var note: [String: Any] = [:]   // recept klipu k originálu (ClipPend)
         var zoom = 1.0, ultra = false, tele = false
         var film = "NONE", str = 1.0, grain = 0.5, hal = 0.5, vig = 0.0, apl = 0.5
         // z foťáku: korekce expozice (EV), kontrast a sytost (push / pull), počet zrn na delší stranu políčka – stejné hodnoty, jaké má hledáček
@@ -124,6 +125,7 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 let mp4 = RawCapture.dir.appendingPathComponent(id + ".mp4"), jpg = RawCapture.dir.appendingPathComponent(id + ".jpg")
                 let sj = RawCapture.dir.appendingPathComponent(id + "-s.jpg")
                 let kid = ClipStore.keep(url), su = kid.map { ClipStore.url($0) } ?? url
+                if let kid { ClipPend.note(kid, o.note, log: log) }
                 do {
                     try ClipDevelop.process(src: su, dst: mp4, thumb: jpg, log: log, film: o.film, rot: o.rot, str: o.str, grain: o.grain, hal: o.hal, vig: o.vig, apl: o.apl, ev: o.ev, con: o.con, sat: o.sat, gn: o.gn, bloom: o.bloom, glow: o.glow, srcThumb: sj, webLut: o.lut, shader: o.shader, progress: progress)
                 } catch {
@@ -165,18 +167,7 @@ enum ClipStore {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         do { try FileManager.default.moveItem(at: tmp, to: url(id)); return id } catch { Ladeni.log("originál klipu se neuložil: \(error.localizedDescription)"); return nil }
     }
-    static func remove(_ id: String) { try? FileManager.default.removeItem(at: url(id)) }
-    // úklid osiřelých originálů: smaže jen soubory, které web nezná A jsou starší než 2 dny (kdyby web seznam poslal špatně, nic čerstvého nezmizí)
-    static func sweep(keep ids: [String]) {
-        let fm = FileManager.default, known = Set(ids.map { url($0).lastPathComponent }), old = Date().addingTimeInterval(-2 * 86400)
-        guard let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        var n = 0
-        for u in all where !known.contains(u.lastPathComponent) {
-            let d = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-            if d < old { try? fm.removeItem(at: u); n += 1 }
-        }
-        Ladeni.log("klipy: \(all.count) originálů, galerie zná \(ids.count), smazáno osiřelých \(n)")
-    }
+    static func remove(_ id: String) { try? FileManager.default.removeItem(at: url(id)); ClipPend.clear(id) }
 }
 
 // Film na klip: Apple Log (Rec.2020) → lineární světlo → log vstup filmu v2 (t = (log2(x/0,18)+8)/14) → LUT filmu.

@@ -100,6 +100,10 @@ final class NativeApp {
             self.ctlLists(); self.nc.sheetSwift()
         }
         loadThumb()
+        ClipPend.mark(); findOrphans()
+        PhoneState.refresh(); PhoneState.readHeat()
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.heatChanged() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in PhoneState.refresh() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.runPend() }
         // návrat po pádu: appka spadla na popředí (nc.alive zůstal true) → otevřít, kde uživatel byl
         let crashed = (store.get("nc.alive") as? Bool) ?? false
@@ -108,6 +112,81 @@ final class NativeApp {
             Ladeni.log("návrat po pádu: \(rs)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.resume(rs) }
         }
+    }
+    private func heatChanged() {
+        let was = PhoneState.heat
+        PhoneState.readHeat()
+        guard PhoneState.heat != was else { return }
+        Ladeni.log("teplota telefonu: stupeň \(was) → \(PhoneState.heat)")
+        if PhoneState.heat == 2, screen == "camera" { toast("Telefon je hodně horký, hledáček zpomalím") }
+    }
+    /// záběry z minula, ze kterých není klip (appka spadla při vyvolání) → do fronty; bez receptu čekají v Úložišti
+    private func findOrphans() {
+        let queued = Set(((store.get("nc.clipPend") as? [[String: Any]]) ?? []).compactMap { $0["src"] as? String })
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var add: [[String: Any]] = []
+            for s in ClipPend.orphans(queued: queued) {
+                if var e = ClipPend.readNote(s), e["np"] != nil, var sv = e["save"] as? [String: Any] {
+                    if sv["date"] == nil, let d = (try? FileManager.default.attributesOfItem(atPath: ClipStore.url(s).path))?[.creationDate] as? Date { sv["date"] = NSNumber(value: Int64(d.timeIntervalSince1970 * 1000)) }
+                    e["save"] = sv; e["src"] = s; e["n"] = 0; add.append(e)
+                }
+                else { add.append(["src": s, "log": ClipPend.isLog(s), "n": ClipPend.maxTries]) }
+            }
+            guard !add.isEmpty else { return }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let a = (self.store.get("nc.clipPend") as? [[String: Any]]) ?? []
+                self.store.set("nc.clipPend", a + add)
+                Ladeni.log("nevyvolané záběry z minula: \(add.count)")
+                if add.contains(where: { (FilmParams.num($0["n"]) ?? 0) >= Double(ClipPend.maxTries) }) { self.tell("Našel jsem natočený záběr bez klipu – je v galerii: + → Úložiště", 4) }
+            }
+        }
+    }
+    private func tell(_ t: String, _ s: Double = 3) { if let g = gal { g.say(t, s) } else { toast(t) } }
+    /// Úložiště → nevyvolaný záběr: vyvolat znovu / originál do Fotek / smazat
+    private func pendAct(_ src: String, _ op: String) {
+        if pendIds.values.contains(src) { tell("Tenhle záběr se právě vyvolává"); return }
+        switch op {
+        case "dev":
+            if pendBusy || developing || !reIds.isEmpty { tell("Ještě se vyvolává jiný klip"); return }
+            var a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+            guard let i = a.firstIndex(where: { ($0["src"] as? String) == src }) else { return }
+            var e = a.remove(at: i)
+            e["n"] = 0
+            if e["np"] == nil || e["save"] == nil { for (k, v) in defaultRecipe(src, log: (e["log"] as? Bool) ?? true) { e[k] = v } }
+            a.insert(e, at: 0)
+            store.set("nc.clipPend", a)
+            tell("Vyvolávám záběr…", 60)
+            runPend()
+        case "save":
+            tell("Ukládám záběr do Fotek…", 60)
+            Task { @MainActor in
+                let u = ClipStore.url(src)
+                let d = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.creationDate] as? Date
+                let ok = await GalleryModel.photosAdd(nil, file: u, video: true, date: d)
+                self.tell(ok == nil ? "Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)" : ok == true ? "Záběr je ve Fotkách" : "Uložení do Fotek se nepovedlo")
+            }
+        case "del":
+            dropPend(src); ClipStore.remove(src); PhoneState.refresh()
+            Ladeni.log("nevyvolaný záběr \(src.prefix(8)) smazaný")
+            tell("Záběr smazaný")
+        default: break
+        }
+    }
+    /// záběr bez receptu → film vybraný ve foťáku
+    private func defaultRecipe(_ src: String, log: Bool) -> [String: Any] {
+        var P = FilmParams.db.def
+        for (k, v) in (store.get("myDef") as? [String: [String: Any]])?[st.film] ?? [:] { P[k] = v }
+        P["film"] = st.film
+        let iso = CamParams.filmIso(st.film)
+        var cp = P; cp["film"] = nil
+        var N = FilmParams.db.def
+        let over: [String: Any] = ["film": "NONE", "str": 0, "grain": 0, "hal": 0, "bloom": 0, "glow": 0, "vig": 0, "cf": st.film, "clog": log, "crot": 0, "ciso": iso, "cp": cp]
+        for (k, v) in over { N[k] = v }
+        clipN += 1
+        var save: [String: Any] = ["rid": NSNumber(value: Int64(Date().timeIntervalSince1970 * 1000) * 10 + Int64(clipN % 10)), "P": N, "tags": log ? ["klip", "video"] : ["klip", "video", "import"]]
+        if let d = (try? FileManager.default.attributesOfItem(atPath: ClipStore.url(src).path))?[.creationDate] as? Date { save["date"] = NSNumber(value: Int64(d.timeIntervalSince1970 * 1000)) }
+        return ["sec": 60.0, "rot": 0, "np": ["P": P, "iso": iso, "apl": log ? 0.0 : 0.5, "uni": log] as [String: Any], "save": save]
     }
     private func resume(_ rs: [String: Any]) {
         guard gal == nil else { return }
@@ -248,6 +327,19 @@ final class NativeApp {
             openGallery()
             let ids = ((try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] ?? []).compactMap { FilmParams.num($0["id"]).map { Int($0) } }.sorted()
             if let id = ids.last { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.openEditor(id) } }
+        case "clipview", "clipframe":
+            SimShots.seedClip(); openGallery()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { if let g = self.gal { g.frameOnOpen = n == "clipframe"; g.playing = g.items.first { $0.clip != nil }?.clip } }
+        case "clipphoto":
+            SimShots.seedClip(); openGallery()
+            let cid = gal?.items.first { $0.clip != nil }?.id ?? 0
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { try ClipFrame.photo(clip: cid, at: 30.5 / 24) } catch { Ladeni.log("fotka z klipu CHYBA: \(error.localizedDescription)") }
+                DispatchQueue.main.async { self.gal?.load() }
+            }
+        case "storage":
+            SimShots.seedClip(orphan: true); findOrphans(); openGallery()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.gal?.storageOpen = true }
         case "blob":
             openGallery()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if let g = self.gal { g.blob = g.items.first { $0.clip == nil && !$0.arch } } }
@@ -638,6 +730,8 @@ final class NativeApp {
     }
     /// skutečná spoušť podle režimu: dlouhá expozice, Half / Double, jinak RAW / fotka z logu
     private func fire() {
+        PhoneState.refresh()
+        guard PhoneState.photoFits else { toast("V telefonu došlo místo, fotka by se neuložila"); return }
         if rt.dispo { shootDispo(); return }
         if CamCore.path(st, rt) == "long" { shootLong(); return }
         if st.fmt == "half" || st.dbl { shootPair(); return }
@@ -921,6 +1015,13 @@ final class NativeApp {
         if rt.busy == "clip" { ctl?.handle(["kind": "clipStop"] as [String: Any]); return }
         if developing { toast("Ještě se vyvolává předchozí klip"); return }
         guard rt.live, rt.nlog, rt.busy.isEmpty else { toast("Kamera ještě neběží"); return }
+        let fs = cam.frameSize, uhd = flag("uhd", false)
+        let ks = uhd ? 1 : min(1, 1080 / max(1, min(fs.width, fs.height)))
+        let fits = PhoneState.clipSeconds(pixels: Double(fs.width * ks * fs.height * ks))
+        PhoneState.refresh()
+        guard fits >= 3 else { toast("V telefonu není místo na klip"); return }
+        let sec = min(Double(st.clen), fits.rounded(.down))
+        if sec < Double(st.clen) { toast("Málo místa: klip skončí po \(Int(sec)) s") }
         guard var P = CamBrain.shared.liveP(eb: Double(cam.ebNow)) else { return }
         P["apl"] = nil
         let iso = st.iso == "A" ? CamParams.filmIso(st.film) : (Double(st.iso) ?? 400)
@@ -932,8 +1033,8 @@ final class NativeApp {
         let over: [String: Any] = ["film": "NONE", "str": 0, "grain": 0, "hal": 0, "bloom": 0, "glow": 0, "vig": 0, "cf": film, "clog": false, "crot": rot, "ciso": iso, "cp": cp]
         for (k, v) in over { N[k] = v }
         let save: [String: Any] = ["rid": NSNumber(value: rid), "P": N, "tags": ["klip", "video"]]
-        let m: [String: Any] = ["kind": "clip", "id": clipN, "sec": Double(st.clen), "zoom": cam.reqZoom, "ultra": lens == "ultra", "tele": lens == "tele", "same": true,
-                                "uhd": flag("uhd", false), "rot": rot, "np": ["P": P, "iso": iso, "apl": 0, "uni": true] as [String: Any], "save": save]
+        let m: [String: Any] = ["kind": "clip", "id": clipN, "sec": sec, "zoom": cam.reqZoom, "ultra": lens == "ultra", "tele": lens == "tele", "same": true,
+                                "uhd": uhd, "rot": rot, "np": ["P": P, "iso": iso, "apl": 0, "uni": true] as [String: Any], "save": save]
         rt.busy = "clip"; rt.recT = 0; push()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         clipReqs[clipN] = m
@@ -958,14 +1059,19 @@ final class NativeApp {
     private func runPend() {
         guard !pendBusy, !developing, rt.busy.isEmpty else { return }
         let a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
-        guard let e = a.first(where: { (FilmParams.num($0["n"]) ?? 0) < 5 }), let src = e["src"] as? String else { return }
+        guard let i = a.firstIndex(where: { (FilmParams.num($0["n"]) ?? 0) < Double(ClipPend.maxTries) }), let src = a[i]["src"] as? String else { return }
         guard FileManager.default.fileExists(atPath: ClipStore.url(src).path) else { dropPend(src); return }
+        // pokus se počítá předem: když appka při vyvolání spadne, po pár startech se přestane točit dokola
+        var b = a, e = a[i]
+        let n = Int(FilmParams.num(e["n"]) ?? 0) + 1
+        e["n"] = n; b[i] = e
+        store.set("nc.clipPend", b)
         pendBusy = true
         clipN += 1
         pendIds[clipN] = src
         var m: [String: Any] = ["kind": "clip", "id": clipN, "src": src, "log": (e["log"] as? Bool) ?? true]
         for k in ["sec", "rot", "np", "save"] { if let v = e[k] { m[k] = v } }
-        Ladeni.log("nevyvolaný klip znovu z originálu \(src.prefix(8)), pokus \(Int(FilmParams.num(e["n"]) ?? 0) + 1)")
+        Ladeni.log("nevyvolaný klip znovu z originálu \(src.prefix(8)), pokus \(n)")
         ctl?.handle(m)
     }
     private func dropPend(_ src: String) {
@@ -978,17 +1084,14 @@ final class NativeApp {
         pendIds[id] = nil; pendBusy = false
         if e == "ok", let o = d as? [String: Any], let rec = o["saved"] as? [String: Any] {
             dropPend(src); thumbFrom(rec); gal?.reloadSoon()
-            toast("Nevyvolaný klip je hotový")
+            tell("Nevyvolaný klip je hotový"); PhoneState.refresh()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.runPend() }
             return
         }
-        var a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
-        if let i = a.firstIndex(where: { ($0["src"] as? String) == src }) {
-            let n = Int(FilmParams.num(a[i]["n"]) ?? 0) + 1
-            a[i]["n"] = n
-            store.set("nc.clipPend", a)
-            if n >= 5 { toast("Klip se nedaří vyvolat – natočený záběr zůstává uložený"); Ladeni.log("nevyvolaný klip \(src.prefix(8)): 5 chyb, automatika stojí") }
-        }
+        let a = (store.get("nc.clipPend") as? [[String: Any]]) ?? []
+        let n = a.first { ($0["src"] as? String) == src }.map { Int(FilmParams.num($0["n"]) ?? 0) } ?? 0
+        if gal != nil || n >= ClipPend.maxTries { tell("Klip se nedaří vyvolat – záběr je v galerii: + → Úložiště", 4) }
+        if n >= ClipPend.maxTries { Ladeni.log("nevyvolaný klip \(src.prefix(8)): \(n) pokusů, automatika stojí") }
     }
     /// změna filmu u hotového klipu: vyvolat znovu z uloženého originálu, záznam (datum, první snímek) zůstane
     private var reIds: Set<Int> = []
@@ -1058,7 +1161,7 @@ final class NativeApp {
     }
     /// importované video → klip s filmem z foťáku (vyvolá appka z originálu v ClipStore, uloží rovnou do galerie)
     private var devIds: [Int: GalleryModel] = [:]
-    private func developImported(_ src: String, _ dur: Double, _ model: GalleryModel) {
+    private func developImported(_ src: String, _ dur: Double, _ model: GalleryModel, _ taken: String?) {
         var P = FilmParams.db.def
         P["film"] = st.film
         for (k, v) in (store.get("myDef") as? [String: [String: Any]])?[st.film] ?? [:] { P[k] = v }
@@ -1069,7 +1172,9 @@ final class NativeApp {
         var N = FilmParams.db.def
         let over: [String: Any] = ["film": "NONE", "str": 0, "grain": 0, "hal": 0, "bloom": 0, "glow": 0, "vig": 0, "cf": st.film, "clog": false, "crot": 0, "ciso": iso, "cp": cp]
         for (k, v) in over { N[k] = v }
-        let save: [String: Any] = ["rid": NSNumber(value: rid), "P": N, "tags": ["klip", "video", "import"]]
+        var save: [String: Any] = ["rid": NSNumber(value: rid), "P": N, "tags": ["klip", "video", "import"]]
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        if let d = taken.flatMap({ df.date(from: $0) }) { save["date"] = NSNumber(value: Int64(d.timeIntervalSince1970 * 1000)) }
         devIds[clipN] = model
         ctl?.handle(["kind": "clip", "id": clipN, "src": src, "log": false, "sec": dur, "rot": 0, "np": ["P": P, "iso": iso, "apl": 0.5, "uni": false] as [String: Any], "save": save] as [String: Any])
     }
@@ -1131,6 +1236,8 @@ final class NativeApp {
         model.from = nc.galRect; model.fromImg = nc.thumb
         store.set("nc.resume", ["gal": 1])
         model.onClipFilm = { [weak self, weak model] id, f, a in if let model { self?.redevelopClip(id, f, a, model) } }
+        model.pendList = { [weak self] in ClipPend.items((self?.store.get("nc.clipPend") as? [[String: Any]]) ?? []) }
+        model.onPend = { [weak self] s, op in self?.pendAct(s, op) }
         gal = model
         model.onEdit = { [weak self] id in self?.openEditor(id) }
         model.onWeb = { [weak self, weak model] s in if let model { self?.galJS(s, model) } }
@@ -1190,6 +1297,7 @@ final class NativeApp {
         weak var wk: UIViewController?
         let fileURL = url, date = Date(timeIntervalSince1970: (FilmParams.num(r["date"]) ?? Date().timeIntervalSince1970 * 1000) / 1000)
         MainActor.assumeIsolated {
+            model.shotDate = date
             model.onBlob = { [weak self, weak model] in   // Blob karta s aktuálními úpravami editoru
                 guard let model, let top = wk else { return }
                 let it = GalItem(id: id, file: fileURL, P: model.P, film: (model.P["film"] as? String) ?? "NONE", date: date, clip: nil, arch: false, key: "ed\(id)", ar: model.cropAR)
@@ -1258,6 +1366,7 @@ final class NativeApp {
             guard s == .authorized || s == .limited else { DispatchQueue.main.async { model.say("Qamera nemá povolené ukládání do Fotek") }; return }
             PHPhotoLibrary.shared().performChanges({
                 let rq = PHAssetCreationRequest.forAsset()
+                if let t = FilmParams.num(r["date"]), t > 1000 { rq.creationDate = Date(timeIntervalSince1970: t / 1000) }
                 rq.addResource(with: clip != nil ? .video : .photo, fileURL: u, options: nil)
             }) { ok, _ in DispatchQueue.main.async { model.say(ok ? "Uloženo do Fotek" : "Uložení do Fotek se nepovedlo"); if ok, var rr = Self.rec(id) { rr["dirty"] = false; Self.putRec(id, rr) } } }
         }
@@ -1272,7 +1381,7 @@ final class NativeApp {
         ip.onItem = { [weak self] it in
             guard (it["video"] as? Bool) == true, let src = it["src"] as? String else { return }
             let dur = FilmParams.num(it["dur"]) ?? 5
-            DispatchQueue.main.async { vids += 1; self?.developImported(src, dur, model) }
+            DispatchQueue.main.async { vids += 1; self?.developImported(src, dur, model, it["date"] as? String) }
         }
         ip.onPhase = { i, s, _ in DispatchQueue.main.async { model.say("Import \(i + 1) / \(max(total, i + 1)) · \(s.replacingOccurrences(of: "…", with: ""))…", 60) } }
         ip.onDone = { [weak self] ok, bad, e in

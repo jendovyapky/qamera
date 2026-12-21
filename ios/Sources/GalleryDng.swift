@@ -144,6 +144,13 @@ struct ClipViewer: View {
     @State private var paused = false
     @State private var picking = false
     @State private var tab = 0                     // 0 film, 1 úpravy
+    @State private var framing = false             // výběr snímku na fotku
+    @State private var fk = 0
+    @State private var fstate = 0
+    @State private var dur = 0.0
+    @State private var fps = 24.0
+    @State private var seeker = Seeker()
+    @State private var ferr: String?
     @State private var pick = ""
     @State private var adj: [String: Double] = [:]
     @State private var thumbs: [String: UIImage] = [:]
@@ -193,20 +200,26 @@ struct ClipViewer: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 8)
                     Spacer()
-                    if picking { editBar.transition(.move(edge: .bottom).combined(with: .opacity)) } else { bottomBar }
+                    if picking { editBar.transition(.move(edge: .bottom).combined(with: .opacity)) }
+                    else if framing, let u = item.clip {
+                        if let e = ferr { Text(e).font(QFont.text(13)).foregroundStyle(QC.fg).padding(.horizontal, 16).frame(minHeight: 38).qGlass(Capsule()).padding(.bottom, 8) }
+                        FrameBar(url: u, dur: dur, fps: fps, k: $fk, cancel: endFrame, save: saveFrame, state: fstate).transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else { bottomBar }
                 }
                 .opacity(1 - Double(Swift.min(1, drag / 160)))
             }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: picking)
+        .animation(.spring(response: 0.38, dampingFraction: 0.86), value: framing)
         .animation(.spring(response: 0.5, dampingFraction: 0.82), value: rot)
+        .onChange(of: fk) { _, k in if framing { fstate = 0; ferr = nil; seeker.go(player, (Double(k) + 0.5) / fps) } }
         .onAppear {
             let p = AVQueuePlayer()
             if let u = item.clip { looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(url: u)) }
             player = p
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
             orient()
-            if pickAtStart { startPick() } else { p.play() }
+            if pickAtStart { startPick() } else if model.frameOnOpen { model.frameOnOpen = false; startFrame() } else { p.play() }
         }
         .onDisappear { player?.pause(); UIDevice.current.endGeneratingDeviceOrientationNotifications() }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in orient() }
@@ -221,7 +234,7 @@ struct ClipViewer: View {
     }
     /// video / velký náhled; na šířku otočené a zvětšené přes celou plochu
     private func media(_ S: CGSize) -> some View {
-        let bottom: CGFloat = picking ? (tab == 0 ? 236 : 330) : 0, top: CGFloat = picking ? 64 : 0
+        let bottom: CGFloat = picking ? (tab == 0 ? 236 : 330) : framing ? 222 : 0, top: CGFloat = picking || framing ? 64 : 0
         let W = S.width, H = Swift.max(100, S.height - top - bottom)
         return ZStack {
             PlayerLayerView(player: player).opacity(picking ? 0 : 1)
@@ -229,7 +242,7 @@ struct ClipViewer: View {
                 if let b = big { Image(uiImage: b).resizable().aspectRatio(contentMode: .fit) }
                 else { ProgressView().tint(QC.amber) }
             }
-            if paused && !picking {
+            if paused && !picking && !framing {
                 Image(systemName: "play.fill").font(.system(size: 30)).foregroundStyle(QC.fg).frame(width: 76, height: 76).qGlass(Circle())
             }
         }
@@ -241,14 +254,14 @@ struct ClipViewer: View {
         .contentShape(Rectangle())
         .onTapGesture { togglePlay() }
         .gesture(DragGesture(minimumDistance: 14)
-            .onChanged { v in if !picking { drag = Swift.max(0, v.translation.height) } }
+            .onChanged { v in if !picking, !framing { drag = Swift.max(0, v.translation.height) } }
             .onEnded { v in
-                if !picking, v.translation.height > 110 || v.predictedEndTranslation.height > 400 { player?.pause(); close() }
+                if !picking, !framing, v.translation.height > 110 || v.predictedEndTranslation.height > 400 { player?.pause(); close() }
                 else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
             })
     }
     private func togglePlay() {
-        guard !picking, let p = player else { return }
+        guard !picking, !framing, let p = player else { return }
         if paused { p.play() } else { p.pause() }
         paused.toggle()
     }
@@ -264,14 +277,47 @@ struct ClipViewer: View {
     private var bottomBar: some View {
         HStack(spacing: 10) {
             if model.native, item.csrc { barBtn("sliders", "UPRAVIT") { startPick() } }
+            if model.native, item.csrc { barBtn("camera", "FOTKA") { startFrame() } }
             barBtn("share", "EXPORT") { model.export(item) }
         }
         .padding(.bottom, 24)
     }
+    /// výběr snímku začne tam, kde je video zastavené
+    private func startFrame() {
+        guard let u = item.clip else { return }
+        let a = AVURLAsset(url: u), tr = a.tracks(withMediaType: .video).first
+        dur = tr?.timeRange.duration.seconds ?? a.duration.seconds
+        let r = Double(tr?.nominalFrameRate ?? 0); fps = r > 1 ? r : 24
+        let t = player?.currentTime().seconds ?? 0
+        player?.pause(); paused = true
+        fk = Swift.min(Swift.max(0, Int((dur * fps).rounded(.down)) - 1), Swift.max(0, Int(((t.isFinite ? t : 0) * fps + 0.001).rounded(.down))))
+        fstate = 0; ferr = nil; framing = true
+        seeker.go(player, (Double(fk) + 0.5) / fps)
+    }
+    private func endFrame() {
+        framing = false; ferr = nil
+        paused = false; player?.play()
+        model.load()
+    }
+    private func saveFrame() {
+        guard fstate == 0 else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        fstate = 1; ferr = nil
+        let id = item.id, k = fk, t = (Double(fk) + 0.5) / fps
+        DispatchQueue.global(qos: .userInitiated).async {
+            var err: String?
+            do { try ClipFrame.photo(clip: id, at: t) } catch { err = error.localizedDescription; Ladeni.log("fotka z klipu CHYBA: \(error.localizedDescription)") }
+            DispatchQueue.main.async {
+                if let err { fstate = 0; ferr = "Fotka se neuložila: " + String(err.prefix(60)); return }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                fstate = fk == k ? 2 : 0
+            }
+        }
+    }
     private func barBtn(_ ic: String, _ t: String, _ go: @escaping () -> Void) -> some View {
         Button { UISelectionFeedbackGenerator().selectionChanged(); go() } label: {
             HStack(spacing: 8) { PixelIcon(ic, px: 2, color: QC.fg); Text(t).font(QFont.pixel(10)).foregroundStyle(QC.fg) }
-                .padding(.horizontal, 18).frame(height: 46).contentShape(Capsule())
+                .padding(.horizontal, 14).frame(height: 46).contentShape(Capsule())
         }
         .buttonStyle(.plain).qGlass(Capsule(), interactive: true)
     }

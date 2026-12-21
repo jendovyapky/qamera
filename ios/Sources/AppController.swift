@@ -194,13 +194,19 @@ final class AppController: UIViewController {
     static let iosVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")"
 
     /// klíčová slova (film) do fotky pro Fotky: IPTC Keywords + Caption, bez nové komprese
-    static func tagged(_ d: Data, kw: [String]) -> Data {
+    static func tagged(_ d: Data, kw: [String], date: Date? = nil) -> Data {
         guard !kw.isEmpty, let src = CGImageSourceCreateWithData(d as CFData, nil), let type = CGImageSourceGetType(src) else { return d }
         let out = NSMutableData()
         guard let dst = CGImageDestinationCreateWithData(out, type, 1, nil) else { return d }
         let md = CGImageMetadataCreateMutable()
         _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCKeywords, kw as CFArray)
         _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCaptionAbstract, kw.joined(separator: " · ") as CFString)
+        if let date, date.timeIntervalSince1970 > 1 {
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            let s = f.string(from: date) as CFString
+            _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyExifDictionary, kCGImagePropertyExifDateTimeOriginal, s)
+            _ = CGImageMetadataSetValueMatchingImageProperty(md, kCGImagePropertyExifDictionary, kCGImagePropertyExifDateTimeDigitized, s)
+        }
         let opts: [CFString: Any] = [kCGImageDestinationMetadata: md, kCGImageDestinationMergeMetadata: true]
         guard CGImageDestinationCopyImageSource(dst, src, opts as CFDictionary, nil) else { Ladeni.log("klíčová slova do fotky nešla"); return d }
         return out as Data
@@ -247,6 +253,7 @@ final class AppController: UIViewController {
         o.glow = (m["glow"] as? Double) ?? 0
         o.rot = (m["rot"] as? Int) ?? 0
         o.shader = m["uni"] as? [String: Any] // hodnoty filmového shaderu fotky (klip = stejný výpočet jako fotka)
+        o.note = m0
         let opts = o
         let recording: () -> Void = { [weak self] in DispatchQueue.main.async { self?.clipSink?("rec", id, nil) } }
         let progress: (Double) -> Void = { [weak self] p in DispatchQueue.main.async { self?.clipSink?("prog", id, p) } }
@@ -254,7 +261,7 @@ final class AppController: UIViewController {
         let finish: (Swift.Result<ClipCapture.Result, Error>, Bool) -> Void = { [weak self] result, same in
             var saved: [String: Any]? = nil
             if case .success(let r) = result, let sv = saveSpec, r.fail.isEmpty, !r.mp4.isEmpty {
-                do { saved = try CaptureSave.saveClip(r, sv) } catch { Ladeni.log("klip do galerie CHYBA: \(error.localizedDescription)") }
+                do { saved = try CaptureSave.saveClip(r, sv); ClipPend.clear(r.src) } catch { Ladeni.log("klip do galerie CHYBA: \(error.localizedDescription)") }
             }
             DispatchQueue.main.async {
                 switch result {
@@ -314,6 +321,7 @@ final class AppController: UIViewController {
                     let sj = RawCapture.dir.appendingPathComponent(cid + "-s.jpg")
                     // originál nejdřív do úložiště: když vyvolání selže, natočený záběr zůstane a vyvolá se znovu (fronta v NativeApp)
                     let kid = ClipStore.keep(url), su = kid.map { ClipStore.url($0) } ?? url
+                    if let kid { ClipPend.note(kid, opts.note, log: log) }
                     do {
                         try ClipDevelop.process(src: su, dst: RawCapture.dir.appendingPathComponent(cid + ".mp4"), thumb: RawCapture.dir.appendingPathComponent(cid + ".jpg"),
                                                 log: log, film: opts.film, rot: opts.rot, str: opts.str, grain: opts.grain, hal: opts.hal, vig: opts.vig, apl: opts.apl, ev: opts.ev, con: opts.con, sat: opts.sat, gn: opts.gn, bloom: opts.bloom, glow: opts.glow, srcThumb: sj, webLut: nil, shader: opts.shader, progress: progress)

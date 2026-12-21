@@ -4,6 +4,12 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.97", [
+            "<b>Fotka z klipu</b> – v klipu ťukni na FOTKA, najdi snímek a ulož ho. Bere se z originálu, takže film i úpravy jdou měnit jako u každé fotky.",
+            "<b>Správné datum ve Fotkách</b> – export se zařadí podle toho, kdy jsi fotil, ne kdy jsi exportoval.",
+            "<b>Nevyvolané záběry</b> – když se klip nepovede vyvolat, najdeš ho v galerii: + → Úložiště. Jde zkusit znovu, uložit do Fotek nebo smazat.",
+            "Hlídání místa před natáčením a menší zátěž, když se telefon přehřívá.",
+        ]),
         ("0.8.96", [
             "<b>Věrnější LED a neony</b> – film dostane i syté barvy, které se dřív ořízly. Platí pro nové fotky, hledáček a klipy; běžné barvy a starší fotky zůstávají stejné.",
         ]),

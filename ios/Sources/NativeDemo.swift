@@ -915,6 +915,7 @@ final class DemoModel: ObservableObject {
         return im.jpegData(compressionQuality: 0.95)
     }
 
+    var shotDate: Date?     // datum focení do EXIF exportu
     func export() {
         guard !exporting else { return }
         exporting = true
@@ -925,7 +926,9 @@ final class DemoModel: ObservableObject {
             guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))),
                   let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
-            do { try jd.write(to: url) } catch { self.say("Export se nepovedl"); return }
+            let sub = self.films.first { $0.id == self.film }?.sub ?? ""
+            let kw = ["Qamera"] + (self.film.isEmpty || self.film == "NONE" ? [] : [self.film] + (sub.isEmpty ? [] : [sub]))
+            do { try AppController.tagged(jd, kw: kw, date: self.shotDate).write(to: url) } catch { self.say("Export se nepovedl"); return }
             Ladeni.log("ukázka editoru: export \(w)x\(h) \(jd.count / 1000) kB")
             let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             Self.topVC()?.present(av, animated: true)
