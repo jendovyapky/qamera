@@ -149,7 +149,7 @@ final class FrameStack {
 /* Half a Double v appce bez webu: dva vyvolané snímky (fotka z logu) → jeden obrázek. Half = dvě půlky 3:4 vedle sebe
    s tmavou mezerou (jako web), Double = prolnutí screen (jako web). Mapa světel: vedle sebe / maximum. Výsledek jde do CaptureSave. */
 enum Compose {
-    private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let p3 = CGColorSpace(name: CGColorSpace.displayP3)! // jako originály fotek (blobp3)
     private static let gray = CGColorSpaceCreateDeviceGray()
 
     static func load(_ u: URL) -> CGImage? {
@@ -161,7 +161,7 @@ enum Compose {
         cg.cropping(to: CaptureSave.cropRect(cg.width, cg.height, ar: ar, z: z, va: 0))
     }
     private static func ctx(_ w: Int, _ h: Int, _ g: Bool) -> CGContext? {
-        CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: g ? gray : srgb,
+        CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: g ? gray : p3,
                   bitmapInfo: g ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue)
     }
     static func half(_ a: CGImage, _ b: CGImage, gray g: Bool = false) -> CGImage? {
