@@ -90,7 +90,9 @@ final class NativeApp {
         nc.popExtra = { [weak self] in
             guard let self else { return [] }
             let on = self.flag("nc.spot", false)
-            return [["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on]]
+            let mi = self.mistIdx()
+            return [["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on],
+                    ["t": "r", "id": "#tMist", "ic": "mist", "l": "Filtr před objektivem", "v": NativeApp.mists[mi].0, "on": mi > 0]]
         }
         touch.spotMode = flag("nc.spot", false)
         NotificationCenter.default.addObserver(forName: QIntent.note, object: nil, queue: .main) { [weak self] _ in self?.runIntent() }
@@ -409,7 +411,17 @@ final class NativeApp {
         touch.count(nil)
     }
     /// hodnoty hledáčku (CamBrain → MetalViewfinder)
+    /// mist filtry (spektrafilm): název v Pomůckách, P.mist, vysvětlení
+    static let mists: [(String, [String: Any]?, String)] = [
+        ("VYP", nil, ""),
+        ("GLIMMER", ["f": "glim", "s": 0.5], "Glimmerglass ½ – jemná záře kolem světel, ostrost zůstane"),
+        ("BPM ½", ["f": "bpm", "s": 0.5], "Black Pro-Mist ½ – filmová záře, černá zůstane černá"),
+        ("BPM 1", ["f": "bpm", "s": 1.0], "Black Pro-Mist 1 – silnější záře kolem světel"),
+        ("CINE ½", ["f": "cine", "s": 0.5], "CineBloom ½ – široký teplý bloom"),
+        ("CINE 1", ["f": "cine", "s": 1.0], "CineBloom 1 – silný snový bloom")]
+    func mistIdx() -> Int { min(max(Int(FilmParams.num(store.get("nc.mist")) ?? 0), 0), NativeApp.mists.count - 1) }
     private func brain() {
+        CamBrain.shared.setMist(NativeApp.mists[mistIdx()].1)
         var ad: [String: Double] = [:]
         for (k, v) in (store.get("nc.cadj") as? [String: Any]) ?? [:] { if let d = FilmParams.num(v) { ad[k] = d } }
         if nc.cadj != ad { nc.cadj = ad }
@@ -640,6 +652,9 @@ final class NativeApp {
             case "#tKeepDng": toggle("keepDng", false)
             case "#tOgF": toggle("ogf", true); ogBad.remove(lens); restartIfOg()
             case "#tOg": toggle("og", false); ogBad.remove(lens); restartIfOg()
+            case "#tMist":
+                let i = (mistIdx() + 1) % NativeApp.mists.count; store.set("nc.mist", i)
+                if i > 0 { toast(NativeApp.mists[i].2) }
             case "#tSpot":
                 toggle("nc.spot", false)
                 let on = flag("nc.spot", false)

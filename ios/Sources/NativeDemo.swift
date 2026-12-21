@@ -1131,7 +1131,7 @@ struct DemoView: View {
             .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(.ultraThinMaterial)
         }
         .sheet(isPresented: $model.tuneOpen) {
-            FilmTuneSheet(model: model).presentationDetents([.height(312)]).presentationDragIndicator(.visible)
+            FilmTuneSheet(model: model).presentationDetents([.height(404)]).presentationDragIndicator(.visible)
                 .presentationBackgroundInteraction(.enabled(upThrough: .height(312)))
         }
         .onAppear { tick.prepare(); model.scheduleThumbs(); model.refreshBefore() }
@@ -1933,6 +1933,7 @@ struct FilmTuneSheet: View {
                 QRangeRow(label: p.label, value: model.value(p), min: p.min, max: p.max, def: model.def(p), text: p.text,
                           set: { model.set(p, $0) }, end: { model.commit() })
             }
+            MistRow(model: model)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 20).padding(.top, 20)
@@ -2156,6 +2157,34 @@ struct FocusLayer: View {
             .gesture(SpatialTapGesture().onEnded { e in
                 model.focusAt(Double(e.location.x / max(1, g.size.width)), Double(e.location.y / max(1, g.size.height)), e.location)
             })
+        }
+    }
+}
+
+/// mist filtr před objektivem (model spektrafilmu): VYP / GLIMMER / BPM / CINE + síla v obchodních stupních 1/8…2
+struct MistRow: View {
+    @ObservedObject var model: DemoModel
+    static let fams: [(String, String?)] = [("VYP", nil), ("GLIMMER", "glim"), ("BPM", "bpm"), ("CINE", "cine")]
+    var body: some View {
+        let m = model.P["mist"] as? [String: Any], f = m?["f"] as? String, s = FilmParams.num(m?["s"]) ?? 0.5
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Filtr").font(QFont.text(13)).foregroundStyle(QC.fg.opacity(0.7)).frame(width: 64, alignment: .leading)
+                ForEach(MistRow.fams, id: \.0) { it in
+                    let sel = it.1 == f
+                    Button {
+                        if let k = it.1 { model.P["mist"] = ["f": k, "s": s] } else { model.P.removeValue(forKey: "mist") }
+                        model.render(); model.commit(); UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Text(it.0).font(QFont.pixel(10)).foregroundStyle(sel ? QC.amber : QC.fg.opacity(0.75)).frame(maxWidth: .infinity).frame(height: 30)
+                    }.buttonStyle(.plain).qGlass(Capsule(), interactive: true)
+                }
+            }
+            if let f {
+                QRangeRow(label: "Síla filtru", value: log2(s), min: -3, max: 1, def: -1,
+                          text: { v in let x = pow(2, v); return x >= 1 ? String(format: "%.1f", x).replacingOccurrences(of: ".0", with: "") : "1/\(Int((1 / x).rounded()))" },
+                          set: { v in model.P["mist"] = ["f": f, "s": pow(2, (v * 3).rounded() / 3)]; model.render() }, end: { model.commit() })
+            }
         }
     }
 }

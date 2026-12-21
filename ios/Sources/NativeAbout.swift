@@ -114,9 +114,10 @@ struct AboutView: View {
                     card("LICENCE") {
                         Text(LocalizedStringKey("Qamera je svobodný software pod licencí [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). Zdrojový kód: [jendovyapky/qamera](https://github.com/jendovyapky/qamera)."))
                         Text(LocalizedStringKey("Filmové LUT upečené ze spektrafilmu jsou pod [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Derived from spektrafilm by Andrea Volpato, upravené (viz [CHANGELOG](https://github.com/jendovyapky/qamera/blob/main/luts/CHANGELOG.txt)). Exporty, které film obsahují (.cube, recepty), nesou stejnou licenci."))
+                        Text(LocalizedStringKey("Citlivost vrstev filmů LPUR a LTUR podle profilů [Fotufilm](https://fotufilm.com) (CC BY-SA 4.0). Model mist filtrů ze spektrafilmu."))
                         Text(LocalizedStringKey("Hloubka: [Depth Anything V2 Small](https://huggingface.co/apple/coreml-depth-anything-v2-small) (Apache-2.0, Core ML od Applu; ve webové části přes [transformers.js](https://github.com/huggingface/transformers.js), Apache-2.0). Obloha: [DETR ResNet-50](https://huggingface.co/apple/coreml-detr-semantic-segmentation) (Apache-2.0, Core ML od Applu). Přenos barev podle python-color-transfer (MIT)."))
                         Text(LocalizedStringKey("RAW ve webové části: [LibRaw](https://www.libraw.org) (LGPL-2.1 / CDDL-1.0) přes [libraw-wasm](https://github.com/ybouane/LibRaw-Wasm) (ISC), JPEG XL přes [jxl-oxide](https://github.com/tirr-c/jxl-oxide) (MIT / Apache-2.0). Písma Geist, Geist Mono, Doto a Silkscreen (SIL OFL 1.1)."))
-                        Text("Názvy filmů jsou vlastní kódy. Kodak a Fujifilm jsou ochranné známky svých vlastníků; vzhledy jsou jen „ve stylu“.")
+                        Text("Názvy filmů jsou vlastní kódy. Kodak, Fujifilm a Lomography jsou ochranné známky svých vlastníků; vzhledy jsou jen „ve stylu“.")
                     }
                     card("NASTAVENÍ") {
                         HStack {

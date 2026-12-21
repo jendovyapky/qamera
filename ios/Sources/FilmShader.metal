@@ -88,6 +88,8 @@ using namespace metal;
 #define uFocus U[152]
 #define uDAmt U[153]
 #define uWide U[154]
+#define uMist U[155]
+#define uMistP U[156]
 #define HALK 1.4
 #define HALG 1.7
 #define BLOOMG 0.8
@@ -231,6 +233,23 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         lin = max(mix(float3(ll), lin, 1.0 - 0.07 * un + 0.04 * ov), float3(0.0)); }
     if (uVFlash > 0.0) { float far0 = uRes.x / uRes.y; float2 fq = q * float2(far0 > 1.0 ? far0 : 1.0, far0 > 1.0 ? 1.0 : 1.0 / far0); float fall = exp(-dot(fq, fq) * 3.4); // vintage blesk
         lin *= mix(1.0, 0.5 + 1.35 * fall, uVFlash); lin *= mix(float3(1.0), float3(1.12, 1.0, 0.8), uVFlash * (0.4 + 0.6 * fall)); }
+    /* mist filtr před objektivem (model spektrafilmu, diffusion.py): E = (1 − p)·E + p·(K * E), K = jádro + halo + bloom
+       z exponenciál v µm políčka; halo teplé venku, studené uvnitř (energie po kanálech zachovaná). Na světle scény, ze zdroje jen rozdíl
+       proti ostrému zdroji (ať zůstanou úpravy), světla nad bílou z mapy světel. uMist 1 = Glimmerglass, 2 = Black Pro-Mist, 3 = CineBloom */
+    if (uMist > 0.5 && uMistP > 0.0) {
+        float ppu = tsz0.y / (uUmF * uZoom / uCover.y); int fm = int(uMist + 0.5);
+        float lc = fm == 1 ? 10.0 : (fm == 2 ? 16.0 : 20.0), lh = fm == 1 ? 50.0 : (fm == 2 ? 95.0 : 200.0), lb = fm == 1 ? 260.0 : (fm == 2 ? 380.0 : 1000.0);
+        float al = fm == 1 ? 3.2 : (fm == 2 ? 3.5 : 2.5), wc = fm == 1 ? 0.6 : (fm == 2 ? 0.4 : 0.22), wh = fm == 1 ? 0.3 : (fm == 2 ? 0.47 : 0.3), warm = fm == 1 ? 0.0 : (fm == 2 ? 0.65 : 0.85);
+        float bs = fm == 3 ? 2.5 : 2.5, b1 = pow(bs, al - 2.0); float wb1 = b1 / (1.0 + b1), wb2 = 1.0 / (1.0 + b1); // bloom r^-alfa: vnitřní / vnější složka
+        float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF;
+        float2 hs = float2(hlT.get_width(), hlT.get_height()); float3 sh0 = nLin(tex, uv, 0.0, U);
+        float lam[5] = { lc, lh / 1.6, lh * 1.6, lb / bs, lb * bs };
+        float3 ow = clamp(0.5 + 0.5 * warm * float3(1.3, 0.15, -1.45), float3(0.0), float3(1.0)); // podíl vnějšího hala po kanálech
+        float3 wgt[5] = { float3(wc), wh * (1.0 - ow), wh * ow, float3((1.0 - wc - wh) * wb1), float3((1.0 - wc - wh) * wb2) };
+        float3 acc = float3(0.0);
+        for (int i = 0; i < 5; i++) { float s = 1.8 * lam[i] * ppu; float sh = s * hs.y / tsz0.y; float Lh = max(0.0, log2(max(sh, 1.0)) + 0.4);
+            acc += (nGb(tex, uv, s, tsz0, U) + float3(hlT.sample(SM, uv, level(Lh)).a * uHE)) * wgt[i]; }
+        lin += uMistP * (acc - sh0 - float3(hlT.sample(SM, uv, level(0.0)).a * uHE)) * K; lin = max(lin, float3(uWide > 0.5 ? -64.0 : 0.0)); }
     float3 gDir = float3(0.0);
     if (uNV > 0.5) {
         float ppu = tsz0.y / (uUmF * uZoom / uCover.y);

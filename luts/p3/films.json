@@ -147,6 +147,20 @@
   "input": "log2(x/0.18) -8..+6 EV Display P3"
  },
  {
+  "code": "LPUR",
+  "film": "kodak_portra_400",
+  "print": "kodak_portra_endura",
+  "size": 33,
+  "input": "log2(x/0.18) -8..+6 EV Display P3"
+ },
+ {
+  "code": "LTUR",
+  "film": "kodak_portra_400",
+  "print": "kodak_portra_endura",
+  "size": 33,
+  "input": "log2(x/0.18) -8..+6 EV Display P3"
+ },
+ {
   "code": "C200",
   "film": "fujifilm_c200",
   "print": "fujifilm_crystal_archive_typeii",

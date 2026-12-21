@@ -36,9 +36,13 @@ final class CamBrain {
     /// úpravy klipu (teplota, kontrast, sytost přičtené; grain, halation násobek) – hledáček i natočený klip
     private var adj: [String: Double] = [:]
     func setAdj(_ a: [String: Double]) { guard a != adj else { return }; adj = a; if on { push() } }
+    /// mist filtr před objektivem (Pomůcky) – hledáček, fotka i klip
+    private var mist: [String: Any]?
+    func setMist(_ m: [String: Any]?) { let a = m.map { "\($0["f"] ?? "")\($0["s"] ?? "")" }, b = mist.map { "\($0["f"] ?? "")\($0["s"] ?? "")" }; guard a != b else { return }; mist = m; if on { push() } }
     private func adjusted(_ P0: [String: Any]) -> [String: Any] {
-        guard !adj.isEmpty else { return P0 }
         var P = P0
+        if let mist { P["mist"] = mist }
+        guard !adj.isEmpty else { return P }
         for (k, v) in adj {
             switch k {
             case "temp", "con", "sat", "exp": P[k] = (FilmParams.num(P[k]) ?? 0) + v

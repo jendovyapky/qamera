@@ -51,14 +51,21 @@ FILMS = {
     'P400U':   ('kodak_portra_400', 'kodak_ultra_endura'),  # sytý papír – nejodlišnější ze všech
     'P800C':   ('kodak_portra_800', 'kodak_2383'),          # Honza: o trochu lepší než P400C (ΔE 1,2)
     'G200P':   ('kodak_gold_200', 'kodak_2393'),            # Gold na sytějším kino tisku
-    'C200C':   ('fujifilm_c200', 'kodak_2383'),             # Fuji na kino tisku  # film V2: Portra na kinový tisk (jen --log; skener 'kino' Honza zamítl – moc přebarvené)
+    'C200C':   ('fujifilm_c200', 'kodak_2383'),
+    'LPUR':    ('kodak_portra_400', 'kodak_portra_endura'),  # LomoChrome Purple = negativ s prohozenou citlivostí vrstev (LOMO)
+    'LTUR':    ('kodak_portra_400', 'kodak_portra_endura'),  # LomoChrome Turquoise             # Fuji na kino tisku  # film V2: Portra na kinový tisk (jen --log; skener 'kino' Honza zamítl – moc přebarvené)
     'C200':    ('fujifilm_c200', 'fujifilm_crystal_archive_typeii'),
     '400H':    ('fujifilm_pro_400h', 'fujifilm_crystal_archive_typeii'),
     'SX400':   ('fujifilm_xtra_400', 'fujifilm_crystal_archive_typeii'),
     'PV100':   ('fujifilm_provia_100f', None),
     'VEL':     ('fujifilm_velvia_100', None),
 }
-V2_LOG_ONLY = {'P400C', 'P160C', 'P400U', 'P800C', 'G200P', 'C200C'}
+V2_LOG_ONLY = {'P400C', 'P160C', 'P400U', 'P800C', 'G200P', 'C200C', 'LPUR', 'LTUR'}
+# LomoChrome: citlivost vrstev (řádek = vrstva R/G/B, sloupce = R, G, B světla scény v lineárním Rec.709) z profilů
+# Fotufilm (https://fotufilm.com, CC BY-SA 4.0, lomochromepurple / lomochrometurquoise) – negativ a tisk ze spektrafilmu
+LOMO = {'LPUR': [[0.4987, 0.3856, 0.1156], [0.0004, 0.0003, 0.9993], [0.0003, 0.7157, 0.2839]],
+        'LTUR': [[0.0244, 0.0006, 0.975], [0.0004, 0.9926, 0.007], [0.4025, 0.597, 0.0005]]}
+P3_TO_709 = np.array([[1.2249, -.2247, 0.], [-.0420, 1.0419, 0.], [-.0197, -.0786, 1.0979]])
 # Černobílé (vlastní model Qamery, spektrafilm ČB profily nemá): citlivost emulze (váhy R, G, B) → expozice → tónová křivka
 # negativ + papír = neutrální osa Portry 400 ze spektrafilmu (luts/log/P400.png) s kontrastem filmu → pata (černá papíru).
 # Tón papíru dělá až shader (uBTone). kód: (váhy, kontrast v log expozici, pata)
@@ -92,7 +99,7 @@ def log_identity(n):
     return .18 * 2 ** (t * (LOG_HI - LOG_LO) + LOG_LO)
 
 
-def bake_log(film, prt, n, simulate, init_params, p3=False, olive=False):
+def bake_log(film, prt, n, simulate, init_params, p3=False, olive=False, mat=None):
     p = init_params(film, prt or 'kodak_portra_endura')
     p.io.input_color_space = 'Display P3' if p3 else 'sRGB'; p.io.input_cctf_decoding = False
     p.io.output_color_space = 'sRGB'; p.io.output_cctf_encoding = True
@@ -107,6 +114,10 @@ def bake_log(film, prt, n, simulate, init_params, p3=False, olive=False):
         x = np.array(x, np.float64); y = x @ np.array([.22897, .69174, .07929] if p3 else [.2126, .7152, .0722])
         w = np.clip((-.5 - np.log2(np.maximum(y, 1e-6) / .18)) / 2.5, 0, 1); w = w * w * (3 - 2 * w)
         x[..., 2] *= 2 ** (-1.2 * w); x[..., 0] *= 2 ** (-.12 * w)
+    if mat is not None:  # prohozená citlivost vrstev (LomoChrome); u P3 vstupu přes Rec.709 a zpět
+        x = np.array(x, np.float64); M = np.array(mat)
+        if p3: M = np.linalg.inv(P3_TO_709) @ M @ P3_TO_709
+        x = np.ascontiguousarray(x @ M.T)
     return np.clip(np.asarray(simulate(x, p), dtype=np.float64).reshape(n, n, n, 3), 0, 1)
 
 
@@ -242,7 +253,7 @@ def main():
         if a.scanner and prt is None: continue  # diapozitiv se skenuje rovnou jako pozitiv
         if code in V2_LOG_ONLY and (a.scanner or not a.log): continue  # film V2 má jen log LUT
         t = time.time(); n = a.size
-        lut = bake_scan(film, n, a.scanner or prt, simulate, init_params) if a.scanner or prt == 'kino' else bake_log(film, prt, n, simulate, init_params, a.p3, code == 'C200O') if a.log else bake(code, film, prt, n, simulate, init_params)
+        lut = bake_scan(film, n, a.scanner or prt, simulate, init_params) if a.scanner or prt == 'kino' else bake_log(film, prt, n, simulate, init_params, a.p3, code == 'C200O', LOMO.get(code)) if a.log else bake(code, film, prt, n, simulate, init_params)
         img = np.zeros((n, n * n, 3), np.uint8)  # y = g, x = r + b*n
         for b in range(n): img[:, b * n:(b + 1) * n] = np.round(lut[b] * 255)
         Image.fromarray(img).save(os.path.join(a.out, f'{code}.png'), optimize=True)

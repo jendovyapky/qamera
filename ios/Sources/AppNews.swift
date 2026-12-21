@@ -4,6 +4,10 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.98", [
+            "<b>Mist filtry</b> – Glimmerglass, Black Pro-Mist a CineBloom jako sklo před objektivem: záře kolem světel podle fyzikálního modelu ze spektrafilmu. Ve foťáku v Pomůckách, v editoru v nastavení filmu (se sílou).",
+            "<b>Nové filmy LPUR a LTUR</b> – ve stylu LomoChrome Purple (zeleň do fialova) a Turquoise (nebe do oranžova).",
+        ]),
         ("0.8.97", [
             "<b>Fotka z klipu</b> – v klipu ťukni na FOTKA, najdi snímek a ulož ho. Bere se z originálu, takže film i úpravy jdou měnit jako u každé fotky.",
             "<b>Správné datum ve Fotkách</b> – export se zařadí podle toho, kdy jsi fotil, ne kdy jsi exportoval.",

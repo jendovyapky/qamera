@@ -169,6 +169,14 @@ enum FilmParams {
     static func lutD(_ c: String) -> Bool { guard lutOK(c), let f = film(c) else { return false }; return !(truthy(f["lg"]) || num(f["v2"]) == 4) && has("luts/\(c).png") }
 
     /// hodnoty shaderu jako shaderUni ve webu: { u: [název: hodnota], lut: cesta, curve: base64 } nebo nil
+    /// mist filtr před objektivem: P.mist = {f: "glim" | "bpm" | "cine", s: síla v obchodních stupních 1/8…2} → (rodina, podíl rozptýleného světla) jako spektrafilm
+    static let mistFams = ["glim", "bpm", "cine"]
+    static func mistOf(_ P: [String: Any]) -> (Double, Double) {
+        guard let m = P["mist"] as? [String: Any], let f = m["f"] as? String, let i = mistFams.firstIndex(of: f), let s = num(m["s"]), s > 0 else { return (0, 0) }
+        let br = [0.125, 0.25, 0.5, 1, 2].map { log2($0) }, tf = [0.10, 0.20, 0.35, 0.55, 0.75], x = min(max(log2(s), br[0]), br[4])
+        var t = tf[0]; for j in 0..<4 where x >= br[j] && x <= br[j + 1] { t = tf[j] + (tf[j + 1] - tf[j]) * (x - br[j]) / (br[j + 1] - br[j]) }
+        return (Double(i + 1), min(0.99, t * [0.65, 0.75, 1.0][i]))
+    }
     static func uniforms(_ P0: [String: Any], w: Int, h: Int, iso isoIn: Double? = nil, seed: Double = 7, hasE: Bool = false, zoom: Double = 1) -> [String: Any]? {
         var P = db.def; for (k, v) in P0 { P[k] = v }
         let fcode = P["film"] as? String
@@ -255,6 +263,7 @@ enum FilmParams {
         // co Metal neumí → nil (jako shaderUni)
         // infra, vintage blesk, tone fusion (mapa tfimg z appky) a stará záře gv 1 umí Metal taky; Styl (dither / pixel art) ne
         u["uIR"] = ir; u["uIRHue"] = or(f["irh"], 0); u["uVFlash"] = vflash; u["uTF"] = tf
+        let (mf, mp) = mistOf(P); u["uMist"] = mf; u["uMistP"] = mp
         if sty { return nil }
         var r: [String: Any] = ["u": u, "curve": curve]
         if let lutPath { r["lut"] = lutPath }
