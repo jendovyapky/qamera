@@ -4,6 +4,9 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.96", [
+            "<b>Věrnější LED a neony</b> – film dostane i syté barvy, které se dřív ořízly. Platí pro nové fotky, hledáček a klipy; běžné barvy a starší fotky zůstávají stejné.",
+        ]),
         ("0.8.95", [
             "<b>Galerie se rozevře z náhledu</b> ve foťáku a fotky naskočí postupně, zavření se vrátí zpátky do náhledu.",
             "<b>Blob karta z editoru</b> – ikona v horní liště, vezme fotku i s aktuálními úpravami.",

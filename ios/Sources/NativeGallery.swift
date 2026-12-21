@@ -224,7 +224,8 @@ final class GalleryModel: ObservableObject {
         let S = Double(side), tw = it.ar >= 1 ? side : max(2, Int((S * Double(it.ar)).rounded())), th = it.ar >= 1 ? max(2, Int((S / Double(it.ar)).rounded())) : side
         let src = CropMath.apply(CIImage(cgImage: cg), crop, Double(tw), Double(th))
         let iso = FilmParams.num(FilmParams.film(it.P["film"] as? String)?["iso"]) ?? 0
-        guard let u = FilmParams.uniforms(it.P, w: tw, h: th, iso: iso > 0 ? iso : 400, seed: 7, hasE: false) else { return UIImage(cgImage: CIContext().createCGImage(src, from: CGRect(x: 0, y: 0, width: tw, height: th)) ?? cg) }
+        guard var u = FilmParams.uniforms(it.P, w: tw, h: th, iso: iso > 0 ? iso : 400, seed: 7, hasE: false) else { return UIImage(cgImage: CIContext().createCGImage(src, from: CGRect(x: 0, y: 0, width: tw, height: th)) ?? cg) }
+        u["wide"] = it.file.lastPathComponent.contains("-blobp3-")
         return off.image(src, u, tw, th, still: true)
     }
 

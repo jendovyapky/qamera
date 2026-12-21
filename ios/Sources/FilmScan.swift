@@ -42,7 +42,7 @@ final class FilmScanModel: ObservableObject {
             var img = DemoModel.load(MyFilmsModel.sampleURL, 1000)
             if img == nil, let arr = (try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] {
                 let recs = arr.filter { ($0["roll"] == nil || $0["roll"] is NSNull) && ($0["clip"] == nil || $0["clip"] is NSNull) && ($0["kind"] as? String) != "arch" }
-                if let top = recs.max(by: { (FilmParams.num($0["date"]) ?? 0) < (FilmParams.num($1["date"]) ?? 0) }), let u = GalleryModel.ref(top["blob"]) { img = DemoModel.load(u, 1000) }
+                if let top = recs.max(by: { (FilmParams.num($0["date"]) ?? 0) < (FilmParams.num($1["date"]) ?? 0) }), let u = GalleryModel.ref(top["blob"]) { img = DemoModel.load(u, 1000, srgb: true) }
             }
             DispatchQueue.main.async { if let img { self?.setTarget(img) } }
         }

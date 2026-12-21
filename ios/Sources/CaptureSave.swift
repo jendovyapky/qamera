@@ -10,7 +10,23 @@ import UniformTypeIdentifiers
    Stejná matematika jako webové cropLikeView / matchGains / applyGains / rotCanvas. */
 enum CaptureSave {
     /// RGBA8 (nebo šedá) bitmapa, řádky shora
-    struct Px { var w: Int; var h: Int; var d: [UInt8] }
+    struct Px { var w: Int; var h: Int; var d: [UInt8]; var p3 = false }
+
+    /// jméno pole originálu: „blobp3“ = pixely v Display P3 (nové fotky), „blob“ = dosavadní soubory beze změny
+    static func blobField(_ p3: Bool) -> String { p3 ? "blobp3" : "blob" }
+    private static let p3cs = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// snímek hledáčku (kódy Rec.709) → stejné kódy v Display P3, ať se srovnává stejné se stejným
+    static func toP3(_ p: Px) -> Px {
+        func dec(_ v: UInt8) -> Float { let x = Float(v) / 255; return x <= 0.04045 ? x / 12.92 : powf((x + 0.055) / 1.055, 2.4) }
+        func enc(_ v: Float) -> UInt8 { let e: Float = v <= 0.0031308 ? v * 12.92 : 1.055 * powf(v, 1 / 2.4) - 0.055; return UInt8(min(255, max(0, (e * 255).rounded()))) }
+        var o = p; o.p3 = true
+        for i in stride(from: 0, to: p.w * p.h * 4, by: 4) {
+            var r = dec(p.d[i]), g = dec(p.d[i + 1]), b = dec(p.d[i + 2])
+            RawDevelop.toP3(&r, &g, &b)
+            o.d[i] = enc(r); o.d[i + 1] = enc(g); o.d[i + 2] = enc(b)
+        }
+        return o
+    }
 
     struct Saved { var rec: [String: Any]; var pv: String }
 
@@ -98,7 +114,7 @@ enum CaptureSave {
             g.draw(c, in: CGRect(x: -CGFloat(w) / 2, y: -CGFloat(h) / 2, width: CGFloat(w), height: CGFloat(h)))
             return true
         }
-        return ok ? Px(w: ow, h: oh, d: d) : nil
+        return ok ? Px(w: ow, h: oh, d: d, p3: !gray && FilmShader.isP3(cs)) : nil
     }
 
     /// malá verze na kvantily (64 px na šířku, jako web chanQ)
@@ -112,11 +128,11 @@ enum CaptureSave {
             g.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
-        return ok ? Px(w: w, h: h, d: d) : nil
+        return ok ? Px(w: w, h: h, d: d, p3: FilmShader.isP3(c.colorSpace)) : nil
     }
 
     static func cgImage(_ p: inout Px, gray: Bool = false) -> CGImage? {
-        let cs = gray ? CGColorSpaceCreateDeviceGray() : srgb
+        let cs = gray ? CGColorSpaceCreateDeviceGray() : (p.p3 ? p3cs : srgb)
         let info = gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
         let w = p.w, h = p.h
         return p.d.withUnsafeMutableBytes { b in
@@ -197,11 +213,11 @@ enum CaptureSave {
             let cr = cropRect(dW, dH, ar: ar, z: z, va: va)
             // srovnání na hledáček (jen RAW s kamerou appky v logu – ref je snímek hledáčku)
             var gn: [Float] = [1, 1, 1]
-            if let ref, let sm = small(cg, crop: cr) { gn = gains(ref: ref, shot: sm) }
+            if let ref, let sm = small(cg, crop: cr) { gn = gains(ref: sm.p3 ? toP3(ref) : ref, shot: sm) }
             guard var px = render(cg, crop: cr, mir: mir, rot: rot, gray: false) else { throw QError(message: "došla paměť na výřez") }
             applyGains(&px, gn)
             guard let main = encode(&px, gray: false, type: heic ? UTType.heic : UTType.jpeg, quality: heic ? 0.86 : 0.95) else { throw QError(message: "originál se nepodařilo uložit") }
-            let bn = try put("blob", heic ? "heic" : "jpg", main)
+            let bn = try put(blobField(px.p3), heic ? "heic" : "jpg", main)
             // malá verze pro web (v paměti webu je jen 640 px; plnou si načte až při otevření)
             var pvData: Data?
             if max(px.w, px.h) > 640, let im = cgImage(&px), var s = render(im, crop: CGRect(x: 0, y: 0, width: px.w, height: px.h), mir: false, rot: 0, gray: false, maxSide: 640) {
@@ -229,7 +245,7 @@ enum CaptureSave {
                 if let sz = GalleryStore.adopt(from: kn, to: n) {
                     written.append(n)
                     rec["dng"] = ["__n": n, "t": "", "n": sz]
-                    rec["dngx"] = ["ev": r.ev, "cw": Double(cr.width) / Double(dW), "ch": Double(cr.height) / Double(dH), "dev": max(dW, dH), "mir": mir, "rot": rot,
+                    rec["dngx"] = ["ev": r.ev, "cw": Double(cr.width) / Double(dW), "ch": Double(cr.height) / Double(dH), "dev": max(dW, dH), "mir": mir, "rot": rot, "p3": px.p3,
                                    "gains": gn.map { (Double($0) * 10000).rounded() / 10000 }]
                     var tags = (rec["tags"] as? [String]) ?? []
                     if !tags.contains("dng") { tags.append("dng") }

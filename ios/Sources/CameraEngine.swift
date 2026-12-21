@@ -174,7 +174,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     /* 3D LUT z kódů Apple Logu (Rec.2020): linearScale nil = hledáček (lineární Rec.709 → rameno nad 0,55 se zachovaným odstínem → sRGB,
        přesně jako RawDevelop / raw.js), jinak lineární světlo / linearScale (pro vyvolání fotky) */
-    static func logCube(n: Int, linearScale: Double?) -> (Int, Data) {
+    static func logCube(n: Int, linearScale: Double?, p3: Bool = false) -> (Int, Data) { // p3 = výstup v Display P3 (rameno podle Rec.709 jako jinde)
         let M: [Double] = [1.6605, -0.5876, -0.0728, -0.1246, 1.1329, -0.0083, -0.0182, -0.1006, 1.1187]
         var out = [Float](repeating: 0, count: n * n * n * 4)
         for bi in 0..<n { for gi in 0..<n { for ri in 0..<n {
@@ -185,10 +185,18 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
             var r1: Double = M[0] * r0; r1 += M[1] * g0; r1 += M[2] * b0
             var g1: Double = M[3] * r0; g1 += M[4] * g0; g1 += M[5] * b0
             var b1: Double = M[6] * r0; b1 += M[7] * g0; b1 += M[8] * b0
-            var l: [Double] = [max(r1, 0), max(g1, 0), max(b1, 0)]
+            var l: [Double] = p3 ? [r1, g1, b1] : [max(r1, 0), max(g1, 0), max(b1, 0)]
             if let s = linearScale { l = l.map { min($0 / s, 1) } } else {
                 let m = l.max() ?? 0
                 if m > 0.55 { let f = 0.55 + 0.45 * (1 - exp(-(m - 0.55) / 0.45)); l = l.map { $0 * f / m } }
+                if p3 {
+                    let ar = l[0], ag = l[1], ab = l[2]
+                    let pr: Double = 0.8225337 * ar + 0.1775458 * ag
+                    let pg: Double = 0.0331171 * ar + 0.9668481 * ag
+                    var pb: Double = 0.0170564 * ar + 0.0724006 * ag
+                    pb += 0.9104893 * ab
+                    l = [min(max(pr, 0), 1), min(max(pg, 0), 1), min(max(pb, 0), 1)]
+                }
                 l = l.map { ClipDevelop.linearToSrgb($0) }
             }
             let i = ((bi * n + gi) * n + ri) * 4

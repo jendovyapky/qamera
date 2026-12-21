@@ -15,7 +15,14 @@ enum RawDevelop {
     }
 
     private static let lin = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
-    private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let p3cs = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// lineární Rec.709 (i se zápornými složkami) → lineární Display P3
+    @inline(__always) static func toP3(_ r: inout Float, _ g: inout Float, _ b: inout Float) {
+        let r0 = r, g0 = g, b0 = b
+        r = max(0, 0.8225337 * r0 + 0.1775458 * g0)
+        g = max(0, 0.0331171 * r0 + 0.9668481 * g0)
+        b = max(0, 0.0170564 * r0 + 0.0724006 * g0 + 0.9104893 * b0)
+    }
     private static let ctx = CIContext(options: [.workingColorSpace: lin, .cacheIntermediates: false])
     // bez správy barev, plovoucí mezivýsledky (kódy logu projdou beze změny)
     private static let rawCtx = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .workingFormat: CIFormat.RGBAh, .cacheIntermediates: false])
@@ -27,7 +34,7 @@ enum RawDevelop {
     /// RAW filtr se stejným nastavením pro vyvolání do galerie i pro export z DNG.
     /// clean = pokus „čisté vyvolání“ (rozbor Process Zero od Codexu): doostření, kontrast, detail, moaré a stíny na nulu,
     /// bez stlačení gamutu, s korekcí objektivu. Hodnoty před a po jdou do deníku.
-    static func rawFilter(_ data: Data, maxSide: Int, denoise: Bool, clean: Bool) throws -> CIRAWFilter {
+    static func rawFilter(_ data: Data, maxSide: Int, denoise: Bool, clean: Bool, wide: Bool = true) throws -> CIRAWFilter {
         guard let f = CIRAWFilter(imageData: data, identifierHint: UTType("com.adobe.raw-image")?.identifier) else {
             throw QError(message: "RAW se nepodařilo otevřít")
         }
@@ -43,6 +50,7 @@ enum RawDevelop {
         let before = st()
         // Expozice podle telefonu (baselineExposure z DNG = co změřil iPhone), jen lineární odezva bez Apple tónové křivky
         f.boostAmount = 0
+        if wide { f.isGamutMappingEnabled = false } // syté barvy (LED, neon) nestlačovat do sRGB, uloží se do Display P3
         f.exposure = 0
         if f.isLocalToneMapSupported { f.localToneMapAmount = 0 }
         // odšumění navíc jen pro jeden snímek ze senzoru (Bayer); ProRAW je už odšuměný Applem – další odšumění ho jen rozmaže do fleků
@@ -92,8 +100,8 @@ enum RawDevelop {
     /// Vyvolání pro export z DNG: stejná expozice a rameno jako fotka v galerii, ale bez 8bitového mezikroku –
     /// výsledek je CIImage s plovoucími hodnotami ve stejném kódování jako JPEG galerie (sRGB přes rameno).
     /// gains = srovnání na hledáček z webu (po kanálech, na světle před ramenem jako applyGains).
-    static func developFloat(_ data: Data, maxSide: Int, ev: Double, gains: [Float], denoise: Bool, clean: Bool) throws -> CIImage {
-        let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
+    static func developFloat(_ data: Data, maxSide: Int, ev: Double, gains: [Float], denoise: Bool, clean: Bool, wide: Bool = false) throws -> CIImage {
+        let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean, wide: wide)
         guard var img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
         let e0 = img.extent, ks = min(1, CGFloat(maxSide) / max(e0.width, e0.height, 1))
         if ks < 1 { img = img.transformed(by: CGAffineTransform(scaleX: ks, y: ks)) }
@@ -111,9 +119,15 @@ enum RawDevelop {
             for yy in 0..<bh {
                 for x in 0..<W {
                     let s = (yy * W + x) * 4
-                    var rr = max(0, Float(buf[s]) * gr), g2 = max(0, Float(buf[s + 1]) * gg), b = max(0, Float(buf[s + 2]) * gb)
+                    // wide: jako fotka „blobp3“ – jas a rameno v Rec.709 se zápornými složkami, zisky a výstup v Display P3
+                    var rr = Float(buf[s]) * (wide ? g : gr), g2 = Float(buf[s + 1]) * (wide ? g : gg), b = Float(buf[s + 2]) * (wide ? g : gb)
+                    if !wide { rr = max(0, rr); g2 = max(0, g2); b = max(0, b) }
                     let m = max(rr, g2, b)
                     if m > 0.55 { let fm = 0.55 + 0.45 * (1 - exp(-(m - 0.55) / 0.45)), kk = fm / m; rr *= kk; g2 *= kk; b *= kk }
+                    if wide {
+                        toP3(&rr, &g2, &b)
+                        if gains.count > 2 { rr = gainEnc(rr, gains[0]); g2 = gainEnc(g2, gains[1]); b = gainEnc(b, gains[2]) }
+                    }
                     let o = ((y0 + yy) * W + x) * 4
                     out[o] = Float16(enc(min(rr, 1))); out[o + 1] = Float16(enc(min(g2, 1))); out[o + 2] = Float16(enc(min(b, 1)))
                 }
@@ -121,6 +135,13 @@ enum RawDevelop {
         }
         let d = out.withUnsafeBytes { Data($0) }
         return CIImage(bitmapData: d, bytesPerRow: W * 8, size: CGSize(width: W, height: H), format: .RGBAh, colorSpace: nil)
+    }
+
+    /// zisk na světle po kanálu, hodnota je za ramenem (jako CaptureSave.applyGains)
+    @inline(__always) private static func gainEnc(_ v: Float, _ k: Float) -> Float {
+        if abs(k - 1) < 0.001 { return v }
+        let x: Float = (v > 0.55 ? 0.55 - 0.45 * log(max(1e-4, 1 - (v - 0.55) / 0.45)) : v) * k
+        return x > 0.55 ? 0.55 + 0.45 * (1 - exp(-(x - 0.55) / 0.45)) : x
     }
 
     // Vyvolání z lineárního obrazu (RAW, nebo snímek z Apple Logu z CameraEngine): fixedEV = bez měření expozice
@@ -134,9 +155,9 @@ enum RawDevelop {
             return t[i] + (t[i + 1] - t[i]) * f
         }
         let r0 = L(r), g0 = L(g), b0 = L(b), m = m2020
-        r = max(0, m[0] * r0 + m[1] * g0 + m[2] * b0)
-        g = max(0, m[3] * r0 + m[4] * g0 + m[5] * b0)
-        b = max(0, m[6] * r0 + m[7] * g0 + m[8] * b0)
+        r = m[0] * r0 + m[1] * g0 + m[2] * b0 // záporné = mimo Rec.709
+        g = m[3] * r0 + m[4] * g0 + m[5] * b0
+        b = m[6] * r0 + m[7] * g0 + m[8] * b0
     }
 
     static func develop(image img0: CIImage, maxSide: Int = 4096, hlMax: Int = 512, fixedEV: Double?, logInput: Bool = false, targetMean: Double? = nil) throws -> Output {
@@ -193,13 +214,14 @@ enum RawDevelop {
                     let s = (yy * W + x) * 4
                     var pr = Float(buf[s]), pg = Float(buf[s + 1]), pb = Float(buf[s + 2])
                     if logInput { fromLog(&pr, &pg, &pb) }
-                    var r = max(0, pr * g), gg = max(0, pg * g), b = max(0, pb * g)
+                    var r = pr * g, gg = pg * g, b = pb * g
                     let m = max(r, gg, b)
                     if m > 0.55 {
                         // zachová odstín (bez míchání do bílé) – film v2 ve webu rameno přesně vrátí a světla stočí sám
                         let fm = 0.55 + 0.45 * (1 - exp(-(m - 0.55) / 0.45)), kk = fm / m
                         r *= kk; gg *= kk; b *= kk
                     }
+                    toP3(&r, &gg, &b) // originál je v Display P3 (soubor „blobp3“)
                     let o = (y * W + x) * 4
                     out[o] = lut[min(4096, Int(r * 4096))]
                     out[o + 1] = lut[min(4096, Int(gg * 4096))]
@@ -247,7 +269,7 @@ enum RawDevelop {
     }
 
     private static func encode(_ px: inout [UInt8], w: Int, h: Int, gray: Bool, type: UTType, quality: Double) -> Data? {
-        let cs = gray ? CGColorSpaceCreateDeviceGray() : srgb
+        let cs = gray ? CGColorSpaceCreateDeviceGray() : p3cs
         let info = gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
         let cg: CGImage? = px.withUnsafeMutableBytes { p in
             CGContext(data: p.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: gray ? w : w * 4,

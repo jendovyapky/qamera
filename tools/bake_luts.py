@@ -92,9 +92,9 @@ def log_identity(n):
     return .18 * 2 ** (t * (LOG_HI - LOG_LO) + LOG_LO)
 
 
-def bake_log(film, prt, n, simulate, init_params):
+def bake_log(film, prt, n, simulate, init_params, p3=False, olive=False):
     p = init_params(film, prt or 'kodak_portra_endura')
-    p.io.input_color_space = 'sRGB'; p.io.input_cctf_decoding = False
+    p.io.input_color_space = 'Display P3' if p3 else 'sRGB'; p.io.input_cctf_decoding = False
     p.io.output_color_space = 'sRGB'; p.io.output_cctf_encoding = True
     p.io.scan_film = prt is None
     p.camera.auto_exposure = False
@@ -102,7 +102,12 @@ def bake_log(film, prt, n, simulate, init_params):
     p.debug.deactivate_spatial_effects = True; p.debug.deactivate_stochastic_effects = True
     p.film_render.grain.active = False; p.film_render.halation.active = False
     p.io.output_gamut_compress = dataclasses.replace(p.io.output_gamut_compress, algorithm='off')  # komprese stahovala bílou na 225 a ubírala sytost
-    return np.clip(np.asarray(simulate(log_identity(n), p), dtype=np.float64).reshape(n, n, n, 3), 0, 1)
+    x = log_identity(n)
+    if olive:  # C200O: ve stínech scény méně modré a trochu červené expozice (viz CHANGELOG 2026-11-15)
+        x = np.array(x, np.float64); y = x @ np.array([.22897, .69174, .07929] if p3 else [.2126, .7152, .0722])
+        w = np.clip((-.5 - np.log2(np.maximum(y, 1e-6) / .18)) / 2.5, 0, 1); w = w * w * (3 - 2 * w)
+        x[..., 2] *= 2 ** (-1.2 * w); x[..., 0] *= 2 ** (-.12 * w)
+    return np.clip(np.asarray(simulate(x, p), dtype=np.float64).reshape(n, n, n, 3), 0, 1)
 
 
 SCANNERS = {  # kontrast g (sklon S křivky), maximum, sytost, tóny v EV na kanál (R, G, B) ve stínech / středu / světlech
@@ -219,11 +224,12 @@ def main():
     ap.add_argument('--only', default='')
     ap.add_argument('--cube', action='store_true', help='uložit i .cube (appka si .cube umí vyrobit sama při exportu)')
     ap.add_argument('--log', action='store_true', help='film v2: log vstup ze scénického světla → luts/log/')
+    ap.add_argument('--p3', action='store_true', help='jako --log, ale vstup v Display P3 → luts/p3/ (jen pro barvy mimo Rec.709 v appce; i C200O)')
     ap.add_argument('--scanner', default=None, choices=list(SCANNERS), help='sken negativu místo tisku → luts/scan/<skener>/')
     ap.add_argument('--out', default=None)
     ap.add_argument('--bw', action='store_true', help='černobílé filmy (vlastní model) do luts/log/ – potřebuje luts/log/P400.png')
-    a = ap.parse_args()
-    a.out = a.out or os.path.join(os.path.dirname(__file__), '..', 'luts', *(['scan', a.scanner] if a.scanner else ['log'] if a.log else []))
+    a = ap.parse_args(); a.log = a.log or a.p3
+    a.out = a.out or os.path.join(os.path.dirname(__file__), '..', 'luts', *(['scan', a.scanner] if a.scanner else ['p3'] if a.p3 else ['log'] if a.log else []))
     if a.bw: return bake_bw(os.path.join(os.path.dirname(__file__), '..', 'luts', 'log'), a.size)
     if a.spektrafilm: sys.path.insert(0, a.spektrafilm)
     SOFTEN_SET(a.soften)
@@ -231,12 +237,12 @@ def main():
     from PIL import Image
     os.makedirs(a.out, exist_ok=True)
     meta = []
-    for code, (film, prt) in FILMS.items():
+    for code, (film, prt) in {**FILMS, **({'C200O': FILMS['C200']} if a.p3 else {})}.items():
         if a.only and code not in a.only.split(','): continue
         if a.scanner and prt is None: continue  # diapozitiv se skenuje rovnou jako pozitiv
         if code in V2_LOG_ONLY and (a.scanner or not a.log): continue  # film V2 má jen log LUT
         t = time.time(); n = a.size
-        lut = bake_scan(film, n, a.scanner or prt, simulate, init_params) if a.scanner or prt == 'kino' else bake_log(film, prt, n, simulate, init_params) if a.log else bake(code, film, prt, n, simulate, init_params)
+        lut = bake_scan(film, n, a.scanner or prt, simulate, init_params) if a.scanner or prt == 'kino' else bake_log(film, prt, n, simulate, init_params, a.p3, code == 'C200O') if a.log else bake(code, film, prt, n, simulate, init_params)
         img = np.zeros((n, n * n, 3), np.uint8)  # y = g, x = r + b*n
         for b in range(n): img[:, b * n:(b + 1) * n] = np.round(lut[b] * 255)
         Image.fromarray(img).save(os.path.join(a.out, f'{code}.png'), optimize=True)
@@ -245,12 +251,12 @@ def main():
             f.write(''.join(f'# {h.format(code=code, film=film)}\n' for h in HEADER))
             f.write(f'TITLE "Qamera {code}"\nLUT_3D_SIZE {n}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n')
             for v in lut.reshape(-1, 3): f.write(f'{v[0]:.6f} {v[1]:.6f} {v[2]:.6f}\n')
-        meta.append({'code': code, 'film': film, 'print': prt, 'size': n, **({'input': 'log2(x/0.18) -8..+6 EV', **({'scanner': a.scanner} if a.scanner else {})} if a.log or a.scanner else {'soften': SOFTEN})})
+        meta.append({'code': code, 'film': film, 'print': prt, 'size': n, **({'input': 'log2(x/0.18) -8..+6 EV' + (' Display P3' if a.p3 else ''), **({'scanner': a.scanner} if a.scanner else {})} if a.log or a.scanner else {'soften': SOFTEN})})
         print(f'{code:8s} {film:24s} {time.time() - t:5.1f} s', flush=True)
     path = os.path.join(a.out, 'films.json')
     old = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else []
     keep = [m for m in old if m['code'] not in {x['code'] for x in meta}]
-    json.dump(sorted(keep + meta, key=lambda m: list(FILMS).index(m['code'])), open(path, 'w', encoding='utf-8'), indent=1)
+    json.dump(sorted(keep + meta, key=lambda m: (list(FILMS) + ['C200O']).index(m['code'])), open(path, 'w', encoding='utf-8'), indent=1)
 
 
 if __name__ == '__main__':

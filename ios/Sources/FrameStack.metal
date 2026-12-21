@@ -23,7 +23,7 @@ kernel void qstack(device const half4 *src [[buffer(0)]], device float4 *sum [[b
     float3 l = float3(1.6605 * r0 - 0.5876 * g0 - 0.0728 * b0,
                       -0.1246 * r0 + 1.1329 * g0 - 0.0083 * b0,
                       -0.0182 * r0 - 0.1006 * g0 + 1.1187 * b0);
-    l = max(l, float3(0.0));
+    // záporné složky = barvy mimo Rec.709 (LED, neon), nechat – RawDevelop je uloží do Display P3
     bool useMx = (P.flags & 1u) != 0u, useSq = (P.flags & 2u) != 0u;
     if (P.first != 0u) {
         sum[i] = float4(l, 1.0);

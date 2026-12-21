@@ -246,11 +246,22 @@ final class DemoModel: ObservableObject {
     }
 
     /// originál z galerie appky zmenšený ImageIO (HEIC i JPEG, natočení podle EXIF)
-    nonisolated static func load(_ url: URL, _ max: Int) -> UIImage? {
+    /// „blobp3“ v názvu = pixely v Display P3 (shader dostane wide); starší soubory se berou číselně jako sRGB = vypadají jako dřív.
+    /// srgb: true = převést do sRGB (ukázky filmů, Film scan)
+    nonisolated static func load(_ url: URL, _ max: Int, srgb: Bool = false) -> UIImage? {
         guard let s = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                                                    kCGImageSourceThumbnailMaxPixelSize: max] as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg)
+        let std = CGColorSpace(name: CGColorSpace.sRGB)!
+        if url.lastPathComponent.contains("-blobp3-") {
+            if srgb {
+                guard let g = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: 0, space: std, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return UIImage(cgImage: cg) }
+                g.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+                return g.makeImage().map { UIImage(cgImage: $0) }
+            }
+            return UIImage(cgImage: cg.copy(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!) ?? cg)
+        }
+        return UIImage(cgImage: FilmShader.isP3(cg.colorSpace) ? (cg.copy(colorSpace: std) ?? cg) : cg)
     }
 
     // MARK: hodnoty
@@ -392,6 +403,7 @@ final class DemoModel: ObservableObject {
     /// hodnoty shaderu + hloubka (dfx, dimg) pro FilmShader
     func fx(_ m0: [String: Any]?, _ p: [String: Any]) -> [String: Any]? {
         guard var m = m0 else { return nil }
+        m["wide"] = file.lastPathComponent.contains("-blobp3-")
         let ar0 = Double(cropAR)
         if ((p["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { // tone fusion: mapa zisku z originálu (jednou, na pozadí)
             if let t = tfImage { m["tfimg"] = CropMath.apply(t, crop, 640, (640 / max(ar0, 0.1)).rounded()) } else { startTF() }

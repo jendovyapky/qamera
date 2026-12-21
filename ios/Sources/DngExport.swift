@@ -37,7 +37,7 @@ enum DngExport {
         let dev = Double((x["dev"] as? Int) ?? 4096)
         let big = ((m["max"] as? Int) ?? 4096) > 4096   // velký export: vyvolat v plném rozlišení DNG
         let ms = big ? 16384 : Int(min(5120, dev / max(cw, ch)))
-        var img = try RawDevelop.developFloat(data, maxSide: ms, ev: ev, gains: gains, denoise: false, clean: clean)
+        var img = try RawDevelop.developFloat(data, maxSide: ms, ev: ev, gains: gains, denoise: false, clean: clean, wide: (x["p3"] as? Bool) ?? false)
         let E = img.extent
         // 2) výřez hledáčku (uprostřed), zrcadlo přední kamery, natočení telefonu (rotCanvas ve webu = po směru hodin)
         let vw = (E.width * cw).rounded(), vh = (E.height * ch).rounded()

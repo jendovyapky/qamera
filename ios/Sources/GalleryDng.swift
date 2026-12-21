@@ -33,7 +33,8 @@ extension GalleryModel {
         }
         var ow = (mx > 4096 ? (ar >= 1 ? mx : mx * ar) : min(W, 4096)).rounded(), oh = (ow / ar).rounded()
         if oh > mx { oh = mx; ow = (oh * ar).rounded() }
-        guard let uni = FilmParams.uniforms(P, w: Int(ow), h: Int(oh)) else { return nil }
+        guard var uni = FilmParams.uniforms(P, w: Int(ow), h: Int(oh)) else { return nil }
+        uni["wide"] = (x["p3"] as? Bool) ?? false
         let m: [String: Any] = ["mode": "film", "file": dn, "x": x, "crop": crop, "max": Int(mx), "uni": uni, "id": it.id % 100000]
         if mx > 4096 { Ladeni.log("export z DNG ve velkém: \(Int(ow))×\(Int(oh))") }
         let d: Data? = await withCheckedContinuation { (k: CheckedContinuation<Data?, Never>) in
@@ -100,7 +101,7 @@ extension GalleryModel {
             guard GalleryStore.putData(n, d) != nil else { return nil }
             written.append(n); return n
         }
-        guard let bn = put("blob", "jpg", main) else { return false }
+        guard let bn = put(CaptureSave.blobField(px.p3), "jpg", main) else { return false }
         var rec = r
         rec["id"] = NSNumber(value: nid)
         rec["blob"] = ["__n": bn, "t": "image/jpeg", "n": main.count] as [String: Any]

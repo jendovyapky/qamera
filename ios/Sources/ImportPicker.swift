@@ -194,7 +194,7 @@ enum ImportSave {
         let rid = uid(), id = String(rid)
         var written: [String] = []
         do {
-            let bn = name(id, "blob", "jpg")
+            let bn = name(id, CaptureSave.blobField(FilmShader.isP3(th.colorSpace)), "jpg") // fotky z iPhonu jsou v Display P3
             guard let bsz = GalleryStore.adopt(from: jn, to: bn) else { throw QError(message: "originál se nepřesunul") }
             written.append(bn)
             var P = FilmParams.db.def; P["film"] = "NONE"

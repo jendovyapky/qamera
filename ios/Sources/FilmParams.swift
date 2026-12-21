@@ -37,7 +37,7 @@ enum FilmParams {
     }
     private static var lutCache: [String: Bool] = [:]
     private static let lock = NSLock()
-    private static func has(_ p: String) -> Bool {
+    static func has(_ p: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if let v = lutCache[p] { return v }
         let v = lutExists(p); lutCache[p] = v; return v
