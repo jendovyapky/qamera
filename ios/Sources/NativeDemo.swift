@@ -876,7 +876,7 @@ final class DemoModel: ObservableObject {
                 guard g == self.thumbGen else { return }
                 var p = self.P; p["film"] = f.id
                 guard let u = await self.uniAsync(p, tw, th), g == self.thumbGen else { continue }
-                if let im = self.off.image(tsrc, u, tw, th, mask: tmask, mask2: tmask2) { self.thumbs[f.id] = im }
+                if let im = self.off.image(tsrc, u, tw, th, still: true, mask: tmask, mask2: tmask2) { self.thumbs[f.id] = im }
             }
         }
     }
@@ -901,6 +901,17 @@ final class DemoModel: ObservableObject {
     }
     /// masky a hloubka doběhly (i neúspěšně) – export bez obrazovky na ně čeká
     private(set) var masksDone = false, depthDone = false
+    /// celá fotka se vším (masky, štětec, hloubka / Bokeh, Fusion) do mx px – Blob karta a arch
+    func renderImage(_ mx: Int) async -> UIImage? {
+        let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
+        var t = 0
+        while needM, !(masksDone && (!needD || depthDone)), t < 300 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 }
+        if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
+        guard let big = Self.load(file, max(640, mx)), let cg = big.cgImage else { return nil }
+        let (w, h) = outSize(cg.width, cg.height, mx)
+        guard let u = await uniAsync(P, w, h) else { return nil }
+        return off.image(CropMath.apply(CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h)))
+    }
     /// export bez obrazovky (nativní galerie): JPEG ≤ 4096 px stejně jako Export v editoru; počká na masky / hloubku, když je úpravy chtějí
     func exportJPEG() async -> Data? {
         let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
@@ -1078,7 +1089,7 @@ final class DemoCanvasView: UIView {
         var fail: String?
         let exc = QCatch.run {
             guard let d = self.ml.nextDrawable(), let cb = fs.gpu.queue.makeCommandBuffer() else { fail = "není plocha"; return }
-            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb, mask: mk, mask2: mk2) } catch { fail = error.localizedDescription; return }
+            do { try fs.encode(src, log: false, mirror: false, zoom: 1, time: 0, maxSide: max(self.ml.drawableSize.width, self.ml.drawableSize.height) + 1, out: d.texture, cb: cb, still: true, mask: mk, mask2: mk2) } catch { fail = error.localizedDescription; return }
             cb.present(d)
             cb.commit()
         }

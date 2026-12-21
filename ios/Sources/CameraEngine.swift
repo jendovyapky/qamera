@@ -398,7 +398,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private var errObs: NSObjectProtocol?
     private var errRetry = 0
     private func stopNow() {
-        vq.sync { if let r = self.rec { self.rec = nil; r.writer.cancelWriting(); r.done?(nil, "kamera se zastavila") } }
+        vq.sync { if let r = self.rec { Ladeni.log("klip: kamera se zastavuje – záznam se dokončí"); self.finishRec(r) } } // hovor / zamčení / odchod: natočené se uloží, nezahodí
         if let o = errObs { NotificationCenter.default.removeObserver(o); errObs = nil }
         session?.stopRunning(); session = nil; device = nil; videoOut = nil; paused = false; audioOut = nil; audioIn = nil
     }

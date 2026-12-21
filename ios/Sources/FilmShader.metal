@@ -205,6 +205,7 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         if (uFV > 1.5) bc = unShoulder(bc); gShL = log2(max(luma(bc * exp2(uExp)), 1e-5) / 0.18); }
     if (uTF > 0.0) gTF = tfT.sample(S0, uv).r * 8.0 - 4.0; // tone fusion: mapa zisku v EV (R = (G + 4) / 8)
     lin *= float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22);
+    float3 lin0 = lin; // před maskami / filtrem / exp. negativu / bleskem – z poměru se pozná místní zisk
     /* masky (jen nativní editor): lokální expozice / teplota / sytost / kontrast na světle scény před filmem – jako upravit scénu před focením.
        R = předmět, G = obloha, B = pozadí (1 − předmět + štětec); masky se sčítají (jako Lightroom) */
     if (uMk > 0.5) { float4 mk = mkT.sample(SM, uv); float ws = mk.r, wk = mk.g, wb = mk.b, wd = mdT.sample(SM, uv).r;
@@ -236,12 +237,15 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
     /* mist filtr před objektivem (model spektrafilmu, diffusion.py): E = (1 − p)·E + p·(K * E), K = jádro + halo + bloom
        z exponenciál v µm políčka; halo teplé venku, studené uvnitř (energie po kanálech zachovaná). Na světle scény, ze zdroje jen rozdíl
        proti ostrému zdroji (ať zůstanou úpravy), světla nad bílou z mapy světel. uMist 1 = Glimmerglass, 2 = Black Pro-Mist, 3 = CineBloom */
+    /* místní zisk úprav (masky, polarizační, exp. negativu, blesk): okolí ze zdroje ho nezná → násobí se jím K, ať rovnoměrně upravená plocha
+       nevypadá pro DIR / rozptyl / mist jako kontrast (dřív maska +1 EV dala +1,4–1,6 EV) */
+    float3 gN = clamp((lin + 1e-3) / (lin0 * uLF + 1e-3), float3(0.0625), float3(16.0));
     if (uMist > 0.5 && uMistP > 0.0) {
         float ppu = tsz0.y / (uUmF * uZoom / uCover.y); int fm = int(uMist + 0.5);
         float lc = fm == 1 ? 10.0 : (fm == 2 ? 16.0 : 20.0), lh = fm == 1 ? 50.0 : (fm == 2 ? 95.0 : 200.0), lb = fm == 1 ? 260.0 : (fm == 2 ? 380.0 : 1000.0);
         float al = fm == 1 ? 3.2 : (fm == 2 ? 3.5 : 2.5), wc = fm == 1 ? 0.6 : (fm == 2 ? 0.4 : 0.22), wh = fm == 1 ? 0.3 : (fm == 2 ? 0.47 : 0.3), warm = fm == 1 ? 0.0 : (fm == 2 ? 0.65 : 0.85);
         float bs = fm == 3 ? 2.5 : 2.5, b1 = pow(bs, al - 2.0); float wb1 = b1 / (1.0 + b1), wb2 = 1.0 / (1.0 + b1); // bloom r^-alfa: vnitřní / vnější složka
-        float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF;
+        float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF * gN;
         float2 hs = float2(hlT.get_width(), hlT.get_height()); float3 sh0 = nLin(tex, uv, 0.0, U);
         float lam[5] = { lc, lh / 1.6, lh * 1.6, lb / bs, lb * bs };
         float3 ow = clamp(0.5 + 0.5 * warm * float3(1.3, 0.15, -1.45), float3(0.0), float3(1.0)); // podíl vnějšího hala po kanálech
@@ -249,11 +253,14 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         float3 acc = float3(0.0);
         for (int i = 0; i < 5; i++) { float s = 1.8 * lam[i] * ppu; float sh = s * hs.y / tsz0.y; float Lh = max(0.0, log2(max(sh, 1.0)) + 0.4);
             acc += (nGb(tex, uv, s, tsz0, U) + float3(hlT.sample(SM, uv, level(Lh)).a * uHE)) * wgt[i]; }
-        lin += uMistP * (acc - sh0 - float3(hlT.sample(SM, uv, level(0.0)).a * uHE)) * K; lin = max(lin, float3(uWide > 0.5 ? -64.0 : 0.0)); }
+        /* na světle scény (rameno vrácené jako blok nv); od pixelu se odečte jen jeho ostrý zdroj, ne energie nad bílou z mapy světel – jinak by malé lampy zčernaly */
+        float3 Ee = float3(exp2(uExp)), lu = unShoulder(lin / Ee) + float3(hlT.sample(SM, uv, level(0.0)).a * uHE) * (K / Ee); // + vlastní energie nad bílou
+        lu = max(lu + uMistP * (acc - sh0 - float3(hlT.sample(SM, uv, level(0.0)).a * uHE)) * (K / Ee), lu * (1.0 - uMistP));
+        lin = shoulderF(lu) * Ee; }
     float3 gDir = float3(0.0);
     if (uNV > 0.5) {
         float ppu = tsz0.y / (uUmF * uZoom / uCover.y);
-        float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF;
+        float3 K = exp2(uExp) * float3(1.0 + uTemp * 0.22, 1.0 + uTint * 0.1, 1.0 - uTemp * 0.22) * uLF * gN;
         float3 Ee = float3(exp2(uExp)), K1 = K / Ee, lu = unShoulder(lin / Ee); // jen rozdíl proti ostrému zdroji (jako web)
         float s1 = 0.94 * 9.4 * ppu, s2 = 3.3 * 9.4 * ppu;
         if (s2 > 0.35) lu += (nGb(tex, uv, s1, tsz0, U) * 0.6235 + nGb(tex, uv, s2, tsz0, U) * 0.3765 - nLin(tex, uv, 0.0, U)) * K1 * float3(0.78, 0.65, 0.67) * min(uStr, 1.0);

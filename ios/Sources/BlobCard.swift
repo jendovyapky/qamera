@@ -315,7 +315,7 @@ final class BlobModel: ObservableObject {
             return CGFloat(o >= 5 ? h / w : w / h)
         }()
         let fake = GalItem(id: item.id, file: item.file, P: P, film: item.film, date: item.date, clip: nil, arch: false, key: "", ar: ar)
-        return g.renderItem(fake, side: side)
+        return g.renderItem(fake, side: side, full: true)
     }
     private func loadPhoto() {
         busy = true

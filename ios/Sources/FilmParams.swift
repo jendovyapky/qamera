@@ -177,8 +177,9 @@ enum FilmParams {
         var t = tf[0]; for j in 0..<4 where x >= br[j] && x <= br[j + 1] { t = tf[j] + (tf[j + 1] - tf[j]) * (x - br[j]) / (br[j + 1] - br[j]) }
         return (Double(i + 1), min(0.99, t * [0.65, 0.75, 1.0][i]))
     }
-    static func uniforms(_ P0: [String: Any], w: Int, h: Int, iso isoIn: Double? = nil, seed: Double = 7, hasE: Bool = false, zoom: Double = 1) -> [String: Any]? {
+    static func uniforms(_ P0: [String: Any], w: Int, h: Int, iso isoIn: Double? = nil, seed: Double = 7, hasE hasE0: Bool = false, zoom: Double = 1) -> [String: Any]? {
         var P = db.def; for (k, v) in P0 { P[k] = v }
+        let hasE = hasE0 || (P0["_hl"] as? Bool ?? false) // fotka z foťáku / RAW: skutečná světla (mapa z inverze ramene) → záře jako v hledáčku
         let fcode = P["film"] as? String
         let f = film(fcode) ?? film("P400") ?? [:]
         let gtype = (P["gtype"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (film(fcode)?["g"] as? String) ?? "classic"
@@ -219,9 +220,10 @@ enum FilmParams {
         let fbw = truthy(f["bw"])
         let g3 = grv >= 3 && fv > 1 && L && (!fbw || bwL), gW = Double(w), gH = Double(h)
         let pGrain = nz(P["grain"], 0), pGsize = nz(P["gsize"], 1)
-        let gNf = 4250 * gH / max(gW, gH) * fk / (pGsize * vmGsize) / (0.84 + 0.16 * isoK) / max(zoom, 1e-3) // digitální zoom hledáčku: zrno zůstane stejně velké vůči obrazu
+        let bq = bwL && truthy(P["bwg"]), gIs = bq ? isoK.squareRoot() : 0.84 + 0.16 * isoK, gIa = bq ? pow(isoK, 0.8) : 0.84 + 0.16 * isoK // ČB zrno podle citlivosti (bwg 1)
+        let gNf = 4250 * gH / max(gW, gH) * fk / (pGsize * vmGsize) / gIs / max(zoom, 1e-3) // digitální zoom hledáčku: zrno zůstane stejně velké vůči obrazu
         let gNe = min(gNf, gH)
-        let gA = g3 ? pGrain / 0.5 * vmGrain * (0.84 + 0.16 * isoK) * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0
+        let gA = g3 ? pGrain / 0.5 * vmGrain * gIa * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0
         u["uGE"] = [0.232 * gA, 0.152 * gA, 0.208 * gA]; u["uGN"] = gNe; u["uGP"] = grv >= 4 ? 1.0 : 0
         let nv = or(P["nv"], 0) >= 1 && fv > 1 && L && (!fbw || bwL), nh = negHal(fb)
         u["uNV"] = nv ? 1.0 : 0; u["uUmF"] = 36000 * fk * gH / max(gW, gH); u["uNH"] = nh

@@ -87,7 +87,8 @@ final class GalleryModel: ObservableObject {
         guard let idn = Self.num(r["id"]) else { return nil }
         let clip = Self.ref(r["clip"]), arch = (r["kind"] as? String) == "arch"
         guard let file = Self.ref(r["blob"]) ?? Self.ref(r["cframe"]) else { return nil }
-        let P = (r["P"] as? [String: Any]) ?? [:]
+        var P = (r["P"] as? [String: Any]) ?? [:]
+        if r["hl"] != nil { P["_hl"] = true } else { P.removeValue(forKey: "_hl") } // záře se skutečnými světly jako v hledáčku a editoru
         let pj = (try? JSONSerialization.data(withJSONObject: P, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let film = arch ? "ARCH" : clip != nil ? (((P["cf"] as? String) ?? (P["film"] as? String)) ?? "") : ((P["film"] as? String) ?? "")
         var ar: CGFloat = 0.75
@@ -220,7 +221,22 @@ final class GalleryModel: ObservableObject {
             }
         }
     }
-    func renderItem(_ it: GalItem, side: Int = 480) -> UIImage? {
+    /// úpravy, které umí jen editor (masky, štětec, hloubka, Fusion) → Blob karta a arch je musí kreslit přes DemoModel
+    static func needsFull(_ P: [String: Any]) -> Bool {
+        if let m = P["mask"] as? [String: Any], !m.isEmpty { return true }
+        if let s = P["mstroke"] as? [String: Any], !s.isEmpty { return true }
+        if let d = P["depth"] as? [String: Any], (d["mode"] as? String).map({ !$0.isEmpty && $0 != "off" }) ?? false { return true }
+        return (num(P["tf"]) ?? 0) > 0
+    }
+    func renderItem(_ it: GalItem, side: Int = 480, full: Bool = false) -> UIImage? {
+        if full, it.clip == nil, !it.arch, Self.needsFull(it.P), !Thread.isMainThread {
+            let sem = DispatchSemaphore(value: 0); var out: UIImage?
+            Task { @MainActor in
+                let m = DemoModel(file: it.file, P: it.P, films: [])
+                out = await m.renderImage(side); sem.signal()
+            }
+            if sem.wait(timeout: .now() + 40) == .success, let out { return out }
+        }
         guard let base = DemoModel.load(it.file, max(640, side)), let cg = base.cgImage else { return nil }
         if it.clip != nil || it.arch { return base }
         let c = (it.P["crop"] as? [String: Any]) ?? [:]

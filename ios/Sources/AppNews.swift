@@ -4,6 +4,12 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.99", [
+            "<b>Klip se neztratí</b> – při hovoru, zamčení nebo odchodu z appky se natočené uloží. Objektiv se během natáčení přepnout nedá.",
+            "<b>Přední kamera a světlo</b> jsou zpátky v Pomůckách.",
+            "Záře v editoru, exportu a hledáčku je stejná, masky drží nastavenou sílu, Blob karta a arch mají i masky, Bokeh a Fusion.",
+            "Mist filtr už nedělá z malých světel tmavé tečky. Černobílé filmy mají grain podle citlivosti (PAN50 nejjemnější).",
+        ]),
         ("0.8.98", [
             "<b>Mist filtry</b> – Glimmerglass, Black Pro-Mist a CineBloom jako sklo před objektivem: záře kolem světel podle fyzikálního modelu ze spektrafilmu. Ve foťáku v Pomůckách, v editoru v nastavení filmu (se sílou).",
             "<b>Nové filmy LPUR a LTUR</b> – ve stylu LomoChrome Purple (zeleň do fialova) a Turquoise (nebe do oranžova).",

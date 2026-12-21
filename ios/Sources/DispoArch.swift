@@ -146,7 +146,7 @@ extension GalleryModel {
     }
 
     /// políčko s filmem pro arch / vyvolání (600 px delší strana, ořez z úprav)
-    func frameImage(_ it: GalItem, _ side: Int = 600) -> CGImage? { renderItem(it, side: side)?.cgImage }
+    func frameImage(_ it: GalItem, _ side: Int = 600) -> CGImage? { renderItem(it, side: side, full: true)?.cgImage }
 
     // MARK: arch
     func archToday() {

@@ -1496,7 +1496,7 @@ let FAV = store.get('fav', []);
 let HIDDEN = store.get('hiddenFilms', []);
 /* DEV (dev.qamera.pages.dev a appka): ve výběru jen sada, kterou Honza vybral 15. 11. – z každé skupiny skoro stejných filmů jeden
    (změřená ΔE mezi všemi filmy, nic v sadě není blíž než 2,4) + 4 nové černobílé. Ostatní filmy mají definice dál (uložené fotky se vykreslí) */
-const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'G200P', 'V3-500T', 'C200C', 'LPUR', 'LTUR', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
+const DEVSET = ['P400', 'G200', 'P800P', 'C200', '400H', 'P400U', 'P800C', 'V3-500T', 'LPUR', 'LTUR', 'TX400', 'AC100', 'PAN50', 'ORTHO', 'ULICE', 'RING', 'PRACH'], DEVHIDE = !!(window.QDEV || window.QNATIVE);
 const devOut = (f, dev = DEVHIDE) => dev && !f.own && !f.scan && f.code !== 'NONE' && !DEVSET.includes(f.code);
 const filmsOrdered = () => filmsOrd([S.film, S.P && S.P.film]);
 const filmsOrd = (cur, dev = DEVHIDE) => { let vis = FILMS.filter(f => (!HIDDEN.includes(f.code) && !devOut(f, dev)) || cur.includes(f.code));
@@ -2240,7 +2240,7 @@ void main(){
     c = mix(c, vec3(1.,.77,.24), .85*st*zh); c = mix(c, vec3(.2,.45,1.), .7*st*zl*(1.-zh)); }
   o = vec4(clamp(c,0.,1.), 1.);
 }`;
-const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, tf: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
+const DEF = () => ({ gv: 2, fv: 4, hv: 2, grv: 4, nv: 1, bwg: 1, film: 'P400', str: 1, exp: 0, temp: 0, tint: 0, con: 0, hil: 0, shad: 0, tf: 0, sat: 0, grain: .5, gsize: 1, gtype: null, hal: 1, bloom: .15, glow: null, vig: .25, fade: 0, sharp: 0, style: null, frame: null, dx: null,
   curve: { rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] }, hsl: Array.from({ length: 8 }, () => [0, 0, 0]),
   grade: { sh: [0, 0], mid: [0, 0], hi: [0, 0] }, tr: 0, crop: { ar: 0, s: 1, x: 0, y: 0, rot: 0 } });
 
@@ -2365,7 +2365,8 @@ class Engine {
     const g2 = (P.grv || 1) >= 2, gNeg = fv > 1 && v2 && (v2 !== 3 || (P.fv || 1) >= 3); // grv 2: klidnější zrno (jen nové úpravy)
     // grv 3: zrno v negativu před tabulkou filmu (jen filmy s log LUT); 35mm políčko = 4250 zrn na delší stranu (pixel 8,2 µm, na kterém je změřená σ), větší formát / menší zrno = víc
     const g3 = (P.grv || 1) >= 3 && fv > 1 && !!L && (!f.bw || bwL), gW = this.c.width, gH = this.c.height;
-    const gNf = o.gn || 4250 * gH / Math.max(gW, gH) * fk / (P.gsize * vm.gsize) / (.84 + .16 * isoK) / (o.zoom || 1), gNe = Math.min(gNf, gH), gA = g3 ? P.grain / .5 * vm.grain * (.84 + .16 * isoK) * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0; // ČB: tři vrstvy se sečtou do jedné → šum by se zprůměroval
+    const bq = bwL && P.bwg, gIs = bq ? Math.sqrt(isoK) : .84 + .16 * isoK, gIa = bq ? Math.pow(isoK, .8) : .84 + .16 * isoK; // bwg 1: ČB zrno podle citlivosti (PAN50 jemné, TX400 hrubší) – jen nové úpravy
+    const gNf = o.gn || 4250 * gH / Math.max(gW, gH) * fk / (P.gsize * vm.gsize) / gIs / (o.zoom || 1), gNe = Math.min(gNf, gH), gA = g3 ? P.grain / .5 * vm.grain * gIa * k * latG * gNe / gNf * (bwL ? 1.7 : 1) : 0; // ČB: tři vrstvy se sečtou do jedné → šum by se zprůměroval
     gl.uniform3f(u.uGE, .232 * gA, .152 * gA, .208 * gA); gl.uniform1f(u.uGN, gNe); gl.uniform1f(u.uGP, (P.grv || 1) >= 4 ? 1 : 0); // grv 4: zrno z částic (jen nové úpravy)
     /* nv 1: rozptyl, halation a DIR v negativu jako spektrafilm (jen film v2 s log LUT); políčko 35mm = 36 mm na delší stranu × formát */
     const nv = (P.nv || 0) >= 1 && fv > 1 && !!L && (!f.bw || bwL), nh = negHal(fb);

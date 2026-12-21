@@ -10,7 +10,7 @@ extension GalleryModel {
 
     func copyLook(_ it: GalItem) {
         var P = it.P
-        P["crop"] = nil; P["dx"] = nil
+        P["crop"] = nil; P["dx"] = nil; P["_hl"] = nil
         QStore.shared.set("clip", P)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         objectWillChange.send()

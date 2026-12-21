@@ -91,7 +91,10 @@ final class NativeApp {
             guard let self else { return [] }
             let on = self.flag("nc.spot", false)
             let mi = self.mistIdx()
-            return [["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on],
+            let fr = self.lens == "front", tc = self.torchOn
+            return [["t": "r", "id": "#tFlip", "ic": "flip", "l": "Kamera", "v": fr ? "PŘEDNÍ" : "ZADNÍ", "on": fr],
+                    ["t": "r", "id": "#tTorch", "ic": "flash", "l": "Světlo", "v": tc ? "ZAP" : "VYP", "on": tc],
+                    ["t": "r", "id": "#tSpot", "ic": "spot", "l": "Bodové měření", "v": on ? "ZAP" : "VYP", "on": on],
                     ["t": "r", "id": "#tMist", "ic": "mist", "l": "Filtr před objektivem", "v": NativeApp.mists[mi].0, "on": mi > 0]]
         }
         touch.spotMode = flag("nc.spot", false)
@@ -290,13 +293,21 @@ final class NativeApp {
         return a
     }
     static func zs(_ z: Double) -> String { (z == z.rounded() ? String(Int(z)) : String(z).replacingOccurrences(of: ".", with: ",")) + "×" }
+    /// během natáčení / dlouhé expozice / RAW se kamera nesmí restartovat (zahodilo by to záběr)
+    private func camBusy(_ what: String) -> Bool {
+        guard rt.busy == "clip" || rt.busy == "exp" || rt.busy == "raw" || NativeShot.shared.busy else { return false }
+        toast(rt.busy == "clip" ? "Během natáčení nejde \(what)" : "Počkej, až se dofotí"); return true
+    }
     private func setLens(_ z: Double) {
         if lens == "front" {
+            if flag("ffull", false) != (z < 1), camBusy("přepnout objektiv") { return }
             let full = z < 1
             if full != flag("ffull", false) { store.set("ffull", full); zsel = z; startCam() }
             return
         }
         let was = lens
+        let nl = z < 1 ? "ultra" : (tele > 1.5 && z >= tele - 0.01 ? "tele" : "wide")
+        if nl != was, camBusy("přepnout objektiv") { layout(); return }
         zsel = z
         if z < 1 { lens = "ultra"; st.vz = 1 }
         else if tele > 1.5 && z >= tele - 0.01 { lens = "tele"; st.vz = z / tele }
@@ -306,6 +317,7 @@ final class NativeApp {
         layout(); ctlLists()
     }
     func flipCamera() {
+        if camBusy("přepnout kameru") { return }
         lens = lens == "front" ? "wide" : "front"; zsel = 1; st.vz = 1
         blurFor(0.5); startCam(); layout()
     }
@@ -390,7 +402,7 @@ final class NativeApp {
             }
         }
     }
-    private func restartIfOg() { if ogWant != camOg, rt.live { blurFor(0.4); startCam() } }
+    private func restartIfOg() { if ogWant != camOg, rt.live, !camBusy("změnit open gate") { blurFor(0.4); startCam() } }
     private func blurFor(_ s: Double) { blur = true; configureVf() }
     private func syncAudio() {
         let want = mode == "KLIP" && flag("nmic", true) && rt.live
@@ -652,6 +664,9 @@ final class NativeApp {
             case "#tKeepDng": toggle("keepDng", false)
             case "#tOgF": toggle("ogf", true); ogBad.remove(lens); restartIfOg()
             case "#tOg": toggle("og", false); ogBad.remove(lens); restartIfOg()
+            case "#tFlip": torchOn = false; cam.torch(false); flipCamera()
+            case "#tTorch":
+                if lens == "front" { toast("Přední kamera světlo nemá") } else { torchOn.toggle(); cam.torch(torchOn) }
             case "#tMist":
                 let i = (mistIdx() + 1) % NativeApp.mists.count; store.set("nc.mist", i)
                 if i > 0 { toast(NativeApp.mists[i].2) }
@@ -672,7 +687,8 @@ final class NativeApp {
     private func focus(_ p: CGPoint, lock: Bool) {
         guard rt.live, rt.busy.isEmpty || rt.busy == "clip" else { return }
         let z = max(1, st.vz)
-        let x = 0.5 + (Double(p.x) - 0.5) / z, y = 0.5 + (Double(p.y) - 0.5) / z
+        var x = 0.5 + (Double(p.x) - 0.5) / z; let y = 0.5 + (Double(p.y) - 0.5) / z
+        if lens == "front" { x = 1 - x } // hledáček přední kamery je zrcadlený
         let spot = flag("nc.spot", false)
         cam.focus(x: x, y: y, lock: lock, expo: !spot)
         if spot { cam.spotPt = CGPoint(x: x, y: y); touch.spotAt(p) }
@@ -737,7 +753,7 @@ final class NativeApp {
                 left -= 1
                 if left > 0 { self.touch.count(left); UISelectionFeedbackGenerator().selectionChanged(); return }
                 t.invalidate(); self.countdown = nil; self.touch.count(nil); self.rt.busy = ""; self.push()
-                self.fire()
+                if self.screen == "camera", self.gal == nil { self.fire() }
             }
             return
         }
@@ -1243,8 +1259,11 @@ final class NativeApp {
             ["code": f["code"] ?? "", "sub": f["sub"] ?? "", "c": f["c"] ?? [], "v2": (f["v2"] as? Bool) ?? ((FilmParams.num(f["v2"]) ?? 0) != 0), "gl": FilmParams.num(f["gl"]) ?? 0]
         }
     }
+    var torchOn = false
     private func openGallery() {
         guard gal == nil, let ctl else { return }
+        if rt.busy == "timer" { countdown?.invalidate(); countdown = nil; rt.busy = ""; touch.count(nil); push() } // samospoušť nesmí vyfotit pod galerií
+        if torchOn { torchOn = false; cam.torch(false) }
         sheet = ""
         let model = GalleryModel(films: filmsInfo(), pending: Array(pendDel.keys))
         model.native = true
@@ -1292,7 +1311,8 @@ final class NativeApp {
     }
     private func openEditor(_ id: Int) {
         guard let r = Self.rec(id), let n = ((r["blob"] as? [String: Any])?["__n"] as? String), let url = GalleryStore.file(n) else { gal?.say("Originál fotky chybí"); return }
-        let P = (r["P"] as? [String: Any]) ?? [:]
+        var P = (r["P"] as? [String: Any]) ?? [:]
+        if r["hl"] != nil { P["_hl"] = true } else { P.removeValue(forKey: "_hl") }
         let ed = CamSheet.ordered((P["film"] as? String) ?? st.film, sheetIn()).map { f -> [String: Any] in
             ["code": f["code"] ?? "", "sub": f["sub"] ?? "", "c": f["c"] ?? [], "v2": (f["v2"] as? Bool) ?? ((FilmParams.num(f["v2"]) ?? 0) != 0), "gl": FilmParams.num(f["gl"]) ?? 0]
         }

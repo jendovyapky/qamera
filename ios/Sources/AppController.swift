@@ -179,8 +179,11 @@ final class AppController: UIViewController {
         CameraEngine.markOk()
         vol?.pause()
         motionOn(false)
+        var bg = UIBackgroundTaskIdentifier.invalid
+        bg = UIApplication.shared.beginBackgroundTask(withName: "klip") { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } // čas na dopsání natáčeného klipu
         if CameraEngine.shared.isOn { CameraEngine.shared.stop() }
         napp?.background()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } }
     }
 
     // MARK: pro NativeApp

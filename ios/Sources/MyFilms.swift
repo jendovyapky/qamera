@@ -12,7 +12,7 @@ enum Recipes {
     static var all: [[String: Any]] { (QStore.shared.get("recipes") as? [[String: Any]]) ?? [] }
     static func of(_ P: [String: Any]) -> [String: Any] {
         var r = P
-        for k in ["crop", "dx", "tr", "frame", "mask", "mstroke", "depth"] { r[k] = nil }
+        for k in ["crop", "dx", "tr", "frame", "mask", "mstroke", "depth", "_hl"] { r[k] = nil }
         return r
     }
     static func save(_ name: String, _ P: [String: Any]) {
