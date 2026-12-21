@@ -136,6 +136,8 @@ struct FrameBar: View {
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: u))
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: 160, height: 160)
+            let tol = CMTime(seconds: d / 30, preferredTimescale: 600)   // jinak se vrací jen klíčové snímky a náhledy se opakují
+            gen.requestedTimeToleranceBefore = tol; gen.requestedTimeToleranceAfter = tol
             var out: [UIImage] = []
             for i in 0..<9 {
                 if let c = try? gen.copyCGImage(at: CMTime(seconds: d * (Double(i) + 0.5) / 9, preferredTimescale: 600), actualTime: nil) { out.append(UIImage(cgImage: c)) }
