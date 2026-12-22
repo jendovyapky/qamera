@@ -4,6 +4,9 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.103", [
+            "Fotka se zoomem má stejný jas jako hledáček.",
+        ]),
         ("0.8.102", [
             "Blob karta je v editoru v Efektech vedle Hloubky.",
         ]),

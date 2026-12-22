@@ -127,10 +127,10 @@ enum RawDevelop {
         return m.isFinite && m > 0 ? m : nil
     }
 
-    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false, logOut: Bool = false) throws -> Output {
+    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false, logOut: Bool = false, meter: ((Int, Int) -> CGRect)? = nil) throws -> Output {
         let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
         guard let img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
-        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: fixedEV, targetMean: targetMean, logOut: logOut)
+        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: fixedEV, targetMean: targetMean, logOut: logOut, meter: meter)
     }
 
     /// Vyvolání pro export z DNG: stejná expozice a rameno jako fotka v galerii, ale bez 8bitového mezikroku –
@@ -196,7 +196,7 @@ enum RawDevelop {
         b = m[6] * r0 + m[7] * g0 + m[8] * b0
     }
 
-    static func develop(image img0: CIImage, maxSide: Int = 4096, hlMax: Int = 512, fixedEV: Double?, logInput: Bool = false, targetMean: Double? = nil, logOut: Bool = false) throws -> Output {
+    static func develop(image img0: CIImage, maxSide: Int = 4096, hlMax: Int = 512, fixedEV: Double?, logInput: Bool = false, targetMean: Double? = nil, logOut: Bool = false, meter: ((Int, Int) -> CGRect)? = nil) throws -> Output {
         var img = img0
         let e0 = img.extent, ks = min(1, CGFloat(maxSide) / max(e0.width, e0.height, 1))
         if ks < 1 { img = img.transformed(by: CGAffineTransform(scaleX: ks, y: ks)) }
@@ -212,11 +212,15 @@ enum RawDevelop {
         sb.withUnsafeMutableBytes { p in (logInput ? rawCtx : ctx).render(small, toBitmap: p.baseAddress!, rowBytes: sw * 16, bounds: se, format: .RGBAf, colorSpace: logInput ? nil : lin) }
         var ls = 0.0, ln = 0.0
         var mx = [Float]()
+        // měřit jen výřez, který bude ve fotce (= co měřil hledáček: formát, digitální a optický zoom); dřív celý snímek → při 2× jiný jas
+        let mr = meter?(sw, sh) ?? CGRect(x: 0, y: 0, width: sw, height: sh)
+        let mx0 = Int(mr.minX), mx1 = Int(mr.maxX), my0 = Int(mr.minY), my1 = Int(mr.maxY)
         mx.reserveCapacity(sw * sh)
         for i in stride(from: 0, to: sw * sh * 4, by: 4) {
             if logInput { var r = sb[i], g = sb[i + 1], b = sb[i + 2]; fromLog(&r, &g, &b); sb[i] = r; sb[i + 1] = g; sb[i + 2] = b }
             let y = 0.2126 * Double(sb[i]) + 0.7152 * Double(sb[i + 1]) + 0.0722 * Double(sb[i + 2])
-            ls += log2(max(y, 1e-5)); ln += 1
+            let px = (i / 4) % sw, py = (i / 4) / sw
+            if px >= mx0, px < mx1, py >= my0, py < my1 { ls += log2(max(y, 1e-5)); ln += 1 }
             mx.append(max(sb[i], sb[i + 1], sb[i + 2]))
         }
         mx.sort()

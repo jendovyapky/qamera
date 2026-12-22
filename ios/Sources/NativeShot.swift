@@ -54,7 +54,7 @@ final class NativeShot {
         let bayer = st.q == "raw" && !(isoNow > 400)
         let keep = (QStore.shared.get("keepDng") as? Bool) ?? false
         raw.capture(zoom: zoom, ultra: ultra, flash: false, tele: tele, front: front, bayer: bayer, mean: cam.viewMean, manual: manual, bias: hints.0,
-                    lens: front ? nil : hints.1, wb: front ? nil : wbg, mp48: st.q == "p48", keep: keep,
+                    lens: front ? nil : hints.1, wb: front ? nil : wbg, mp48: st.q == "p48", keep: keep, meter: (ar: ar, vz: st.vz, va: va, zoom: zoom),
                     shot: { [weak self] in DispatchQueue.main.async { self?.out("shot", nil, "window.__qNcCap && __qNcCap('shot')") } }) { [weak self] result in
             DispatchQueue.main.async { self?.finish(result, sv, ref: ref, zoom: zoom, ultra: ultra, still: false, t0: t0) }
         }

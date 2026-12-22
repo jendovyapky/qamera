@@ -40,6 +40,8 @@ final class RawCapture: NSObject {
 
     // zoom = optický zoom webového hledáčku (1 = hlavní objektiv), ultra = ultraširokáč, tele = hledáček je na teleobjektivu
     var targetMean: Double?
+    private var ultraNow = false
+    var meterCrop: (ar: Double, vz: Double, va: Double, zoom: Double)?   // výřez fotky pro měření jasu (jako CaptureSave.cropRect)
     var manual: (Float, Double)?   // ruční ISO a čas z bočního tlačítka (nil = AUTO)
     private var front = false
     private var bias: Float = 0   // EV kamery z hledáčku
@@ -49,10 +51,12 @@ final class RawCapture: NSObject {
     private var keepDng = false // DNG ponechat v galerii (Uložit DNG)
     private var tReq = Date()
     private var onShot: (() -> Void)?
-    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, bias: Float = 0, lens: Float? = nil, wb: AVCaptureDevice.WhiteBalanceGains? = nil, mp48: Bool = false, keep: Bool = false, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
+    func capture(zoom: Double, ultra: Bool, flash: Bool, tele: Bool = false, front: Bool = false, bayer: Bool = false, mean: Double? = nil, manual: (Float, Double)? = nil, bias: Float = 0, lens: Float? = nil, wb: AVCaptureDevice.WhiteBalanceGains? = nil, mp48: Bool = false, keep: Bool = false, meter: (ar: Double, vz: Double, va: Double, zoom: Double)? = nil, shot: (() -> Void)? = nil, done: @escaping (Swift.Result<Result, Error>) -> Void) {
         queue.async {
             self.onShot = shot
             self.targetMean = mean
+            self.meterCrop = meter
+            self.ultraNow = ultra
             self.front = front
             self.manual = manual
             self.mp48 = mp48; self.keepDng = keep; self.tReq = Date(); self.bias = bias; self.lens = lens; self.wb = wb
@@ -190,7 +194,9 @@ final class RawCapture: NSObject {
                         let st = Ladeni.stamp(), tShot = Date(), raw = shot.raw
                         var ladeni: [String: Any] = ["mean": self.targetMean ?? -1, "label": res.label, "lensZoom": res.lensZoom]
                         do {
-                            let o = try RawDevelop.develop(raw, targetMean: self.targetMean, denoise: res.label != "ProRAW", logOut: true)
+                            let mc = self.meterCrop, lz = res.lensZoom, ul = self.ultraNow
+                            let meter: ((Int, Int) -> CGRect)? = mc.map { m in { w, h in CaptureSave.cropRect(w, h, ar: m.ar, z: m.vz * (ul ? 1 : max(1, m.zoom / max(lz, 1e-3))), va: m.va) } }
+                            let o = try RawDevelop.develop(raw, targetMean: self.targetMean, denoise: res.label != "ProRAW", logOut: true, meter: meter)
                             Ladeni.log("RAW vyvoláno \(res.label) ev=\(String(format: "%.2f", Double(o.ev))) cíl=\(String(format: "%.4f", self.targetMean ?? -1)) jpg=\(o.jpg.count / 1024) kB dng=\(raw.count / 1024) kB · spoušť→snímek \(Int(tShot.timeIntervalSince(self.tReq) * 1000)) ms, vyvolání \(Int(Date().timeIntervalSince(tShot) * 1000)) ms")
                             ladeni["ev"] = Double(o.ev)
                             try o.jpg.write(to: Self.dir.appendingPathComponent(id + ".jpg")); res.files["jpg"] = id + ".jpg"
