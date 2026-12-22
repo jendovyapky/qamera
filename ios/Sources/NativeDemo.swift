@@ -263,7 +263,9 @@ final class DemoModel: ObservableObject {
         return hit
     }
     /// zdroj pro shader z 10bit originálu (kódy logu bez převodu barev), zmenšený na nejvýš max px; nil = fotka ho nemá
+    nonisolated static let useLog = false
     nonisolated static func loadLog(_ file: URL, _ max: Int) -> CIImage? {
+        if !useLog { return nil } // 10bit zdroj zatím vypnutý (0.18.144 – v editoru jiný vzhled než hledáček, bokeh bílé fleky)
         guard let u = logURL(file), var im = CIImage(contentsOf: u, options: [.colorSpace: NSNull()]) else { return nil }
         let e = im.extent, k = min(1, CGFloat(max) / Swift.max(e.width, e.height, 1))
         im = im.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))

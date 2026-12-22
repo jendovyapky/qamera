@@ -260,10 +260,10 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
         float3 wgt[5] = { float3(wc), wh * (1.0 - ow), wh * ow, float3((1.0 - wc - wh) * wb1), float3((1.0 - wc - wh) * wb2) };
         float3 acc = float3(0.0);
         for (int i = 0; i < 5; i++) { float s = 1.8 * lam[i] * ppu; float sh = s * hs.y / tsz0.y; float Lh = max(0.0, log2(max(sh, 1.0)) + 0.4);
-            acc += (nGb(tex, uv, s, tsz0, U) + float3(hlT.sample(SM, uv, level(Lh)).a * uHE)) * wgt[i]; }
+            acc += (nGb(tex, uv, s, tsz0, U) + float3(hlT.sample(SM, uv, level(Lh)).a * 0.0 /* bez energie z mapy světel: LED rozlévala barvu do bílé, hledáček se zamlžil */)) * wgt[i]; }
         /* na světle scény (rameno vrácené jako blok nv); od pixelu se odečte jen jeho ostrý zdroj, ne energie nad bílou z mapy světel – jinak by malé lampy zčernaly */
-        float3 Ee = float3(exp2(uExp)), lu = unShoulder(lin / Ee) + float3(hlT.sample(SM, uv, level(0.0)).a * uHE) * (K / Ee); // + vlastní energie nad bílou
-        lu = max(lu + uMistP * (acc - sh0 - float3(hlT.sample(SM, uv, level(0.0)).a * uHE)) * (K / Ee), lu * (1.0 - uMistP));
+        float3 Ee = float3(exp2(uExp)), lu = unShoulder(lin / Ee) + float3(hlT.sample(SM, uv, level(0.0)).a * 0.0 /* bez energie z mapy světel: LED rozlévala barvu do bílé, hledáček se zamlžil */) * (K / Ee); // + vlastní energie nad bílou
+        lu = max(lu + uMistP * (acc - sh0 - float3(hlT.sample(SM, uv, level(0.0)).a * 0.0 /* bez energie z mapy světel: LED rozlévala barvu do bílé, hledáček se zamlžil */)) * (K / Ee), lu * (1.0 - uMistP));
         lin = shoulderF(lu) * Ee; }
     float3 gDir = float3(0.0);
     if (uNV > 0.5) {
