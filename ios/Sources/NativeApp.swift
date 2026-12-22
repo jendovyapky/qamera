@@ -850,12 +850,13 @@ final class NativeApp {
             var err = "žádný snímek"
             if let lin {
                 do {
-                    let o = try RawDevelop.develop(image: lin, fixedEV: 0)
+                    let o = try RawDevelop.develop(image: lin, fixedEV: 0, logOut: true)
                     try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
                     let id = UUID().uuidString
                     var r = RawCapture.Result(label: "DLOUHÁ", lensZoom: 1, ev: Double(o.ev))
                     try o.jpg.write(to: RawCapture.dir.appendingPathComponent(id + ".jpg")); r.files["jpg"] = id + ".jpg"
                     if let hl = o.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(id + "-hl.png")); r.files["hl"] = id + "-hl.png" }
+                    if let lg = o.log { try lg.write(to: RawCapture.dir.appendingPathComponent(id + "-l.heic")); r.files["log"] = id + "-l.heic" }
                     saved = try CaptureSave.save(r, sv, ref: nil, zoom: 1, ultra: false, still: true)
                 } catch { err = error.localizedDescription }
             }

@@ -88,6 +88,7 @@ using namespace metal;
 #define uFocus U[152]
 #define uDAmt U[153]
 #define uWide U[154]
+#define uHdr U[157]
 #define uMist U[155]
 #define uMistP U[156]
 #define HALK 1.4
@@ -142,8 +143,13 @@ float3 rgb2hsv(float3 c) { float4 K = float4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0); 
 float3 hsv2rgb(float3 c) { float3 p = abs(fract(c.xxx + float3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0); return c.z * mix(float3(1.0), clamp(p - 1.0, float3(0.0), float3(1.0)), c.y); }
 inline float shd1(float v) { return min(v, 0.62) + 0.36 * (1.0 - exp(-max(v - 0.62, 0.0) / 0.36)); }
 inline float3 shd(float3 v) { return float3(shd1(v.r), shd1(v.g), shd1(v.b)); }
-float3 unShoulder(float3 x) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x; float fm = min(m, 0.985);
+/* 10bit originál v logu (uHdr): nad 0,985 pokračuje rameno logaritmicky (0,05 na EV od 2,0805 = konec ramene) → světla až +6 EV;
+   staré zdroje (uHdr 0) přesně jako dřív (strop 0,985) */
+float3 unSh0(float3 x, float hd) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x;
+    if (hd > 0.5 && m > 0.985) return x * (2.0805 * exp2((m - 0.985) / 0.05) / m);
+    float fm = min(m, 0.985);
     float n = 0.55 - 0.45 * log(max(1.0 - (fm - 0.55) / 0.45, 1e-4)); return x * (n / m); }
+#define unShoulder(x) unSh0((x), uHdr)
 float3 shTone(float3 x, constant float* U, float gShL, float gTF) { x *= exp2(gTF * uTF); if (uShad == 0.0 && uHil == 0.0) return x; float lg = mix(log2(max(luma(x), 1e-5) / 0.18), gShL, 0.7);
     float ws = 1.0 - ss(-4.5, 0.3, lg), wh = ss(0.0, 3.2, lg); return x * exp2(uShad * ws * 1.6 + uHil * wh * 1.8); }
 float3 skinWarm(float3 c) { float3 h = rgb2hsv(clamp(c, float3(0.0), float3(1.0))); float d = abs(h.x - 0.065); d = min(d, 1.0 - d);
@@ -174,7 +180,9 @@ float3 filmLog(float3 lin, float2 vUv, constant float* U, texture3d<float> lut, 
         o = mix(o, lut3(lutW, clamp((lw - FLO) / (FHI - FLO), float3(0.0), float3(1.0))), wd); }
     return uNeg > 0.5 ? skinWarm(o) : o; }
 // nv 1 – prostorové jevy v negativu (viz web)
-inline float3 shoulderF(float3 x) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x; float n = 0.55 + 0.45 * (1.0 - exp(-(m - 0.55) / 0.45)); return x * (n / m); }
+inline float3 shF0(float3 x, float hd) { float m = max(x.r, max(x.g, x.b)); if (m <= 0.55) return x;
+    float n = (hd > 0.5 && m > 2.0805) ? 0.985 + 0.05 * log2(m / 2.0805) : 0.55 + 0.45 * (1.0 - exp(-(m - 0.55) / 0.45)); return x * (n / m); }
+#define shoulderF(x) shF0((x), uHdr)
 inline float3 nLin(texture2d<float> tex, float2 uv, float L, constant float* U) { return unShoulder(spow(max(tex.sample(SM, uv, level(L)).rgb, float3(uWide > 0.5 ? -8.0 : 0.0)))); }
 float3 nGb(texture2d<float> tex, float2 uv, float s, float2 tsz, constant float* U) { if (s < 0.3) return nLin(tex, uv, 0.0, U); float L = max(0.0, log2(s) + 0.4); float2 d = float2(s * 1.2) / tsz; float3 a = nLin(tex, uv, L, U) * 0.2;
     for (int i = 0; i < 8; i++) { float an = float(i) * 0.7854 + 0.39; a += nLin(tex, uv + float2(cos(an), sin(an)) * d, L, U) * 0.1; } return a; }
@@ -384,6 +392,19 @@ fragment float4 qfilm(VO in [[stage_in]], constant float* U [[buffer(0)]], textu
 
 /* zdroj v Display P3 (fotka „blobp3“, hledáček a klip z logu) → stejné kódování sRGB jako dřív, jen barvy mimo Rec.709 zůstanou
    zápornou složkou (textura je float). W[0] < 0,5 = film nemá tabulku se širším vstupem → oříznout na nulu jako dřív */
+/* 10bit originál v logu (pole „bloblog“): kód c = (log2(v / 0,18 + 2^-8) + 8) / 14 v Display P3 → světlo → Rec.709 (záporné = mimo gamut)
+   → rameno s logaritmickým pokračováním (jako unSh0) → sRGB kódování; W[0] = zachovat záporné složky (je tabulka P3) */
+fragment float4 qlogsrc(VO in [[stage_in]], constant float* W [[buffer(0)]], texture2d<float> src [[texture(0)]]) {
+    float3 c = clamp(src.read(uint2(in.pos.xy)).rgb, float3(0.0), float3(1.0));
+    float3 d = max(0.18 * (exp2(c * 14.0 - 8.0) - 0.00390625), float3(0.0));
+    float3 l = float3(dot(d, float3(1.2248127, -0.2249113, 0.0)), dot(d, float3(-0.0419531, 1.0419921, 0.0)), dot(d, float3(-0.0196087, -0.0786442, 1.0983115)));
+    if (W[0] < 0.5) l = max(l, float3(0.0));
+    float m = max(l.r, max(l.g, l.b));
+    if (m > 0.55) { float n = m > 2.0805 ? 0.985 + 0.05 * log2(m / 2.0805) : 0.55 + 0.45 * (1.0 - exp(-(m - 0.55) / 0.45)); l *= n / m; }
+    float3 a = abs(l), e = select(1.055 * pow(a, float3(1.0 / 2.4)) - 0.055, a * 12.92, a <= float3(0.0031308));
+    return float4(sign(l) * e, 1.0);
+}
+
 fragment float4 qwide(VO in [[stage_in]], constant float* W [[buffer(0)]], texture2d<float> src [[texture(0)]]) {
     float3 p = clamp(src.read(uint2(in.pos.xy)).rgb, float3(0.0), float3(1.0));
     float3 d = select(pow((p + 0.055) / 1.055, float3(2.4)), p / 12.92, p <= float3(0.04045));
@@ -401,6 +422,7 @@ fragment float4 qhi(VO in [[stage_in]], constant float* H [[buffer(0)]], texture
         float v = max(c.r, max(c.g, c.b)) * 0.6 + luma(c) * 0.55;
         float e = ss(0.86, 0.995, v); e *= e;
         if (H[3] > 0.5) { float m = pow(max(max(c.r, max(c.g, c.b)), 0.0), 2.2), fm = min(m, H[3] > 1.5 ? 0.9995 : 0.985); float n = m <= 0.55 ? m : 0.55 - 0.45 * log(max(1.0 - (fm - 0.55) / 0.45, 1e-4));
+            if (H[3] > 2.5 && m > 0.985) n = 2.0805 * exp2((m - 0.985) / 0.05); // 10bit log: skutečný jas
             e = n > 2.0 ? clamp((0.25 + log2(n / 2.0) / 3.0) * 1.5, 0.0, 1.0) : 0.0; }
         acc += c * e; ea += e; }
     return float4(acc / 16.0, ea / 16.0);

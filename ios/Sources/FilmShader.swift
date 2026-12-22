@@ -15,6 +15,7 @@ final class FilmGPU {
     let hiPS: MTLRenderPipelineState
     let wdPS: MTLRenderPipelineState?   // zdroj v Display P3 → sRGB kódování se zápornými složkami (qwide)
     let bkPS: MTLRenderPipelineState?   // hloubka (bokeh / mlha / mapa) v nativním editoru
+    let lgPS: MTLRenderPipelineState?   // 10bit originál v logu → sRGB kódování se světly nad bílou (qlogsrc)
     let ci: CIContext
     let ciFlip: Bool          // Core Image píše do textury zdola nahoru → obraz před zápisem převrátit
     let dummy3D: MTLTexture
@@ -38,6 +39,11 @@ final class FilmGPU {
             let wdD = MTLRenderPipelineDescriptor()
             wdD.vertexFunction = vf; wdD.fragmentFunction = wf; wdD.colorAttachments[0].pixelFormat = .rgba16Float
             wdPS = try d.makeRenderPipelineState(descriptor: wdD)
+            if let lf = lib.makeFunction(name: "qlogsrc") {
+                let ld = MTLRenderPipelineDescriptor()
+                ld.vertexFunction = vf; ld.fragmentFunction = lf; ld.colorAttachments[0].pixelFormat = .rgba16Float
+                lgPS = try? d.makeRenderPipelineState(descriptor: ld)
+            } else { lgPS = nil }
             if let bf = lib.makeFunction(name: "qbokeh") {
                 let bd = MTLRenderPipelineDescriptor()
                 bd.vertexFunction = vf; bd.fragmentFunction = bf; bd.colorAttachments[0].pixelFormat = .rgba16Float
@@ -98,8 +104,8 @@ final class FilmGPU {
 
 /// Jeden uživatel shaderu (hledáček, vyvolání klipu) – vlastní pomocné textury; volat vždy ze stejné fronty
 final class FilmShader {
-    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4), ("uMD", 135, 4), ("uMH", 139, 4), ("uMW", 143, 4), ("uVFlash", 147, 1), ("uIR", 148, 1), ("uIRHue", 149, 1), ("uTF", 150, 1), ("uDHal", 151, 1), ("uFocus", 152, 1), ("uDAmt", 153, 1), ("uWide", 154, 1), ("uMist", 155, 1), ("uMistP", 156, 1)]
-    static let count = 157
+    static let table: [(String, Int, Int)] = [("uZoom", 0, 1), ("uTime", 1, 1), ("uStatic", 2, 1), ("uExp", 3, 1), ("uTemp", 4, 1), ("uTint", 5, 1), ("uCon", 6, 1), ("uSat", 7, 1), ("uStr", 8, 1), ("uHal", 9, 1), ("uBloom", 10, 1), ("uVig", 11, 1), ("uFade", 12, 1), ("uSharp", 13, 1), ("uShad", 14, 1), ("uHil", 15, 1), ("uGrain", 16, 1), ("uGFreq", 17, 1), ("uGSharp", 18, 1), ("uGChroma", 19, 1), ("uGClump", 20, 1), ("uGMot", 21, 1), ("uGN", 22, 1), ("uFCon", 23, 1), ("uFSat", 24, 1), ("uFFade", 25, 1), ("uChar", 26, 1), ("uFSoft", 27, 1), ("uBToe", 28, 1), ("uBWL", 29, 1), ("uTr", 30, 1), ("uSeed", 31, 1), ("uGlow", 32, 1), ("uPol", 33, 1), ("uLat", 34, 1), ("uHR", 35, 1), ("uFBlur", 36, 1), ("uGV", 37, 1), ("uFV", 38, 1), ("uNeg", 39, 1), ("uApl", 40, 1), ("uEst", 41, 1), ("uHV", 42, 1), ("uLut", 43, 1), ("uCover", 44, 2), ("uRes", 46, 2), ("uGE", 48, 3), ("uSh", 51, 3), ("uHi", 54, 3), ("uBW", 57, 3), ("uBTone", 60, 3), ("uGSh", 63, 3), ("uGMid", 66, 3), ("uGHi", 69, 3), ("uTrMs", 72, 3), ("uTrSs", 75, 3), ("uTrMr", 78, 3), ("uTrSr", 81, 3), ("uLF", 84, 3), ("uHsl", 87, 24), ("uPeak", 111, 1), ("uGP", 112, 1), ("uNV", 113, 1), ("uUmF", 114, 1), ("uNH", 115, 4), ("uHE", 119, 1), ("uDirA", 120, 1), ("uZeb", 121, 1), ("uMk", 122, 1), ("uMS", 123, 4), ("uMK", 127, 4), ("uMB", 131, 4), ("uMD", 135, 4), ("uMH", 139, 4), ("uMW", 143, 4), ("uVFlash", 147, 1), ("uIR", 148, 1), ("uIRHue", 149, 1), ("uTF", 150, 1), ("uDHal", 151, 1), ("uFocus", 152, 1), ("uDAmt", 153, 1), ("uWide", 154, 1), ("uMist", 155, 1), ("uMistP", 156, 1), ("uHdr", 157, 1)]
+    static let count = 158
     static let idx: [String: Int] = Dictionary(uniqueKeysWithValues: table.map { ($0.0, $0.1) })
     let gpu: FilmGPU
     private var src: MTLTexture?
@@ -119,6 +125,8 @@ final class FilmShader {
     private var lutT: MTLTexture?
     private var lutW: MTLTexture?      // tatáž simulace filmu se vstupem v Display P3 (luts/p3/), jen pro barvy mimo Rec.709
     private var wideSrc = false        // zdroj je fotka v Display P3 („blobp3“)
+    private var hdrSrc = false         // zdroj = 10bit originál v logu („bloblog“)
+    private var lgT: MTLTexture?
     private var wdT: MTLTexture?
     private var curveT: MTLTexture?
     private(set) var ready = false
@@ -147,6 +155,7 @@ final class FilmShader {
             return FilmParams.has(w) ? gpu.lut(w) : nil
         }
         wideSrc = (m["wide"] as? Bool) ?? false
+        hdrSrc = ((m["hdr"] as? Bool) ?? false) && gpu.lgPS != nil
         dfx = ((m["dfx"] as? [Double]) ?? []).map { Float($0) }; dimg = m["dimg"] as? CIImage; tfimg = m["tfimg"] as? CIImage
         if let s = m["curve"] as? String, let d = Data(base64Encoded: s), d.count == 1024 {
             if curveT == nil { curveT = gpu.dev.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 256, height: 1, mipmapped: false)) }
@@ -200,8 +209,11 @@ final class FilmShader {
         _ = try gpu.ci.startTask(toRender: s.cropped(to: r), from: r, to: dst, at: .zero)
         // Display P3 → sRGB kódování, barvy mimo Rec.709 jako záporné složky
         var stS: MTLTexture = st
-        let wide = log || wideSrc, wOK = wide && lutW != nil
-        if wide, let wp = gpu.wdPS {
+        let wide = log || (wideSrc && !hdrSrc), wOK = (wide || hdrSrc) && lutW != nil
+        if hdrSrc, let lp = gpu.lgPS {
+            guard let lt = tex(lgT, W, H) else { throw QError(message: "není paměť na snímek") }
+            lgT = lt; pass(cb, lp, lt, [wOK ? 1 : 0, 0], [st]); stS = lt
+        } else if wide, let wp = gpu.wdPS {
             guard let wt = tex(wdT, W, H) else { throw QError(message: "není paměť na snímek") }
             wdT = wt; pass(cb, wp, wt, [wOK ? 1 : 0, 0], [st]); stS = wt
         }
@@ -280,13 +292,15 @@ final class FilmShader {
         guard let ht = tex(hl, hw, hh) else { throw QError(message: "není paměť na mapu světel") }
         hl = ht
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: sT); b.endEncoding() }
-        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), log ? 1 : (still ? 2 : 0)], [sT])
+        pass(cb, gpu.hiPS, ht, [1 / Float(hw), 1 / Float(hh), max(0, log2(Float(W) / Float(hw) / 4)), hdrSrc ? 3 : (log ? 1 : (still ? 2 : 0))], [sT])
         if let b = cb.makeBlitCommandEncoder() { b.generateMipmaps(for: ht); b.endEncoding() }
         // hlavní shader
         var u = base
         func set0(_ n: String, _ v: Float) { if let o = Self.idx[n] { u[o] = v } }
         if expAdj != 0, let o = Self.idx["uExp"] { u[o] += expAdj }
         set0("uWide", wOK ? 1 : 0)
+        set0("uHdr", hdrSrc ? 1 : 0)
+        if hdrSrc { set0("uHE", 0) } // skutečná světla už jsou ve zdroji – energie z mapy světel by se přičetla dvakrát
         if mdT == nil, let o = Self.idx["uMD"] { for j in 0..<4 { u[o + j] = 0 } }
         for n in ["uMH", "uMW"] { if let o = Self.idx[n] { if mkT == nil { for j in 0..<3 { u[o + j] = 0 } }; if mdT == nil { u[o + 3] = 0 } } }
         if mkT == nil, let o = Self.idx["uMS"] { for j in 0..<12 { u[o + j] = 0 } }

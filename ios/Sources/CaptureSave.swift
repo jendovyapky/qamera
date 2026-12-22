@@ -239,6 +239,25 @@ enum CaptureSave {
                 let n = try put(f, "png", png)
                 rec[f] = ["__n": n, "t": "image/png", "n": png.count]
             }
+            // 10bit originál v logu: stejný výřez, zrcadlo, natočení a srovnání na hledáček (zisk = posun kódu o log2(g)/14)
+            if let ln = r.files["log"], let li = CIImage(contentsOf: RawCapture.dir.appendingPathComponent(ln), options: [.colorSpace: NSNull()]) {
+                let e = li.extent, sx = e.width / CGFloat(dW), sy = e.height / CGFloat(dH)
+                var im = li.cropped(to: CGRect(x: e.minX + cr.minX * sx, y: e.minY + (CGFloat(dH) - cr.maxY) * sy, width: cr.width * sx, height: cr.height * sy))
+                im = im.transformed(by: CGAffineTransform(translationX: -im.extent.minX, y: -im.extent.minY))
+                if mir { im = im.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: im.extent.width, ty: 0)) }
+                if rot != 0 {
+                    im = im.transformed(by: CGAffineTransform(rotationAngle: -CGFloat(rot) * .pi / 180)) // osa y nahoru: záporný úhel = po směru hodin
+                    im = im.transformed(by: CGAffineTransform(translationX: -im.extent.minX, y: -im.extent.minY))
+                }
+                if !gn.allSatisfy({ abs($0 - 1) < 0.03 }) {
+                    let bv = gn.map { CGFloat(log2(max($0, 1e-3)) / 14) }
+                    im = im.applyingFilter("CIColorMatrix", parameters: ["inputBiasVector": CIVector(x: bv[0], y: bv[1], z: bv[2], w: 0)])
+                }
+                if let d = RawDevelop.heif10(im.cropped(to: CGRect(x: 0, y: 0, width: im.extent.width.rounded(), height: im.extent.height.rounded()))) {
+                    let n = try put("bloblog", "heic", d)
+                    rec["bloblog"] = ["__n": n, "t": "image/heic", "n": d.count]
+                }
+            }
             // Uložit DNG: originál k fotce + jak z něj fotka vznikla (export z DNG v appce)
             if let kn = r.files["keep"] {
                 let n = name(id, "dng", "dng")
@@ -253,8 +272,8 @@ enum CaptureSave {
                 } else { Ladeni.log("fotka do galerie: DNG se nepřesunulo") }
             }
             guard let body = try? JSONSerialization.data(withJSONObject: rec), GalleryStore.putRecord(id, data: body) else { throw QError(message: "záznam se nezapsal") }
-            for k in ["jpg", "hl", "depth"] { if let f = r.files[k] { try? FileManager.default.removeItem(at: RawCapture.dir.appendingPathComponent(f)) } }
-            Ladeni.log("fotka do galerie appky \(r.label) \(px.w)x\(px.h) \(heic ? "HEIC" : "JPEG") \(main.count / 1024) kB zisky \(gn.map { String(format: "%.3f", Double($0)) }.joined(separator: "/")) zoom \(String(format: "%.2f", z)) · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            for k in ["jpg", "hl", "depth", "log"] { if let f = r.files[k] { try? FileManager.default.removeItem(at: RawCapture.dir.appendingPathComponent(f)) } }
+            Ladeni.log("fotka do galerie appky \(r.label) \(px.w)x\(px.h) \(heic ? "HEIC" : "JPEG")\(rec["bloblog"] != nil ? " + 10bit log" : "") \(main.count / 1024) kB zisky \(gn.map { String(format: "%.3f", Double($0)) }.joined(separator: "/")) zoom \(String(format: "%.2f", z)) · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             return Saved(rec: rec, pv: pvName)
         } catch {
             // nic napůl: soubory bez záznamu pryč (DNG zpátky do tmp, ať ho web může přesunout postaru)

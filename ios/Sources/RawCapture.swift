@@ -190,11 +190,12 @@ final class RawCapture: NSObject {
                         let st = Ladeni.stamp(), tShot = Date(), raw = shot.raw
                         var ladeni: [String: Any] = ["mean": self.targetMean ?? -1, "label": res.label, "lensZoom": res.lensZoom]
                         do {
-                            let o = try RawDevelop.develop(raw, targetMean: self.targetMean, denoise: res.label != "ProRAW")
+                            let o = try RawDevelop.develop(raw, targetMean: self.targetMean, denoise: res.label != "ProRAW", logOut: true)
                             Ladeni.log("RAW vyvoláno \(res.label) ev=\(String(format: "%.2f", Double(o.ev))) cíl=\(String(format: "%.4f", self.targetMean ?? -1)) jpg=\(o.jpg.count / 1024) kB dng=\(raw.count / 1024) kB · spoušť→snímek \(Int(tShot.timeIntervalSince(self.tReq) * 1000)) ms, vyvolání \(Int(Date().timeIntervalSince(tShot) * 1000)) ms")
                             ladeni["ev"] = Double(o.ev)
                             try o.jpg.write(to: Self.dir.appendingPathComponent(id + ".jpg")); res.files["jpg"] = id + ".jpg"
                             if let hl = o.hl { try hl.write(to: Self.dir.appendingPathComponent(id + "-hl.png")); res.files["hl"] = id + "-hl.png" }
+                            if let lg = o.log { try lg.write(to: Self.dir.appendingPathComponent(id + "-l.heic")); res.files["log"] = id + "-l.heic" }
                             res.ev = o.ev
                             // Uložit DNG: originál zůstane v galerii (web ho přesune k fotce)
                             if self.keepDng { try raw.write(to: Self.dir.appendingPathComponent(id + "-k.dng")); res.files["keep"] = id + "-k.dng" }

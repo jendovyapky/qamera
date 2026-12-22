@@ -937,7 +937,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                     let st = Ladeni.stamp()
                     if log { try? Self.dbgCtx.writeTIFFRepresentation(of: src, to: Ladeni.url("log-\(st).tiff"), format: .RGBA16, colorSpace: CGColorSpace(name: CGColorSpace.itur_2020)!) }
                     // log se převede na světlo až v RawDevelop ve float (přes CIColorCube se stíny ztrácely v 8 bitech = černé díry a barevné fleky)
-                    let o = log ? try RawDevelop.develop(image: src, fixedEV: 0, logInput: true)
+                    let o = log ? try RawDevelop.develop(image: src, fixedEV: 0, logInput: true, logOut: true)
                                 : try RawDevelop.develop(image: src.applyingFilter("CISRGBToneCurveToLinear"), fixedEV: 0)
                     let id = UUID().uuidString
                     try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
@@ -946,6 +946,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                     if log { Ladeni.toPhotos("log-\(st).tiff", as: "qamera-log-\(st)-ev\(String(format: "%.2f", Double(o.ev)))-iso\(Int(self.currentISO)).tiff") }
                     try o.jpg.write(to: RawCapture.dir.appendingPathComponent(id + ".jpg")); res.files["jpg"] = id + ".jpg"
                     if let hl = o.hl { try hl.write(to: RawCapture.dir.appendingPathComponent(id + "-hl.png")); res.files["hl"] = id + "-hl.png" }
+                    if let lg = o.log { try lg.write(to: RawCapture.dir.appendingPathComponent(id + "-l.heic")); res.files["log"] = id + "-l.heic" }
                     Ladeni.log("fotka z logu ev=\(String(format: "%.2f", Double(o.ev))) iso=\(Int(self.currentISO)) jpg=\(o.jpg.count / 1024) kB")
                     done(.success(res))
                 } catch { Ladeni.log("fotka z logu CHYBA: \(error.localizedDescription)"); done(.failure(error)) }

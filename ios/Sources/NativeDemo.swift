@@ -166,6 +166,8 @@ final class DemoModel: ObservableObject {
     let file: URL
     let original: UIImage?
     let source: CIImage?
+    /// 10bit originál v logu (jen shader editoru a export); masky, Vision, před = běžný originál
+    let hdrSource: CIImage?
     let small: CIImage?
     let aspect: CGFloat
     @Published var P: [String: Any]
@@ -215,6 +217,7 @@ final class DemoModel: ObservableObject {
         let img = DemoModel.load(file, 2048)
         original = img
         source = img?.cgImage.map { CIImage(cgImage: $0) }
+        hdrSource = DemoModel.loadLog(file, 2048)
         small = DemoModel.load(file, 320)?.cgImage.map { CIImage(cgImage: $0) }
         aspect = img.map { $0.size.width / max(1, $0.size.height) } ?? 0.75
         Ladeni.log("ukázka editoru v2: \(Int(img?.size.width ?? 0))x\(Int(img?.size.height ?? 0)) film \(film)")
@@ -243,6 +246,30 @@ final class DemoModel: ObservableObject {
                 if self.maskSel == "depth", self.tab == 1, self.adv == "mask" { self.flashMask() }
             }
         }
+    }
+
+    /// 10bit originál v logu k fotce („<id>-bloblog-…heic“ vedle originálu) – jen pro filmový shader (světla nad bílou)
+    private static var logCache: [String: URL?] = [:]
+    private static let logLock = NSLock()
+    nonisolated static func logURL(_ file: URL) -> URL? {
+        let fn = file.lastPathComponent
+        guard let dash = fn.firstIndex(of: "-") else { return nil }
+        let id = String(fn[..<dash])
+        logLock.lock(); defer { logLock.unlock() }
+        if let c = logCache[fn] { return c }
+        let dir = file.deletingLastPathComponent()
+        let hit = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.first { $0.hasPrefix(id + "-bloblog-") }.map { dir.appendingPathComponent($0) }
+        logCache[fn] = hit
+        return hit
+    }
+    /// zdroj pro shader z 10bit originálu (kódy logu bez převodu barev), zmenšený na nejvýš max px; nil = fotka ho nemá
+    nonisolated static func loadLog(_ file: URL, _ max: Int) -> CIImage? {
+        guard let u = logURL(file), var im = CIImage(contentsOf: u, options: [.colorSpace: NSNull()]) else { return nil }
+        let e = im.extent, k = min(1, CGFloat(max) / Swift.max(e.width, e.height, 1))
+        im = im.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        if k < 0.999 { im = im.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]) }
+        let w = (e.width * k).rounded(), h = (e.height * k).rounded()
+        return im.clampedToExtent().cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
     }
 
     /// originál z galerie appky zmenšený ImageIO (HEIC i JPEG, natočení podle EXIF)
@@ -909,8 +936,9 @@ final class DemoModel: ObservableObject {
         if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
         guard let big = Self.load(file, max(640, mx)), let cg = big.cgImage else { return nil }
         let (w, h) = outSize(cg.width, cg.height, mx)
-        guard let u = await uniAsync(P, w, h) else { return nil }
-        return off.image(CropMath.apply(CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h)))
+        guard var u = await uniAsync(P, w, h) else { return nil }
+        let hs = Self.loadLog(file, max(640, mx)); if hs != nil { u["hdr"] = true }
+        return off.image(CropMath.apply(hs ?? CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h)))
     }
     /// export bez obrazovky (nativní galerie): JPEG ≤ 4096 px stejně jako Export v editoru; počká na masky / hloubku, když je úpravy chtějí
     func exportJPEG() async -> Data? {
@@ -920,8 +948,10 @@ final class DemoModel: ObservableObject {
         if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
         guard let big = Self.load(file, 4096), let cg = big.cgImage else { return nil }
         let (w, h) = outSize(cg.width, cg.height, 4096)
-        guard let u = await uniAsync(P, w, h),
-              let im = off.image(CropMath.apply(CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h))) else { return nil }
+        let hs = Self.loadLog(file, 4096)
+        guard var u = await uniAsync(P, w, h) else { return nil }
+        if hs != nil { u["hdr"] = true }
+        guard let im = off.image(CropMath.apply(hs ?? CIImage(cgImage: cg), crop, Double(w), Double(h)), u, w, h, still: true, mask: maskFor(Double(w), Double(h)), mask2: mask2For(Double(w), Double(h))) else { return nil }
         Ladeni.log("export z galerie: \(w)x\(h), čekání na masky \(t * 80) ms")
         return im.jpegData(compressionQuality: 0.95)
     }
@@ -934,7 +964,10 @@ final class DemoModel: ObservableObject {
             defer { self.exporting = false }
             guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
             let (w, h) = self.outSize(cg.width, cg.height, 4096)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))),
+            let hs = Self.loadLog(self.file, 4096)
+            guard var u = await self.uniAsync(self.P, w, h) else { self.say("Export se nepovedl"); return }
+            if hs != nil { u["hdr"] = true }
+            guard let im = self.off.image(CropMath.apply(hs ?? CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))),
                   let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
             let sub = self.films.first { $0.id == self.film }?.sub ?? ""
@@ -949,9 +982,12 @@ final class DemoModel: ObservableObject {
     /// celá obrazovka: vyrenderovaná fotka 2048 px (zoom prsty)
     func openFull() {
         Task { @MainActor in
-            guard let src = self.source else { return }
-            let (w, h) = self.outSize(Int(src.extent.width), Int(src.extent.height), 2048)
-            guard let u = await self.uniAsync(self.P, w, h), let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))) else { return }
+            guard let src0 = self.source else { return }
+            let src = self.hdrSource ?? src0
+            let (w, h) = self.outSize(Int(src0.extent.width), Int(src0.extent.height), 2048)
+            guard var u = await self.uniAsync(self.P, w, h) else { return }
+            if self.hdrSource != nil { u["hdr"] = true }
+            guard let im = self.off.image(CropMath.apply(src, self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { self.full = im }
         }
     }
@@ -1048,6 +1084,7 @@ final class DemoCanvasView: UIView {
     private var ml: CAMetalLayer { layer as! CAMetalLayer }
     private let fs = FilmShader()
     var source: CIImage?
+    var hdr = false       // source je 10bit originál v logu
     var onLayout: (() -> Void)?
     private var lastSize = CGSize.zero
 
@@ -1084,6 +1121,8 @@ final class DemoCanvasView: UIView {
         let src = CropMath.apply(src0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height))
         let mk = mask.map { CropMath.apply($0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height)) }
         let mk2 = mask2.map { CropMath.apply($0, crop, Double(ml.drawableSize.width), Double(ml.drawableSize.height)) }
+        var uni = uni
+        if hdr { uni["hdr"] = true }
         fs.configure(uni)
         guard fs.ready else { return }
         var fail: String?
@@ -1101,7 +1140,8 @@ struct DemoCanvas: UIViewRepresentable {
     let model: DemoModel
     func makeUIView(context: Context) -> DemoCanvasView {
         let v = DemoCanvasView(frame: .zero)
-        v.source = model.source
+        v.source = model.hdrSource ?? model.source
+        v.hdr = model.hdrSource != nil
         model.canvas = v
         v.onLayout = { [weak model] in model?.render() }
         return v

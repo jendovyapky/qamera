@@ -12,6 +12,42 @@ enum RawDevelop {
         let jpg: Data
         let hl: Data?
         let ev: Double
+        var log: Data? = nil   // 10bit HEIC v logu (P3, bez ramene) = „bloblog“
+    }
+
+    /// kód 10bit originálu: c = (log2(v / 0,18 + 2^-8) + 8) / 14 (−8 … +6 EV kolem šedé, černá = 0); qlogsrc v shaderu je inverze
+    @inline(__always) static func logEnc(_ v: Float) -> Float { min(1, max(0, (log2(max(v, 0) / 0.18 + 0.00390625) + 8) / 14)) }
+    private static let p3c = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// 16bit kódy (RGBX, řádky shora) → CIImage bez správy barev
+    static func logImage(_ px: [UInt16], w: Int, h: Int) -> CIImage? {
+        let d = px.withUnsafeBytes { Data($0) }
+        guard let pr = CGDataProvider(data: d as CFData),
+              let cg = CGImage(width: w, height: h, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: w * 8, space: p3c,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue),
+                               provider: pr, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+        return CIImage(cgImage: cg, options: [.colorSpace: NSNull()])
+    }
+    /// 10bit HEIC z kódů logu; ověří, že soubor má ≥ 10 bitů a že se kódy přečtou zpátky stejně (jinak nil = fotka bez logu)
+    static func heif10(_ img0: CIImage) -> Data? {
+        let img = img0.transformed(by: CGAffineTransform(translationX: -img0.extent.minX, y: -img0.extent.minY))
+        guard let d = try? rawCtx.heif10Representation(of: img, colorSpace: p3c, options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.9]) else {
+            Ladeni.log("10bit originál: HEIC se nezapsal"); return nil }
+        let depth = CGImageSourceCreateWithData(d as CFData, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }?[kCGImagePropertyDepth] as? Int ?? 0
+        guard depth >= 10, let back = CIImage(data: d, options: [.colorSpace: NSNull()]) else { Ladeni.log("10bit originál: hloubka \(depth) bitů → bez logu"); return nil }
+        func probe(_ i: CIImage) -> [Float] {
+            let e = i.extent, k = 32 / max(e.width, e.height)
+            let s = i.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).transformed(by: CGAffineTransform(scaleX: k, y: k))
+            let r = CGRect(x: 0, y: 0, width: 32, height: 32).intersection(s.extent).integral
+            var b = [Float](repeating: 0, count: max(1, Int(r.width * r.height)) * 4)
+            b.withUnsafeMutableBytes { p in rawCtx.render(s, toBitmap: p.baseAddress!, rowBytes: Int(r.width) * 16, bounds: r, format: .RGBAf, colorSpace: nil) }
+            return b
+        }
+        let a = probe(img), b = probe(back)
+        var mx: Float = 0, sm: Float = 0
+        for i in 0..<min(a.count, b.count) where i % 4 != 3 { let dd = abs(a[i] - b[i]); mx = max(mx, dd); sm += dd }
+        let avg = sm / Float(max(1, min(a.count, b.count) * 3 / 4))
+        guard avg < 0.01, mx < 0.08 else { Ladeni.log("10bit originál: kódy po načtení nesedí (průměr \(avg), max \(mx)) → bez logu"); return nil }
+        return d
     }
 
     private static let lin = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
@@ -91,10 +127,10 @@ enum RawDevelop {
         return m.isFinite && m > 0 ? m : nil
     }
 
-    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false) throws -> Output {
+    static func develop(_ data: Data, maxSide: Int = 4096, hlMax: Int = 512, targetMean: Double? = nil, denoise: Bool = true, fixedEV: Double? = nil, clean: Bool = false, logOut: Bool = false) throws -> Output {
         let f = try rawFilter(data, maxSide: maxSide, denoise: denoise, clean: clean)
         guard let img = f.outputImage else { throw QError(message: "RAW se nepodařilo vyvolat") }
-        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: fixedEV, targetMean: targetMean)
+        return try develop(image: img, maxSide: maxSide, hlMax: hlMax, fixedEV: fixedEV, targetMean: targetMean, logOut: logOut)
     }
 
     /// Vyvolání pro export z DNG: stejná expozice a rameno jako fotka v galerii, ale bez 8bitového mezikroku –
@@ -160,7 +196,7 @@ enum RawDevelop {
         b = m[6] * r0 + m[7] * g0 + m[8] * b0
     }
 
-    static func develop(image img0: CIImage, maxSide: Int = 4096, hlMax: Int = 512, fixedEV: Double?, logInput: Bool = false, targetMean: Double? = nil) throws -> Output {
+    static func develop(image img0: CIImage, maxSide: Int = 4096, hlMax: Int = 512, fixedEV: Double?, logInput: Bool = false, targetMean: Double? = nil, logOut: Bool = false) throws -> Output {
         var img = img0
         let e0 = img.extent, ks = min(1, CGFloat(maxSide) / max(e0.width, e0.height, 1))
         if ks < 1 { img = img.transformed(by: CGAffineTransform(scaleX: ks, y: ks)) }
@@ -201,6 +237,7 @@ enum RawDevelop {
         let hw = max(1, Int((Double(W) * hk).rounded())), hh = max(1, Int((Double(H) * hk).rounded()))
         var hv = [Float](repeating: 0, count: hw * hh), hn = [Float](repeating: 0, count: hw * hh)
         var out = [UInt8](repeating: 255, count: W * H * 4)
+        var lgx = logOut ? [UInt16](repeating: 65535, count: W * H * 4) : []
         let band = 256
         var buf = [Float16](repeating: 0, count: W * band * 4)
         let lut = srgbLUT
@@ -215,6 +252,12 @@ enum RawDevelop {
                     var pr = Float(buf[s]), pg = Float(buf[s + 1]), pb = Float(buf[s + 2])
                     if logInput { fromLog(&pr, &pg, &pb) }
                     var r = pr * g, gg = pg * g, b = pb * g
+                    if logOut { // 10bit originál: světlo před ramenem v Display P3
+                        var lr = r, lg2 = gg, lb = b
+                        toP3(&lr, &lg2, &lb)
+                        let o = (y * W + x) * 4
+                        lgx[o] = UInt16(logEnc(lr) * 65535); lgx[o + 1] = UInt16(logEnc(lg2) * 65535); lgx[o + 2] = UInt16(logEnc(lb) * 65535)
+                    }
                     let m = max(r, gg, b)
                     if m > 0.55 {
                         // zachová odstín (bez míchání do bílé) – film v2 ve webu rameno přesně vrátí a světla stočí sám
@@ -245,7 +288,9 @@ enum RawDevelop {
             hm[i] = UInt8(min(255, max(0, (v * 255).rounded())))
         }
         let hl = any > 0 ? encode(&hm, w: hw, h: hh, gray: true, type: UTType.png, quality: 1) : nil
-        return Output(jpg: jpg, hl: hl, ev: ev)
+        var lgData: Data?
+        if logOut, let li = logImage(lgx, w: W, h: H) { lgData = heif10(li) }
+        return Output(jpg: jpg, hl: hl, ev: ev, log: lgData)
     }
 
     // Hloubka z LiDARu → šedá PNG jako výstup Depth Anything (blízko = světlé), orientace jako fotka
