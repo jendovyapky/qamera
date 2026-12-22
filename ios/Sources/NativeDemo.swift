@@ -249,8 +249,8 @@ final class DemoModel: ObservableObject {
     }
 
     /// 10bit originál v logu k fotce („<id>-bloblog-…heic“ vedle originálu) – jen pro filmový shader (světla nad bílou)
-    private static var logCache: [String: URL?] = [:]
-    private static let logLock = NSLock()
+    nonisolated(unsafe) private static var logCache: [String: URL?] = [:] // chráněné logLock
+    nonisolated private static let logLock = NSLock()
     nonisolated static func logURL(_ file: URL) -> URL? {
         let fn = file.lastPathComponent
         guard let dash = fn.firstIndex(of: "-") else { return nil }
