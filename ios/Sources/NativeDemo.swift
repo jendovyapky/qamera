@@ -1201,7 +1201,6 @@ struct DemoView: View {
             .qGlass(Capsule(), interactive: true)
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                if model.onBlob != nil { iconBtn("blob") { model.onSave?(model.json); model.onBlob?() } }
                 iconBtn("reset") { model.resetSection() }
                 iconBtn(model.exporting ? "clock" : "share") { model.export() }
             }
@@ -1352,6 +1351,9 @@ struct DemoView: View {
             else {
                 HStack(spacing: 10) {
                     fxTile("depth", "HLOUBKA", on: model.dep != nil, open: { model.depthOn() }, off: { model.depthOff() })
+                    if model.onBlob != nil {
+                        fxTile("blob", "BLOB", on: false, open: { model.onSave?(model.json); model.onBlob?() }, off: {})
+                    }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
