@@ -42,24 +42,35 @@ jobs:
           i=0; for u in $(grep -o "https://fonts.gstatic.com/[^)]*" fonts.css); do i=$((i+1)); curl -s -L "$u" -o "ios/Fonts/f$i.ttf" || true; done
           ls -la ios/Fonts
 
+      # modely se mezi běhy pamatují, ať sestavení nezávisí na výpadku Hugging Face
+      - uses: actions/cache@v4
+        id: models
+        with:
+          path: |
+            ios/Models/DetrSky.mlpackage
+            ios/Models/DepthV2.mlpackage
+          key: models-detr-f16p8-depthv2s-f16p8-1
+
       - name: AI model na oblohu (Apple DETR, Apache-2.0)
+        if: steps.models.outputs.cache-hit != 'true'
         run: |
           B="https://huggingface.co/apple/coreml-detr-semantic-segmentation/resolve/main/DETRResnet50SemanticSegmentationF16P8.mlpackage"
           D=ios/Models/DetrSky.mlpackage
           mkdir -p "$D/Data/com.apple.CoreML/weights"
-          curl -sfL "$B/Manifest.json" -o "$D/Manifest.json"
-          curl -sfL "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"
-          curl -sfL "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Manifest.json" -o "$D/Manifest.json"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
           du -sh "$D"
 
       - name: AI model hloubky (Apple Depth Anything V2 Small, Apache-2.0)
+        if: steps.models.outputs.cache-hit != 'true'
         run: |
           B="https://huggingface.co/apple/coreml-depth-anything-v2-small/resolve/main/DepthAnythingV2SmallF16P8.mlpackage"
           D=ios/Models/DepthV2.mlpackage
           mkdir -p "$D/Data/com.apple.CoreML/weights"
-          curl -sfL "$B/Manifest.json" -o "$D/Manifest.json"
-          curl -sfL "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"
-          curl -sfL "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Manifest.json" -o "$D/Manifest.json"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Data/com.apple.CoreML/model.mlmodel" -o "$D/Data/com.apple.CoreML/model.mlmodel"
+          curl -sSfL --retry 6 --retry-delay 15 --retry-all-errors "$B/Data/com.apple.CoreML/weights/weight.bin" -o "$D/Data/com.apple.CoreML/weights/weight.bin"
           du -sh "$D"
 
       - name: Projekt (XcodeGen)
