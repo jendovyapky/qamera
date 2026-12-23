@@ -4,6 +4,13 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.105", [
+            "<b>Záběry se neztratí</b> – když appka při natáčení spadne nebo dojde místo, natočená část klipu zůstane. Role zmizí, až když jsou uložené všechny snímky.",
+            "<b>Vložení úprav a recepty</b> už do jiné fotky nepřenášejí expozici a bílou z focení (u fotek vyfocených od téhle verze).",
+            "Export z editoru počká na masky a hloubku. Žlutý bod zmizí, až fotku opravdu uložíš, a nedostane ho fotka, kterou jen otevřeš.",
+            "Importované fotky nemají přehnanou záři a náhledy v galerii ukazují správný film.",
+            "Smazaný nebo přejmenovaný vlastní film nezmění staré fotky.",
+        ]),
         ("0.8.104", [
             "<b>Nový vzhled foťáku</b> – světlo, samospoušť a přední kamera jsou nahoře na jedno ťuknutí, expozice je na žlutém displeji a film je jen kazeta u spouště.",
             "<b>Výběr filmu po skupinách</b> – Barevné, Kino, Černobílé a Moje. Osm vzorků ukáže, jak film nakreslí pleť, nebe nebo zeleň.",

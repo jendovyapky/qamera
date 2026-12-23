@@ -12,8 +12,8 @@ enum Recipes {
     static var all: [[String: Any]] { (QStore.shared.get("recipes") as? [[String: Any]]) ?? [] }
     static func of(_ P: [String: Any]) -> [String: Any] {
         var r = P
-        for k in ["crop", "dx", "tr", "frame", "mask", "mstroke", "depth", "_hl"] { r[k] = nil }
-        return r
+        for k in ["crop", "dx", "tr", "frame", "mask", "mstroke", "depth"] { r[k] = nil }
+        return Look.take(r)
     }
     static func save(_ name: String, _ P: [String: Any]) {
         var a = all
@@ -31,7 +31,7 @@ enum Recipes {
         var n = FilmParams.db.def
         for (k, v) in r { n[k] = v }
         for k in ["crop", "dx", "mask", "mstroke", "depth"] { n[k] = P[k] }
-        return n
+        return Look.put(n, on: P)
     }
 }
 
@@ -205,6 +205,8 @@ final class MyFilmsModel: ObservableObject {
         guard FilmParams.film(b) == nil, CamSheet.meta[b] == nil else { say("Kód je prázdný nebo už existuje"); return }
         var scans = (QStore.shared.get("scans") as? [[String: Any]]) ?? []
         guard let i = scans.firstIndex(where: { ($0["code"] as? String) == a }) else { return }
+        if Self.inDispo(a) { say("S filmem \(a) běží jednorázovka"); return }
+        Self.keepOld(scans[i])
         var f = scans[i]; f["code"] = b
         if !((f["own"] as? Bool) ?? ((FilmParams.num(f["own"]) ?? 0) != 0)) { f["sub"] = "film scan · " + b.lowercased() }
         scans[i] = f
@@ -213,6 +215,16 @@ final class MyFilmsModel: ObservableObject {
         QStore.shared.set("fav", fav.map { $0 == a ? b : $0 }); QStore.shared.set("hiddenFilms", hidden.map { $0 == a ? b : $0 })
         if (QStore.shared.get("film") as? String) == a { QStore.shared.set("film", b) }
         if cur == a { cur = b }
+        // nastavení filmu, tvoje výchozí a recepty přejdou na nový kód
+        for k in ["camSet", "myDef", "learn"] {
+            if var d = QStore.shared.get(k) as? [String: Any], let v = d[a] { d[a] = nil; d[b] = v; QStore.shared.set(k, d) }
+        }
+        func recode(_ r: [String: Any]) -> [String: Any]? {
+            guard var P = r["P"] as? [String: Any], (P["film"] as? String) == a else { return nil }
+            var n = r; P["film"] = b; n["P"] = P; return n
+        }
+        QStore.shared.set("recipes", Recipes.all.map { recode($0) ?? $0 })
+        if let r = QStore.shared.get("nc.recipe") as? [String: Any], let n = recode(r) { QStore.shared.set("nc.recipe", n) }
         DispatchQueue.global(qos: .utility).async {
             let arr = ((try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]]) ?? []
             var n = 0
@@ -228,8 +240,18 @@ final class MyFilmsModel: ObservableObject {
         reload(); thumbs[b] = thumbs[a]; onChange?()
         say("Film přejmenovaný na \(b)")
     }
+    /// definice smazaného / přejmenovaného filmu zůstane stranou (načte se při startu), ať fotky, recepty a klipy s ním vypadají pořád stejně
+    private static func keepOld(_ f: [String: Any]) {
+        var o = (QStore.shared.get("scansOld") as? [[String: Any]]) ?? []
+        o.removeAll { ($0["code"] as? String) == (f["code"] as? String) }
+        QStore.shared.set("scansOld", [f] + o)
+    }
+    private static func inDispo(_ c: String) -> Bool { ((QStore.shared.get("dispo") as? [String: Any])?["film"] as? String) == c }
     func delete(_ c: String) {
+        if Self.inDispo(c) { say("S filmem \(c) běží jednorázovka"); return }
         var scans = (QStore.shared.get("scans") as? [[String: Any]]) ?? []
+        if let f = scans.first(where: { ($0["code"] as? String) == c }) { Self.keepOld(f) }
+        for k in ["camSet", "myDef", "learn"] { if var d = QStore.shared.get(k) as? [String: Any], d[c] != nil { d[c] = nil; QStore.shared.set(k, d) } }
         scans.removeAll { ($0["code"] as? String) == c }
         QStore.shared.set("scans", scans)
         fav.removeAll { $0 == c }; hidden.removeAll { $0 == c }
@@ -237,7 +259,7 @@ final class MyFilmsModel: ObservableObject {
         if (QStore.shared.get("film") as? String) == c { QStore.shared.set("film", "P400") }
         if cur == c { cur = "P400" }
         reload(); onChange?()
-        say("Film \(c) smazaný")
+        say("Film \(c) smazaný, fotky s ním zůstanou stejné")
         Ladeni.log("vlastní film smazaný \(c)")
     }
     private var tg = 0

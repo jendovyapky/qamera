@@ -191,9 +191,9 @@ extension GalleryModel {
     }
 
     // MARK: jednorázovka
-    func startDispo(film: String, from: String, to: String, dev: String) {
+    func startDispo(film: String, dev: String) {
         func s(_ v: String) -> String { Arch.json(v) }
-        onClose?("window.NGALO = false; natCam(); setTimeout(() => window.__qDispoStart && __qDispoStart(\(s(film)), \(s(from)), \(s(to)), \(s(dev))), 260)")
+        onClose?("window.NGALO = false; natCam(); setTimeout(() => window.__qDispoStart && __qDispoStart(\(s(film)), \(s(dev))), 260)")
     }
     func endDispo() {
         onWeb?("window.__qDispoEnd && __qDispoEnd()")
@@ -237,6 +237,14 @@ extension GalleryModel {
             out.append(n)
         }
         Ladeni.log("vyvolání role \(ro.id) v appce: \(out.count)/\(recs.count) snímků")
+        // role zmizí, až když jsou zapsané všechny snímky – jinak by se k nezapsaným už nedalo dostat
+        guard out.count == recs.count else {
+            loadRolls(); load()
+            withAnimation(.easeOut(duration: 0.4)) { devState = nil }
+            busy = false
+            say("\(recs.count - out.count) z \(recs.count) snímků se nezapsalo, role zůstává. Uvolni místo a vyvolej ji znovu.", 5)
+            return
+        }
         onWeb?("window.__qRollDone && __qRollDone(\(ro.id), \(Arch.json(out)))")
         var arr = (QStore.shared.get("rolls") as? [[String: Any]]) ?? []
         arr.removeAll { (x: [String: Any]) -> Bool in
@@ -292,10 +300,8 @@ struct DevelopView: View {
 struct DispoSheet: View {
     @ObservedObject var model: GalleryModel
     let close: () -> Void
-    static let films = ["P400", "G200", "UM400", "P800", "SX400", "C200", "V3-500T", "KC64"]
+    static let films = ["P400", "G200", "P800P", "C200", "400H", "P400U", "V3-500T", "TX400"] // jen filmy, které jsou ve výběru
     @State private var film = "P400"
-    @State private var from = DispoSheet.time(6, 0)
-    @State private var to = DispoSheet.time(23, 59)
     @State private var dev = DispoSheet.time(8, 0)
     static func time(_ h: Int, _ m: Int) -> Date { Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date()) ?? Date() }
     static func hm(_ d: Date) -> String { let c = Calendar.current.dateComponents([.hour, .minute], from: d); return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0) }
@@ -319,12 +325,14 @@ struct DispoSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? QC.amber : .clear, lineWidth: 1.5))
                 }
             }
-            HStack(spacing: 8) {
-                tpick("FOTKY OD", $from); tpick("DO", $to); tpick("VYVOLAT", $dev)
+            HStack {
+                Text("Vyvolat druhý den v").font(QFont.text(15)).foregroundStyle(QC.fg)
+                Spacer()
+                DatePicker("", selection: $dev, displayedComponents: .hourAndMinute).labelsHidden().environment(\.locale, Locale(identifier: "cs_CZ"))
             }
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                model.startDispo(film: film, from: Self.hm(from), to: Self.hm(to), dev: Self.hm(dev)); close()
+                model.startDispo(film: film, dev: Self.hm(dev)); close()
             } label: {
                 Text("SPUSTIT JEDNORÁZOVKU").font(QFont.pixel(11)).foregroundStyle(.black)
                     .frame(maxWidth: .infinity).frame(height: 48).background(QC.amber, in: Capsule())
@@ -333,12 +341,5 @@ struct DispoSheet: View {
         }
         .padding(20)
         .preferredColorScheme(.dark)
-    }
-    private func tpick(_ t: String, _ b: Binding<Date>) -> some View {
-        VStack(spacing: 4) {
-            Text(t).font(QFont.pixel(8)).foregroundStyle(QC.mute)
-            DatePicker("", selection: b, displayedComponents: .hourAndMinute).labelsHidden().environment(\.locale, Locale(identifier: "cs_CZ"))
-        }
-        .frame(maxWidth: .infinity)
     }
 }

@@ -89,7 +89,7 @@ final class GalleryModel: ObservableObject {
         let clip = Self.ref(r["clip"]), arch = (r["kind"] as? String) == "arch"
         guard let file = Self.ref(r["blob"]) ?? Self.ref(r["cframe"]) else { return nil }
         var P = (r["P"] as? [String: Any]) ?? [:]
-        if r["hl"] != nil { P["_hl"] = true } else { P.removeValue(forKey: "_hl") } // záře se skutečnými světly jako v hledáčku a editoru
+        if r["hl"] is [String: Any] { P["_hl"] = true } else { P.removeValue(forKey: "_hl") } // záře se skutečnými světly jako v hledáčku a editoru
         let pj = (try? JSONSerialization.data(withJSONObject: P, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let film = arch ? "ARCH" : clip != nil ? (((P["cf"] as? String) ?? (P["film"] as? String)) ?? "") : ((P["film"] as? String) ?? "")
         var ar: CGFloat = 0.75
@@ -237,6 +237,7 @@ final class GalleryModel: ObservableObject {
                 self.queued.remove(it.id)
                 if let img { self.thumbs[it.id] = img; self.tkey[it.id] = it.key }
                 if let ci { self.cidx[it.id] = ci; self.ckey[it.id] = it.key }
+                if let cur = self.items.first(where: { $0.id == it.id }), cur.key != it.key { self.want(cur) } // úprava přišla během kreslení → ještě jednou
             }
         }
     }
@@ -277,6 +278,7 @@ final class GalleryModel: ObservableObject {
         var P = FilmParams.db.def
         for (k, v) in ((it.P["cp"] as? [String: Any]) ?? [:]) { P[k] = v }
         P["film"] = film
+        if (it.P["clog"] as? Bool) == true { P["_hl"] = true } // klip v logu se vyvolává se skutečnými světly → stejná záře i v náhledu
         for (k, v) in adj { P[k] = v }
         P["crop"] = ["ar": 0, "s": 1, "x": 0, "y": 0, "rot": 0] as [String: Any]
         let fake = GalItem(id: it.id, file: cf, P: P, film: film, date: it.date, clip: nil, arch: false, key: "", ar: CGFloat(w / h))
@@ -714,7 +716,6 @@ struct GalleryView: View {
         .contextMenu { if model.sel == nil {
             if it.clip == nil && !it.arch {
                 Button { model.onEdit?(it.id) } label: { Label("Upravit", systemImage: "slider.horizontal.3") }
-                Button { model.onClose?("window.__qGalOld && __qGalOld(\(it.id))") } label: { Label("Starý editor", systemImage: "rectangle.and.pencil.and.ellipsis") }
                 Button { model.blob = it } label: { Label("Blob karta", systemImage: "seal") }
             } else if it.clip != nil {
                 Button { model.playing = it.clip } label: { Label("Přehrát", systemImage: "play") }

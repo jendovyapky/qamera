@@ -66,6 +66,7 @@ final class NativeApp {
         tele = FilmParams.num(lj["tele"]) ?? 0
         hasUltra = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil
         if let s = store.get("scans") as? [[String: Any]] { FilmParams.addFilms(s) }
+        if let s = store.get("scansOld") as? [[String: Any]] { FilmParams.addFilms(s) } // smazané / přejmenované filmy kvůli starým fotkám
         loadState()
         rt.nat = true; rt.qraw = true; rt.qrawf = true; rt.qclip = true
         nc.native = { [weak self] op, a, b in self?.op(op, a, b) }
@@ -113,10 +114,15 @@ final class NativeApp {
         // návrat po pádu: appka spadla na popředí (nc.alive zůstal true) → otevřít, kde uživatel byl
         let crashed = (store.get("nc.alive") as? Bool) ?? false
         store.set("nc.alive", true)
-        if crashed, SimShots.name == nil, let rs = store.get("nc.resume") as? [String: Any] {
-            Ladeni.log("návrat po pádu: \(rs)")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.resume(rs) }
-        }
+        // podruhé za sebou už ne stejná fotka (mohla pád způsobit), potřetí nic
+        let tries = crashed ? Int(FilmParams.num(store.get("nc.resumeN")) ?? 0) : 0
+        let rs0 = store.get("nc.resume") as? [String: Any]
+        store.set("nc.resume", nil); store.set("nc.resumeN", tries + (crashed ? 1 : 0))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.store.set("nc.resumeN", 0) }
+        if crashed, SimShots.name == nil, let rs = rs0, tries < 2 {
+            Ladeni.log("návrat po pádu \(tries + 1): \(rs)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.resume(tries == 0 ? rs : ["gal": 1]) }
+        } else if crashed { Ladeni.log("návrat po pádu: \(tries + 1). pád za sebou, nic se neotvírá") }
     }
     private func heatChanged() {
         let was = PhoneState.heat
@@ -542,7 +548,7 @@ final class NativeApp {
         case "tuneSeg": if let k = a as? String { let v = (b as? String) ?? ""; tune(k, v.isEmpty ? nil : v); UISelectionFeedbackGenerator().selectionChanged() }
         case "tuneDef": var cs = camSet(); cs[st.film] = nil; store.set("camSet", cs); brain(); push(); nc.sheetSwift()
         case "newFilm": sheet = ""; nc.closeSheet(); openFilmScan()
-        case "fact": toast("Úpravy vlastních filmů jsou zatím jen ve webové verzi")
+        case "fact": sheet = ""; nc.closeSheet(); openMyFilms()
         case "menuK":
             switch (a as? String) ?? "" {
             case "gallery": openGallery()
@@ -578,6 +584,7 @@ final class NativeApp {
     }
     private func useRecipe(_ r: [String: Any]?, _ n: String) {
         if rt.dispo { toast("V jednorázovce je film zamčený"); return }
+        if let f = r?["film"] as? String, f != "NONE", CamSheet.info(f, sheetIn()) == nil { toast("Film \(f) z receptu už není ve výběru"); return }
         guard let r else {
             camRecipe = nil; store.set("nc.recipe", nil); brain(); push(); toast("Foťák fotí bez receptu"); return
         }
@@ -595,7 +602,12 @@ final class NativeApp {
         let m = MyFilmsModel(cur: st.film)
         m.onChange = { [weak self] in
             guard let self else { return }
-            if let f = self.store.get("film") as? String, f != self.st.film, CamSheet.info(f, self.sheetIn()) != nil { var c = self.st; c.film = f; self.coreChanged(c) }
+            self.camRecipe = self.store.get("nc.recipe") as? [String: Any]
+            if let f = self.store.get("film") as? String, f != self.st.film, CamSheet.info(f, self.sheetIn()) != nil {
+                var c = self.st; c.film = f
+                self.recipeHold = ((self.camRecipe?["P"] as? [String: Any])?["film"] as? String) == f // film receptu jen dostal nový kód
+                self.coreChanged(c); self.recipeHold = false
+            }
             self.ctlLists(); self.push(); self.nc.sheetSwift()
         }
         weak var wk: UIViewController?
@@ -753,7 +765,8 @@ final class NativeApp {
         if mode == "KLIP" && !rt.dispo { shootClip(); return }
         if rt.busy == "exp" { cancelLong(); return }
         if rt.busy == "timer" { countdown?.invalidate(); countdown = nil; rt.busy = ""; touch.count(nil); push(); return }
-        guard rt.busy.isEmpty, !NativeShot.shared.busy else { return }
+        if NativeShot.shared.busy { if rt.busy != "raw" { toast("Ještě se vyvolává předchozí fotka") }; return }
+        guard rt.busy.isEmpty else { return }
         guard rt.live, rt.nlog else { toast(rt.live ? "Bez Apple Logu appka zatím nefotí" : "Kamera ještě neběží"); return }
         if st.timer > 0 {
             var left = st.timer
@@ -785,7 +798,8 @@ final class NativeApp {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             flash()
         case "shot":
-            rt.busy = ""; startCam()
+            rt.busy = ""
+            if screen == "camera" { startCam() } // pod galerií kamera stojí, rozjede ji návrat
         case "done":
             rt.busy = ""; blur = false; configureVf()
             if let o = d as? [String: Any], let rec = o["saved"] as? [String: Any] { thumbFrom(rec); Self.dropPv(o["pv"]) }
@@ -886,9 +900,9 @@ final class NativeApp {
     // MARK: jednorázovka
 
     static func newId(_ k: Int) -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) * 10 + Int64(k % 10) }
-    private func dispoStart(_ film: String, _ from: String, _ to: String, _ dev: String) {
+    private func dispoStart(_ film: String, _ dev: String) {
         let f = CamSheet.info(film, sheetIn()) != nil ? film : "P400"
-        store.set("dispo", ["film": f, "from": from, "to": to, "dev": dev, "rid": NSNull(), "roll": NSNumber(value: Self.newId(7)), "n": 0] as [String: Any])
+        store.set("dispo", ["film": f, "dev": dev, "rid": NSNull(), "roll": NSNumber(value: Self.newId(7)), "n": 0] as [String: Any])
         dropPair()
         rt.dispo = true
         var c = st
@@ -896,8 +910,8 @@ final class NativeApp {
         if c.fmt == "half" { c.fmt = !c.fmt0.isEmpty && c.fmt0 != "half" ? c.fmt0 : "full" }
         st = c
         saveState(); brain(); syncAudio(); layout(); ctlLists()
-        Ladeni.log("jednorázovka v appce: start \(f) \(from)–\(to), vyvolat \(dev)")
-        toast("Jednorázovka \(f): fotky z \(from)–\(to) se vyvolají v \(dev)")
+        Ladeni.log("jednorázovka v appce: start \(f), vyvolat \(dev)")
+        toast("Jednorázovka \(f): fotky se vyvolají druhý den v \(dev)")
     }
     private func dispoEnd() {
         guard let d = store.get("dispo") as? [String: Any] else { return }
@@ -1152,7 +1166,7 @@ final class NativeApp {
         let tags = (r["tags"] as? [String]) ?? ["klip", "video"]
         let imp = tags.contains("import"), apl = imp ? 0.5 : 0.0
         N["cf"] = film; N["ciso"] = iso
-        var save: [String: Any] = ["rid": NSNumber(value: Int64(id)), "P": N, "tags": tags]
+        var save: [String: Any] = ["rid": NSNumber(value: Int64(id)), "P": N, "tags": tags, "re": true]
         if let dt = r["date"] { save["date"] = dt }
         if let c = r["cframe"] as? [String: Any] { save["cframe"] = c }
         clipN += 1
@@ -1273,6 +1287,7 @@ final class NativeApp {
     var torchOn = false
     private func openGallery() {
         guard gal == nil, let ctl else { return }
+        if rt.busy == "clip" || rt.busy == "exp" { _ = camBusy("otevřít galerii"); return } // galerie zastaví kameru = zkrátila by záběr
         if rt.busy == "timer" { countdown?.invalidate(); countdown = nil; rt.busy = ""; touch.count(nil); push() } // samospoušť nesmí vyfotit pod galerií
         if torchOn { torchOn = false; cam.torch(false) }
         sheet = ""
@@ -1323,14 +1338,16 @@ final class NativeApp {
     private func openEditor(_ id: Int) {
         guard let r = Self.rec(id), let n = ((r["blob"] as? [String: Any])?["__n"] as? String), let url = GalleryStore.file(n) else { gal?.say("Originál fotky chybí"); return }
         var P = (r["P"] as? [String: Any]) ?? [:]
-        if r["hl"] != nil { P["_hl"] = true } else { P.removeValue(forKey: "_hl") }
+        if r["hl"] is [String: Any] { P["_hl"] = true } else { P.removeValue(forKey: "_hl") }
         let ed = CamSheet.ordered((P["film"] as? String) ?? st.film, sheetIn()).map { f -> [String: Any] in
             ["code": f["code"] ?? "", "sub": f["sub"] ?? "", "c": f["c"] ?? [], "v2": (f["v2"] as? Bool) ?? ((FilmParams.num(f["v2"]) ?? 0) != 0), "gl": FilmParams.num(f["gl"]) ?? 0]
         }
         let model: DemoModel = MainActor.assumeIsolated { DemoModel(file: url, P: P, films: ed) }
         let onSave: (String) -> Void = { pj in
-            guard let d = pj.data(using: .utf8), let nP = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], var rr = Self.rec(id) else { return }
-            let before = (try? JSONSerialization.data(withJSONObject: rr["P"] ?? [:], options: [.sortedKeys])) ?? Data()
+            guard let d = pj.data(using: .utf8), var nP = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], var rr = Self.rec(id) else { return }
+            nP["_hl"] = nil // jen pomocná značka při kreslení, ne úprava (jinak by žlutý bod dostala i jen otevřená fotka)
+            var oP = (rr["P"] as? [String: Any]) ?? [:]; oP["_hl"] = nil
+            let before = (try? JSONSerialization.data(withJSONObject: oP, options: [.sortedKeys])) ?? Data()
             let after = (try? JSONSerialization.data(withJSONObject: nP, options: [.sortedKeys])) ?? Data()
             guard before != after else { return }
             rr["P"] = nP; rr["dirty"] = true
@@ -1344,6 +1361,13 @@ final class NativeApp {
         let fileURL = url, date = Date(timeIntervalSince1970: (FilmParams.num(r["date"]) ?? Date().timeIntervalSince1970 * 1000) / 1000)
         MainActor.assumeIsolated {
             model.shotDate = date
+            model.onExported = { if var rr = Self.rec(id) { rr["dirty"] = false; Self.putRec(id, rr) } }
+            if let du = GalleryModel.ref(r["dng"]) {
+                model.dngData = { [weak self, weak model] in
+                    guard let model, let g = self?.gal else { return nil }
+                    return await g.dngExport(GalItem(id: id, file: fileURL, P: model.P, film: (model.P["film"] as? String) ?? "NONE", date: date, clip: nil, arch: false, key: "ex\(id)", ar: model.cropAR, dng: du))
+                }
+            }
             model.onBlob = { [weak self, weak model] in   // Blob karta s aktuálními úpravami editoru
                 guard let model, let top = wk else { return }
                 let it = GalItem(id: id, file: fileURL, P: model.P, film: (model.P["film"] as? String) ?? "NONE", date: date, clip: nil, arch: false, key: "ed\(id)", ar: model.cropAR)
@@ -1377,13 +1401,12 @@ final class NativeApp {
         else if s.contains("__qGalExported"), let id { if var r = Self.rec(id) { r["dirty"] = false; Self.putRec(id, r) } }
         else if s.contains("__qGalPeek") { camScreen(arg() == "1") }
         else if s.contains("__qGalExport"), let id { exportFile(id, model) }
-        else if s.contains("__qGalOld") { model.say("Starý editor je jen ve webové verzi (O appce)") }
         else if s.contains("natPick") { importPhotos(model) }
         else if s.contains("__qGalAdd") { model.reloadSoon() }
         else if let r = s.range(of: "__qDispoStart(", options: .backwards) {
             let tail = s[r.upperBound...]
-            if let e = tail.firstIndex(of: ")"), let d = ("[" + String(tail[..<e]) + "]").data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [String], a.count >= 4 {
-                dispoStart(a[0], a[1], a[2], a[3])
+            if let e = tail.firstIndex(of: ")"), let d = ("[" + String(tail[..<e]) + "]").data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: d)) as? [String], a.count >= 2 {
+                dispoStart(a[0], a[1])
             }
         }
         else if s.contains("__qDispoEnd") { dispoEnd() }

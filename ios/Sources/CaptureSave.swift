@@ -159,6 +159,8 @@ enum CaptureSave {
     static func saveClip(_ r: ClipCapture.Result, _ sv: [String: Any]) throws -> [String: Any] {
         guard let rid = (sv["rid"] as? NSNumber)?.int64Value, rid > 0 else { throw QError(message: "chybí id klipu") }
         let id = String(rid)
+        // nové vyvolání klipu, který uživatel mezitím smazal: nevracet ho do galerie
+        if (sv["re"] as? Bool) == true, !(GalleryStore.file(id + ".json").map { FileManager.default.fileExists(atPath: $0.path) } ?? false) { throw QError(message: "klip byl mezitím smazaný") }
         var moved: [(String, String)] = []
         func take(_ f: String, _ file: String, _ ext: String, _ t: String) -> [String: Any]? {
             if file.isEmpty { return nil }

@@ -105,7 +105,10 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 while (dev.isAdjustingExposure || dev.isAdjustingFocus) && Date().timeIntervalSince(t0) < 1.5 { Thread.sleep(forTimeInterval: 0.05) }
 
                 let id = UUID().uuidString
-                let src = RawCapture.dir.appendingPathComponent(id + "-src.mov")
+                try? FileManager.default.createDirectory(at: ClipStore.dir, withIntermediateDirectories: true)
+                let src = ClipStore.url(id) // rovnou do úložiště + recept: pád při natáčení záběr nezahodí
+                ClipPend.note(id, o.note, log: log)
+                out.movieFragmentInterval = CMTime(value: 1, timescale: 1)
                 let sem = DispatchSemaphore(value: 0)
                 var recErr: Error?
                 var recURL: URL?
@@ -117,7 +120,7 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
                 s.stopRunning()
                 self.session = nil
                 self.movieOut = nil
-                guard let url = recURL else { throw recErr ?? QError(message: "klip se nenatočil") }
+                guard let url = recURL else { ClipStore.remove(id); throw recErr ?? QError(message: "klip se nenatočil") }
 
                 var res = Result()
                 res.log = log
@@ -151,6 +154,8 @@ final class ClipCapture: NSObject, AVCaptureFileOutputRecordingDelegate {
         // dosažení maxRecordedDuration chodí jako „chyba“, ale soubor je v pořádku
         var ok = error == nil
         if let e = error as NSError?, (e.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true { ok = true }
+        // plný telefon a podobně: natočená část v souboru zůstává → vyvolat aspoň ji
+        if !ok, ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0 > 100_000 { ok = true }
         finished?(ok ? url : nil, ok ? nil : error)
         finished = nil
     }
@@ -163,6 +168,7 @@ enum ClipStore {
     static func url(_ id: String) -> URL { dir.appendingPathComponent(id.filter { $0.isLetter || $0.isNumber || $0 == "-" } + ".mov") }
     // přesune čerstvý záznam do úložiště; vrátí id, nebo nil (pak se originál neuchová a klip nepůjde upravit)
     static func keep(_ tmp: URL) -> String? {
+        if tmp.deletingLastPathComponent().lastPathComponent == dir.lastPathComponent { return FileManager.default.fileExists(atPath: tmp.path) ? tmp.deletingPathExtension().lastPathComponent : nil } // už tam je
         let id = UUID().uuidString
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         do { try FileManager.default.moveItem(at: tmp, to: url(id)); return id } catch { Ladeni.log("originál klipu se neuložil: \(error.localizedDescription)"); return nil }

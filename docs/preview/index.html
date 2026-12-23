@@ -1324,6 +1324,8 @@ function spring(from, to, onUpdate, { k = 180, c = 24, v = 0, onDone } = {}) {
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 let toastT = 0;
 const qlog = (...a) => { try { if (window.QNATIVE && window.webkit) window.webkit.messageHandlers.qamera.postMessage({ kind: 'log', t: a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ').slice(0, 500) }); } catch {} };
+/** text od uživatele / z odkazu do HTML */
+const esc = t => String(t ?? '').replace(/[&<>"'`]/g, c => '&#' + c.charCodeAt(0) + ';');
 function toast(msg, act) { qlog('toast', String(msg));
   if (window.NCUI && NCUI.vis && document.documentElement.classList.contains('ncui')) { NCUI.act = act ? act.fn : null; natPost({ kind: 'ncui', toast: { t: String(msg), a: act ? act.label : null } }); return; }
   const t = $('#toast'); t.classList.toggle('act', !!act); t.textContent = msg;
@@ -4040,7 +4042,7 @@ function renderGallery() {
   const glowOf = (a, b) => `<div class="glow" style="background:radial-gradient(circle at 30% 35%,${a},transparent 58%),radial-gradient(circle at 75% 65%,${b},transparent 58%)"></div>`;
   const cas = f => cassette(f).replace('<svg ', '<svg class="cas" '), n = S.photos.length;
   $('#gRow').innerHTML = `<button class="gtile ${S.gFilm ? '' : 'on'}" data-f="">${glowOf('#f2c230', '#5a4c40')}${iconSVG('gallery').replace('<svg ', '<svg class="ic" ')}<div class="gl"><b>VŠE</b><small>${n} fotek</small></div></button>`
-    + ROLLS.map((r, i) => `<button class="gtile roll2 ${r.lock ? 'lock' : ''}" data-r="${i}">${glowOf(r.glow[0], r.glow[1])}${cas(FILM[r.film])}<div class="gl"><b>${r.name}</b><small>${r.meta}</small></div></button>`).join('')
+    + ROLLS.map((r, i) => `<button class="gtile roll2 ${r.lock ? 'lock' : ''}" data-r="${i}">${glowOf(r.glow[0], r.glow[1])}${cas(FILM[r.film])}<div class="gl"><b>${esc(r.name)}</b><small>${esc(r.meta)}</small></div></button>`).join('')
     + '<i class="gsep"></i>'
     + Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map(c => { const f = FILM[c] || FILM.P400; return `<button class="gtile ${S.gFilm === c ? 'on' : ''}" data-f="${c}">${glowOf(f.c[1] || f.c[0], f.c[2] || f.c[0])}${cas(f)}<div class="gl"><b>${c}</b><small>${cnt[c]} ${cnt[c] === 1 ? 'fotka' : cnt[c] < 5 ? 'fotky' : 'fotek'}</small></div></button>`; }).join('')
     + `<button class="gtile" data-f="__m">${glowOf('#3a342e', '#22201c')}${iconSVG('film').replace('<svg ', '<svg class="ic" ')}<div class="gl"><b>FILMY</b><small>moje</small></div></button>`;
@@ -4393,13 +4395,13 @@ function resumeDispo(orphans) {
 async function dbPutShot(sh) { try { if (!sh.blob) sh.blob = await new Promise(r => sh.src.toBlob(r, 'image/jpeg', .93)); if (sh.blob && Math.max(sh.src.width, sh.src.height) > PREV) sh.src = shrink(sh.src, PREV); const rec = () => ({ id: sh.id, kind: 'dispo', tags: [], date: +sh.date, P: sh.P, blob: sh.blob, roll: sh.roll });
   if (NST()) await stSave(sh, rec); else await idbPut(rec()); return true; } catch (e) { qlog('uložení snímku se nepovedlo', String(e.message || e)); return false; } }
 function developAsk(roll) { // před vyvoláním se zeptá na název role
-  openActs(`<h4>Vyvolat roli</h4><p class="actnote">Jak se má role jmenovat? Název bude na archu.</p><div class="rsave"><input id="dvName" value="${roll.name}" maxlength="28" autocomplete="off"><button class="go" id="dvGo">Vyvolat</button></div>`, root => {
+  openActs(`<h4>Vyvolat roli</h4><p class="actnote">Jak se má role jmenovat? Název bude na archu.</p><div class="rsave"><input id="dvName" value="${esc(roll.name)}" maxlength="28" autocomplete="off"><button class="go" id="dvGo">Vyvolat</button></div>`, root => {
     $('#dvGo', root).onclick = () => { roll.name = $('#dvName', root).value.trim() || roll.name; closeActs(); setTimeout(() => develop(roll), 250); }; });
 }
 function develop(roll) {
   const el = document.createElement('div'); el.className = 'dev';
   const shots = roll.shots || [];
-  el.innerHTML = `<h3>VYVOLÁVÁM</h3><p>${roll.name.toUpperCase()} · ${shots.length} SNÍMKŮ</p><div class="dg">${shots.map(s => `<img src="${utilRender(s.src, s.P, 300, Math.round(300 / (s.src.width / s.src.height)), {}).toDataURL('image/jpeg', .85)}" alt="">`).join('')}</div>`;
+  el.innerHTML = `<h3>VYVOLÁVÁM</h3><p>${esc(roll.name.toUpperCase())} · ${shots.length} SNÍMKŮ</p><div class="dg">${shots.map(s => `<img src="${utilRender(s.src, s.P, 300, Math.round(300 / (s.src.width / s.src.height)), {}).toDataURL('image/jpeg', .85)}" alt="">`).join('')}</div>`;
   $('#phone').appendChild(el); buzz(10);
   const imgs = $$('img', el); imgs.forEach((im, i) => setTimeout(() => im.classList.add('done'), 500 + i * 420));
   setTimeout(() => { const added = shots.map(s => { const ph = addPhoto(s.src, s.P, 'dispo', ['jednorázovka', roll.name.toLowerCase(), s.P.film], true, s.id || uid()); ph.date = s.date; ph.blob = s.blob; return keep(ph); }); ROLLS.splice(ROLLS.indexOf(roll), 1); saveRolls();
@@ -5448,7 +5450,23 @@ const negHal = c => { const b = (FILM[c] && FILM[c].base) || c, k = (FILM[b] && 
   if (/^(V3-|VR200)/.test(k)) return [.015, .005, 0, 50];
   return [.015, .005, 0, 65]; };
 const oldGv = P => { if (P && P.gv == null) P.gv = 1; if (P && P.fv == null) P.fv = 1; if (P && P.hv == null) P.hv = 1; if (P && P.grv == null) P.grv = 1; if (P && P.nv == null) P.nv = 0; if (P && P.film === 'G200C') P.film = 'G200'; if (P && P.film === 'REMBR') P.film = 'P400'; return P; }; // uložené úpravy si nechají starou záři / starý film
-let RECIPES = store.get('recipes', []); RECIPES.forEach(r => oldGv(r.P));
+/** Recept je cizí data (odkaz, QR): název a texty bez HTML znaků, čísla jen čísla, neznámý film → P400. null = není to recept. */
+function cleanRecipe(r) {
+  const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!obj(r) || !obj(r.P)) return null;
+  const txt = (t, n) => String(t).replace(/[<>&"'`]/g, '').slice(0, n);
+  const val = (v, d) => typeof v === 'number' ? (Number.isFinite(v) ? v : 0) : typeof v === 'boolean' || v === null ? v : typeof v === 'string' ? txt(v, 40)
+    : d > 5 ? null : Array.isArray(v) ? v.slice(0, 64).map(x => val(x, d + 1)) : obj(v) ? Object.fromEntries(Object.entries(v).slice(0, 80).filter(([k]) => /^[A-Za-z]\w{0,19}$/.test(k) && k !== 'constructor' && k !== 'prototype').map(([k, x]) => [k, val(x, d + 1)])) : null;
+  const P = val(r.P, 0), D = DEF();
+  ['crop', 'dx', 'tr', 'frame'].forEach(k => delete P[k]);
+  const like = (a, d) => Array.isArray(d) ? Array.isArray(a) && (!d.length || a.length > 0 && a.every(x => like(x, d[0]))) : obj(d) ? obj(a) && Object.keys(d).every(k => like(a[k], d[k])) : typeof a === typeof d;
+  Object.keys(D).forEach(k => { if (k in P && D[k] != null && !like(P[k], D[k])) delete P[k]; });
+  if (P.gtype && !Object.hasOwn(GRAINS, P.gtype)) P.gtype = null;
+  if (P.film !== 'NONE' && !FILMS.some(f => f.code === P.film) && !store.get('scans', []).some(f => f && f.code === P.film)) P.film = 'P400';
+  if (typeof P.grain !== 'number') P.grain = D.grain;
+  return { name: String(r.name ?? '').slice(0, 24).trim() || 'Recept', P: oldGv(P) };
+}
+let RECIPES = store.get('recipes', []); RECIPES = (Array.isArray(RECIPES) ? RECIPES : []).map(cleanRecipe).filter(Boolean);
 /* kopírovat / vložit úpravy mezi fotkami: všechno kromě ořezu a druhé fotky z Double */
 let CLIP = oldGv(store.get('clip', null));
 const lookOf = P => { const r = JSON.parse(JSON.stringify(P)); delete r.crop; delete r.dx; return r; };
@@ -5458,9 +5476,9 @@ function pasteLook(ph) { if (!CLIP) { toast('Nejdřív zkopíruj úpravy z jiné
 const recipeOf = P => { const r = JSON.parse(JSON.stringify(P)); delete r.crop; delete r.dx; delete r.tr; delete r.frame; return r; };
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 function recipeActs() {
-  openActs(`<h4>Recepty</h4>${RECIPES.map((r, i) => `<div class="rrow"><button class="rapply" data-r="${i}">${iconSVG('recipe')}<span><b>${r.name}</b><small>${r.P.film} · grain ${GRAINS[r.P.gtype || FILM[r.P.film]?.g || 'classic'].l} ${Math.round(r.P.grain * 100)}</small></span></button><button data-s="${i}" aria-label="Sdílet">${iconSVG('share')}</button><button data-d="${i}" class="danger" aria-label="Smazat">${iconSVG('trash')}</button></div>`).join('') || '<p class="actnote">Zatím žádný recept. Ulož si aktuální vzhled a použij ho na další fotky nebo rovnou ve foťáku.</p>'}
+  openActs(`<h4>Recepty</h4>${RECIPES.map((r, i) => `<div class="rrow"><button class="rapply" data-r="${i}">${iconSVG('recipe')}<span><b>${esc(r.name)}</b><small>${esc(r.P.film)} · grain ${GRAINS[r.P.gtype || FILM[r.P.film]?.g || 'classic'].l} ${Math.round(r.P.grain * 100)}</small></span></button><button data-s="${i}" aria-label="Sdílet">${iconSVG('share')}</button><button data-d="${i}" class="danger" aria-label="Smazat">${iconSVG('trash')}</button></div>`).join('') || '<p class="actnote">Zatím žádný recept. Ulož si aktuální vzhled a použij ho na další fotky nebo rovnou ve foťáku.</p>'}
     <div class="rsave"><input id="rName" placeholder="Název receptu" maxlength="24" autocomplete="off"><button class="go" id="rSave">Uložit</button></div><div id="rShare"></div>`, root => {
-    $$('[data-r]', root).forEach(b => b.onclick = () => { const r = RECIPES[+b.dataset.r]; openActs(`<h4>${r.name}</h4>${actBtn('ed', 'sliders', 'Použít na tuhle fotku')}${actBtn('cam', 'camera', 'Použít ve foťáku')}`, rt => {
+    $$('[data-r]', root).forEach(b => b.onclick = () => { const r = RECIPES[+b.dataset.r]; openActs(`<h4>${esc(r.name)}</h4>${actBtn('ed', 'sliders', 'Použít na tuhle fotku')}${actBtn('cam', 'camera', 'Použít ve foťáku')}`, rt => {
       $('[data-a=ed]', rt).onclick = () => { closeActs(); S.P = Object.assign(DEF(), JSON.parse(JSON.stringify(r.P)), { crop: S.P.crop, dx: S.P.dx }); commit(); dxChanged(); setTab(S.tab, true); toast(`Recept ${r.name} použitý`); };
       $('[data-a=cam]', rt).onclick = () => { closeActs(); S.camRecipe = r.P; setFilm(r.P.film); toast(`Foťák fotí s receptem ${r.name}`); }; }); });
     $$('[data-d]', root).forEach(b => b.onclick = () => { RECIPES.splice(+b.dataset.d, 1); store.set('recipes', RECIPES); recipeActs(); });
@@ -5870,7 +5888,7 @@ function openPc() {
   $$('.pcfilm[data-c]').forEach(b => { P.film = b.dataset.c; b.querySelector('canvas').getContext('2d').drawImage(utilRender(srcOf(S.cur, S.P), P, 88, 88, {}), 0, 0);
     b.onclick = () => { swapFilm(S.P, b.dataset.c); $$('.pcfilm[data-c]').forEach(x => x.classList.toggle('on', x === b)); commit(); renderPc(); buildPcRight(); };
     b.onmouseenter = e => { PCH.film = b.dataset.c; if (e.shiftKey) pcPeek(true); }; b.onmouseleave = () => { PCH.film = null; pcPeek(false); }; });
-  $('#pcPresets').innerHTML = `<div class="pcrsave"><input id="pcRName" placeholder="Název receptu" maxlength="24" autocomplete="off"><button class="pcghost" id="pcRSave">Uložit</button></div>` + RECIPES.map((r, i) => `<div class="pcrrow"><button class="pcfilm" data-r="${i}"><canvas width="88" height="88"></canvas><span><b>${r.name}</b><small>${r.P.film}</small></span></button><button class="pcib" data-rl="${i}" title="Kopírovat odkaz na recept">${iconSVG('share')}</button><button class="pcib" data-rd="${i}" title="Smazat recept">${iconSVG('trash')}</button></div>`).join('');
+  $('#pcPresets').innerHTML = `<div class="pcrsave"><input id="pcRName" placeholder="Název receptu" maxlength="24" autocomplete="off"><button class="pcghost" id="pcRSave">Uložit</button></div>` + RECIPES.map((r, i) => `<div class="pcrrow"><button class="pcfilm" data-r="${i}"><canvas width="88" height="88"></canvas><span><b>${esc(r.name)}</b><small>${esc(r.P.film)}</small></span></button><button class="pcib" data-rl="${i}" title="Kopírovat odkaz na recept">${iconSVG('share')}</button><button class="pcib" data-rd="${i}" title="Smazat recept">${iconSVG('trash')}</button></div>`).join('');
   $$('#pcPresets [data-r]').forEach(b => { const r = RECIPES[+b.dataset.r]; b.querySelector('canvas').getContext('2d').drawImage(utilRender(srcOf(S.cur, S.P), Object.assign(DEF(), r.P), 88, 88, {}), 0, 0);
     b.onclick = () => { S.P = Object.assign(DEF(), JSON.parse(JSON.stringify(r.P)), { crop: S.P.crop, dx: S.P.dx }); commit(); dxChanged(); buildPcRight(); toast(`Recept ${r.name} použitý`); }; });
   $$('#pcPresets [data-rd]').forEach(b => b.onclick = () => { const i = +b.dataset.rd, r = RECIPES[i]; RECIPES.splice(i, 1); store.set('recipes', RECIPES); openPc(); toast(`Recept ${r.name} smazaný`, { label: 'Vrátit', fn: () => { RECIPES.splice(i, 0, r); store.set('recipes', RECIPES); openPc(); } }); });
@@ -6114,7 +6132,7 @@ function fit() {
 let READY = false, evApi = null;
 function boot() {
   const rm = location.hash.match(/^#recept=(.+)$/); // sdílený recept z odkazu / QR
-  if (rm) { try { const r = JSON.parse(decodeURIComponent(escape(atob(rm[1])))); oldGv(r.P); const list = store.get('recipes', []); list.unshift(r); store.set('recipes', list); RECIPES = list; setTimeout(() => toast(`Recept ${r.name} přidaný, najdeš ho v Efektech`), 3200); } catch {} history.replaceState(null, '', location.pathname); }
+  if (rm) { try { const r = cleanRecipe(JSON.parse(decodeURIComponent(escape(atob(rm[1]))))); if (!r) throw 0; RECIPES.unshift(r); store.set('recipes', RECIPES); setTimeout(() => toast(`Recept ${r.name} přidaný, najdeš ho v Efektech`), 3200); } catch {} history.replaceState(null, '', location.pathname); }
   hydrateIcons();
   miniEyes = mascot($('#miniEyes')); mascot($('#aboutEyes')); showVer();
   const h = location.hash.slice(1);

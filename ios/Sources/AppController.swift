@@ -310,10 +310,16 @@ final class AppController: UIViewController {
         }
         // kamera appky běží: klip ze stejné session, hledáček jede dál
         guard (m["same"] as? Bool) == true, CameraEngine.shared.isOn else { old(); return }
-        CameraEngine.shared.record(seconds: opts.seconds, uhd: (m["uhd"] as? Bool) ?? false, started: recording) { rr in
+        final class Began { var kid: String?; var on = false }
+        let bg = Began()
+        CameraEngine.shared.record(seconds: opts.seconds, uhd: (m["uhd"] as? Bool) ?? false,
+                                   began: { u, log in let k = u.deletingPathExtension().lastPathComponent; bg.kid = k; ClipPend.note(k, opts.note, log: log) },
+                                   started: { bg.on = true; recording() }) { rr in
             switch rr {
-            case .failure:
-                DispatchQueue.main.async { old() }
+            case .failure(let e):
+                if let k = bg.kid { ClipStore.remove(k) }
+                // záloha jen když se vůbec nezačalo natáčet – jinak by se po chybě samo spustilo druhé natáčení
+                if bg.on { finish(.failure(e), true) } else { DispatchQueue.main.async { old() } }
             case .success(let v):
                 let (url, log, lz) = v
                 DispatchQueue.global(qos: .userInitiated).async {

@@ -405,11 +405,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
     // Klip z běžící kamery: HEVC 1080p z těch samých snímků, které vidí hledáček. started = první zapsaný snímek.
     // done se nikdy nevolá na hlavním vlákně → volající nesmí hned volat stop() (ten čeká na frontu kamery), jen přes main.async
-    func record(seconds: Double, uhd: Bool = false, started: @escaping () -> Void, done: @escaping (Swift.Result<(URL, Bool, Double), Error>) -> Void) {
+    func record(seconds: Double, uhd: Bool = false, began: ((URL, Bool) -> Void)? = nil, started: @escaping () -> Void, done: @escaping (Swift.Result<(URL, Bool, Double), Error>) -> Void) {
         q.async {
             guard self.session?.isRunning == true, let out = self.videoOut else { return done(.failure(QError(message: "kamera neběží"))) }
-            try? FileManager.default.createDirectory(at: RawCapture.dir, withIntermediateDirectories: true)
-            let url = RawCapture.dir.appendingPathComponent(UUID().uuidString + "-src.mov")
+            // rovnou do úložiště originálů: když appka při natáčení spadne, záběr zůstane a po startu se vyvolá (ClipPend)
+            for d in [ClipStore.dir, RawCapture.dir] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+            let url = ClipStore.url(UUID().uuidString)
             let log = self.log, lz = self.lensZoom, size = self.size
             var made: Rec?
             var err: String?
@@ -420,6 +421,7 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                                          AVVideoWidthKey: Int((size.width * k / 2).rounded()) * 2,
                                          AVVideoHeightKey: Int((size.height * k / 2).rounded()) * 2]
                 guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { err = "nejde zapisovat"; return }
+                w.movieFragmentInterval = CMTime(value: 1, timescale: 1) // průběžně zapsaný obsah: i nedokončený soubor jde přečíst
                 // 10 bitů (log potřebuje jemné stupně); když to kodér odmítne, výchozí profil
                 let px = Double(size.width * k) * Double(size.height * k)
                 let main10: [String: Any] = [AVVideoAverageBitRateKey: Int(min(80e6, 24e6 * pow(max(1, px / (1920 * 1080)), 0.8))), AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String]
@@ -446,8 +448,9 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
                 made = Rec(writer: w, input: i, url: url, dur: seconds)
                 made?.audio = ai
             }
-            guard exc == nil, err == nil, let r = made else { Ladeni.log("klip ze session NEJDE: \(exc ?? err ?? "?")"); return done(.failure(QError(message: exc ?? err ?? "klip nejde natočit"))) }
+            guard exc == nil, err == nil, let r = made else { try? FileManager.default.removeItem(at: url); Ladeni.log("klip ze session NEJDE: \(exc ?? err ?? "?")"); return done(.failure(QError(message: exc ?? err ?? "klip nejde natočit"))) }
             Ladeni.log("klip ze session start zvuk=\(r.audio != nil) \(Int(size.width))x\(Int(size.height)) → \(r.input.outputSettings?[AVVideoWidthKey] ?? "?")x\(r.input.outputSettings?[AVVideoHeightKey] ?? "?")")
+            began?(url, log)
             r.started = started
             r.done = { u, e in
                 if let u { done(.success((u, log, lz))) } else { done(.failure(QError(message: e ?? "klip se nenatočil"))) }
@@ -462,11 +465,17 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         rec = nil
         guard r.t0 != nil, r.writer.status == .writing else {
             let e = r.writer.error?.localizedDescription ?? "kamera neposlala snímky"
-            r.writer.cancelWriting(); r.done?(nil, e); return
+            if r.t0 != nil, r.writer.status == .failed, let u = Self.salvage(r.url) { Ladeni.log("klip ze session: zápis selhal (\(e)), zůstává natočená část"); r.done?(u, nil); return }
+            r.writer.cancelWriting(); try? FileManager.default.removeItem(at: r.url); r.done?(nil, e); return
         }
         Ladeni.log("klip ze session: snímků \(r.vN), vynecháno \(r.vDrop), zvuk \(r.aN) / vynecháno \(r.aDrop), nejdelší mezera \(Int(r.maxGap * 1000)) ms\(r.writer.error.map { ", chyba zápisu " + $0.localizedDescription } ?? "")")
         _ = QCatch.run { r.input.markAsFinished(); r.audio?.markAsFinished() }
-        r.writer.finishWriting { Ladeni.log("klip ze session konec stav=\(r.writer.status.rawValue) \(r.writer.error?.localizedDescription ?? "ok")"); r.done?(r.writer.status == .completed ? r.url : nil, r.writer.error?.localizedDescription) }
+        r.writer.finishWriting { Ladeni.log("klip ze session konec stav=\(r.writer.status.rawValue) \(r.writer.error?.localizedDescription ?? "ok")"); r.done?(r.writer.status == .completed ? r.url : Self.salvage(r.url), r.writer.error?.localizedDescription) }
+    }
+    /// nedokončený záznam: části po sekundách jsou čitelné → když v souboru něco je, nezahazovat
+    private static func salvage(_ u: URL) -> URL? {
+        let n = ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? NSNumber)?.intValue ?? 0
+        return n > 100_000 ? u : nil
     }
 
     var isOn: Bool { q.sync { session != nil } }

@@ -54,7 +54,7 @@ final class CamBrain {
         return P
     }
     /// úpravy fotky pro spoušť v appce (jako webové liveP); nil = stav z webu ještě nepřišel
-    func liveP(eb: Double) -> [String: Any]? { guard on else { return nil }; var s = st; s.eb = eb; return adjusted(CamParams.liveP(s)) }
+    func liveP(eb: Double) -> [String: Any]? { guard on else { return nil }; var s = st; s.eb = eb; var P = adjusted(CamParams.liveP(s)); P["expc"] = FilmParams.num(P["exp"]) ?? 0; return P } // expc = expozice hned po vyfocení (Look)
 
     private func push() {
         let P = adjusted(CamParams.camParams(st))

@@ -5,12 +5,30 @@ import Photos
    lookOf: všechno kromě ořezu a druhé fotky z Double), DNG do Fotek / smazat DNG, výběr víc fotek (export, vložit úpravy,
    smazat) a Úložiště (velikosti, zahodit staré originály klipů a DNG). Změny, které mažou soubory, jdou s VRÁTIT – zápis
    záznamu (GalleryStore pak smaže soubory, na které už záznam neodkazuje) až po 8 s. */
+/// Část úprav, která patří k záběru, ne ke vzhledu: teplota bílé při focení (awb), dorovnání expozice kamery (expc = P.exp hned po vyfocení)
+/// a značka skutečných světel (_hl). Kopírování úprav a recepty je vynechají, cílové fotce zůstanou její.
+enum Look {
+    static func take(_ P0: [String: Any]) -> [String: Any] {
+        var P = P0
+        if let c = FilmParams.num(P["expc"]) { P["exp"] = (((FilmParams.num(P["exp"]) ?? 0) - c) * 1e4).rounded() / 1e4 } // jen to, co přidal uživatel
+        for k in ["awb", "expc", "_hl"] { P[k] = nil }
+        return P
+    }
+    static func put(_ look: [String: Any], on old: [String: Any]) -> [String: Any] {
+        var P = look
+        for k in ["awb", "expc", "_hl"] { P[k] = old[k] }
+        if let c = FilmParams.num(old["expc"]) { P["exp"] = (FilmParams.num(look["exp"]) ?? 0) + c }
+        return P
+    }
+}
+
 extension GalleryModel {
     var hasLook: Bool { QStore.shared.get("clip") is [String: Any] }
 
     func copyLook(_ it: GalItem) {
         var P = it.P
-        P["crop"] = nil; P["dx"] = nil; P["_hl"] = nil
+        P["crop"] = nil; P["dx"] = nil
+        P = Look.take(P)
         QStore.shared.set("clip", P)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         objectWillChange.send()
@@ -26,6 +44,7 @@ extension GalleryModel {
             var P = FilmParams.db.def
             for (k, v) in look { P[k] = v }
             P["crop"] = old["crop"]; P["dx"] = old["dx"]
+            P = Look.put(P, on: old)
             r["P"] = P; r["dirty"] = true
             if NativeApp.putRec(id, r) { n += 1 }
         }
@@ -110,7 +129,7 @@ extension GalleryModel {
                 if r == true { ok += 1 } else { bad += 1 }
             }
             self.exporting = false
-            if ok + bad > 0 { self.say(bad == 0 ? "Uloženo do Fotek: \(ok)" : "Uloženo \(ok), nepovedlo se \(bad) (zkus je ve webové verzi)", 3.5) }
+            if ok + bad > 0 { self.say(bad == 0 ? "Uloženo do Fotek: \(ok)" : "Uloženo \(ok), nepovedlo se \(bad)", 3.5) }
             Ladeni.log("export víc fotek: \(ok) ok, \(bad) chyb")
         }
     }

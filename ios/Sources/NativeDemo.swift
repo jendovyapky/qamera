@@ -205,6 +205,8 @@ final class DemoModel: ObservableObject {
     weak var canvas: DemoCanvasView?
     var uni: ((String, Int, Int, @escaping (String?) -> Void) -> Void)?
     var onSave: ((String) -> Void)?
+    var dngData: (@MainActor () async -> Data?)?   // export z uloženého DNG (nil = fotka ho nemá / nejde)
+    var onExported: (() -> Void)?                  // opravdu uloženo / sdíleno → pryč žlutý bod
     var onBlob: (() -> Void)?        // Blob karta z editoru (appka bez webu)
     private var busy = false, dirty = false
     private let off = OffRenderer()
@@ -302,10 +304,10 @@ final class DemoModel: ObservableObject {
 
     var film: String { (P["film"] as? String) ?? "P400" }
     var filmItem: FilmItem? { films.first { $0.id == film } }
-    func def(_ p: DemoParam) -> Double { p.film ? (filmItem?.gl ?? 0) : p.def }
+    func def(_ p: DemoParam) -> Double { p.film ? (filmItem?.gl ?? 0) : p.id == "exp" ? (FilmParams.num(P["expc"]) ?? p.def) : p.def } // expozice: výchozí = jak se vyfotilo
     func value(_ p: DemoParam) -> Double { (P[p.id] as? Double) ?? def(p) }
     func set(_ p: DemoParam, _ v: Double) { P[p.id] = v; render() }
-    func reset(_ p: DemoParam) { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def }; render(); commit() }
+    func reset(_ p: DemoParam) { if p.film { P[p.id] = NSNull() } else { P[p.id] = def(p) }; render(); commit() }
     func changed(_ p: DemoParam) -> Bool { abs(value(p) - def(p)) > 1e-6 }
     /// Uložit jako vlastní film (jako web saveFilmVariant): varianta `own:1, base` s chr / gl / fsoft / hal a násobky vm,
     /// do QStore `scans` → ve výběru filmů i ve foťáku; fotka pak má nový film s výchozím nastavením
@@ -627,7 +629,7 @@ final class DemoModel: ObservableObject {
             case "mask": p["mask"] = [String: [String: Double]](); return (p, "BEZ MASEK")
             default:
                 let q = Self.adj.first { $0.id == param } ?? Self.adj[0]
-                p[q.id] = q.film ? NSNull() : q.def
+                p[q.id] = q.film ? NSNull() : def(q)
                 return (p, "BEZ: " + q.label.uppercased())
             }
         case 3: if p["depth"] != nil { p.removeValue(forKey: "depth"); return (p, "BEZ EFEKTŮ") }; return nil
@@ -804,7 +806,7 @@ final class DemoModel: ObservableObject {
         if adv == "mask" { P["mask"] = [String: [String: Double]](); P["mstroke"] = [String: [[Double]]](); what = "Masky" }
         else if adv != nil { P["curve"] = ["rgb": [[0, 0], [1, 1]], "r": [[0, 0], [1, 1]], "g": [[0, 0], [1, 1]], "b": [[0, 0], [1, 1]]]; P["hsl"] = Array(repeating: [0.0, 0, 0], count: 8); P["grade"] = ["sh": [0.0, 0], "mid": [0.0, 0], "hi": [0.0, 0]]; what = "Advanced" }
         else if tab == 0 { P["film"] = "NONE"; P["str"] = 1.0; what = "Film" }
-        else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = p.def } }; what = "Úpravy" }
+        else if tab == 1 { for p in Self.adj { if p.film { P[p.id] = NSNull() } else { P[p.id] = def(p) } }; what = "Úpravy" }
         else if tab == 2 { P["crop"] = ["ar": 0.0, "s": 1, "x": 0, "y": 0, "rot": 0]; what = "Ořez" }
         else if tab == 3, P["depth"] != nil { P.removeValue(forKey: "depth"); fxOpen = nil; what = "Efekty" }
         else { say("Tady zatím není co vracet"); return }
@@ -935,12 +937,17 @@ final class DemoModel: ObservableObject {
     }
     /// masky a hloubka doběhly (i neúspěšně) – export bez obrazovky na ně čeká
     private(set) var masksDone = false, depthDone = false
-    /// celá fotka se vším (masky, štětec, hloubka / Bokeh, Fusion) do mx px – Blob karta a arch
-    func renderImage(_ mx: Int) async -> UIImage? {
+    /// počkat na masky, hloubku a Fusion, když je úpravy chtějí (nejvýš ~30 s); vrací počet kroků po 80 ms
+    @discardableResult private func waitReady() async -> Int {
         let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
         var t = 0
         while needM, !(masksDone && (!needD || depthDone)), t < 300 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 }
         if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
+        return t
+    }
+    /// celá fotka se vším (masky, štětec, hloubka / Bokeh, Fusion) do mx px – Blob karta a arch
+    func renderImage(_ mx: Int) async -> UIImage? {
+        await waitReady()
         guard let big = Self.load(file, max(640, mx)), let cg = big.cgImage else { return nil }
         let (w, h) = outSize(cg.width, cg.height, mx)
         guard var u = await uniAsync(P, w, h) else { return nil }
@@ -949,10 +956,7 @@ final class DemoModel: ObservableObject {
     }
     /// export bez obrazovky (nativní galerie): JPEG ≤ 4096 px stejně jako Export v editoru; počká na masky / hloubku, když je úpravy chtějí
     func exportJPEG() async -> Data? {
-        let needD = dep != nil || mask["depth"] != nil, needM = maskOn || needD
-        var t = 0
-        while needM, !(masksDone && (!needD || depthDone)), t < 300 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 }
-        if ((P["tf"] as? NSNumber)?.doubleValue ?? 0) > 0 { startTF(); while !tfDone, t < 400 { try? await Task.sleep(nanoseconds: 80_000_000); t += 1 } }
+        let t = await waitReady()
         guard let big = Self.load(file, 4096), let cg = big.cgImage else { return nil }
         let (w, h) = outSize(cg.width, cg.height, 4096)
         let hs = Self.loadLog(file, 4096)
@@ -969,19 +973,19 @@ final class DemoModel: ObservableObject {
         exporting = true
         Task { @MainActor in
             defer { self.exporting = false }
-            guard let big = Self.load(self.file, 4096), let cg = big.cgImage else { self.say("Originál nejde načíst"); return }
-            let (w, h) = self.outSize(cg.width, cg.height, 4096)
-            let hs = Self.loadLog(self.file, 4096)
-            guard var u = await self.uniAsync(self.P, w, h) else { self.say("Export se nepovedl"); return }
-            if hs != nil { u["hdr"] = true }
-            guard let im = self.off.image(CropMath.apply(hs ?? CIImage(cgImage: cg), self.crop, Double(w), Double(h)), u, w, h, still: true, mask: self.maskFor(Double(w), Double(h)), mask2: self.mask2For(Double(w), Double(h))),
-                  let jd = im.jpegData(compressionQuality: 0.95) else { self.say("Export se nepovedl"); return }
+            if (self.maskOn && !self.masksDone) || (self.dep != nil && !self.depthDone) { self.say("Dopočítávám masky a hloubku…") }
+            self.onSave?(self.json)
+            // stejně jako export z galerie: z uloženého DNG, jinak z originálu
+            var out = await self.dngData?()
+            if out == nil { out = await self.exportJPEG() }
+            guard let jd = out else { self.say("Export se nepovedl"); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Qamera-\(self.film)-\(Int(Date().timeIntervalSince1970)).jpg")
             let sub = self.films.first { $0.id == self.film }?.sub ?? ""
             let kw = ["Qamera"] + (self.film.isEmpty || self.film == "NONE" ? [] : [self.film] + (sub.isEmpty ? [] : [sub]))
             do { try AppController.tagged(jd, kw: kw, date: self.shotDate).write(to: url) } catch { self.say("Export se nepovedl"); return }
-            Ladeni.log("ukázka editoru: export \(w)x\(h) \(jd.count / 1000) kB")
+            Ladeni.log("editor: export \(jd.count / 1000) kB")
             let av = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            av.completionWithItemsHandler = { [weak self] _, done, _, _ in if done { self?.onExported?() } }
             Self.topVC()?.present(av, animated: true)
         }
     }
@@ -1061,8 +1065,10 @@ enum CropMath {
 
 final class OffRenderer {
     private let fs = FilmShader()
+    private let lock = NSLock() // hodnoty shaderu jsou společné: náhledy z víc vláken by si je přepsaly
     func image(_ src: CIImage, _ uni: [String: Any], _ w: Int, _ h: Int, still: Bool = false, mask: CIImage? = nil, mask2: CIImage? = nil) -> UIImage? {
         guard let fs else { return nil }
+        lock.lock(); defer { lock.unlock() }
         fs.configure(uni)
         guard fs.ready else { return nil }
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)

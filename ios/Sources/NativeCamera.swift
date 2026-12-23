@@ -809,6 +809,13 @@ struct NcFilmPanel: View {
     @State private var live: [String: Double] = [:]
     @AppStorage("nc.tuneK") private var tk = "str"
     private let iw: CGFloat = 78
+    /// film a skupina hned od začátku – jinak by karusel při otevření chvíli stál na první skupině a sám vybral její film
+    init(m: NcModel) {
+        _m = ObservedObject(wrappedValue: m)
+        let c = m.fs.code
+        _sel = State(initialValue: c)
+        _grp = State(initialValue: FilmGroup.of(c, own: m.fs.films.first { $0.c == c }?.own ?? false))
+    }
     private func group(_ c: String, _ fs: NcFilmSheet) -> Int { FilmGroup.of(c, own: fs.films.first { $0.c == c }?.own ?? false) }
     var body: some View {
         let fs = m.fs
