@@ -212,7 +212,7 @@ final class NcModel: ObservableObject {
         var sa = CamCore.strip(core, rt)
         if native != nil { // KLIP: místo údaje 24 fps úpravy klipu
             for i in sa.indices where (sa[i]["k"] as? String) == "fps" {
-                sa[i] = ["k": "cadj", "kind": "cadj", "ic": "adj", "t": cadj.isEmpty ? "ÚPRAVY" : "ÚPRAVY •"]
+                sa[i] = ["k": "cadj", "kind": "cadj", "ic": "adj", "t": "ÚPRAVY"]
             }
         }
         // film je na obrazovce jednou (kazeta u palce), na jeho místě v pásku je expozice
@@ -566,8 +566,9 @@ struct NcStrip: View {
                 Text(c.t).font(QFont.pixel(16)).opacity(0.38)
                     .overlay(Rectangle().fill(NcC.ink.opacity(0.6)).frame(height: 2).rotationEffect(.degrees(-14)))
             } else {
-                if !c.ic.isEmpty { PixelIcon(rows: NcC.smallRows(c.ic), small: true, px: 2, color: NcC.ink) }
-                if !c.t.isEmpty { Text(c.t).font(QFont.pixel(17)).lineLimit(1).fixedSize() }
+                if !c.ic.isEmpty { PixelIcon(rows: NcC.smallRows(c.ic), small: true, px: 2, color: NcC.ink)
+                    .overlay(alignment: .topTrailing) { if c.kind == "cadj", !m.cadj.isEmpty { Rectangle().fill(NcC.ink).frame(width: 5, height: 5).offset(x: 4, y: -4) } } }
+                if !c.t.isEmpty { Text(c.t).font(QFont.pixel(c.kind == "cadj" ? 14 : 17)).lineLimit(1).fixedSize().offset(y: -1) }
                 if !c.k2.isEmpty { Text(c.k2).font(QFont.pixel(16)).opacity(0.6).fixedSize() }
             }
         }
@@ -1082,7 +1083,7 @@ struct NcToolsPanel: View {
                     if let t = r.dis ? "Tenhle objektiv to neumí" : sub { Text(t).font(QFont.text(12)).foregroundStyle(QC.mute) }
                 }
             }
-            .tint(QC.amber).disabled(r.dis).opacity(r.dis ? 0.6 : 1).frame(minHeight: 48)
+            .tint(QC.amber).disabled(r.dis).opacity(r.dis ? 0.6 : 1).frame(minHeight: 48).padding(.trailing, 2)
         }
     }
     /// nejbližší zlatá hodina, která ještě neskončila

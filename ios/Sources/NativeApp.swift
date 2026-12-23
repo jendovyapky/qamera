@@ -329,6 +329,8 @@ final class NativeApp {
         switch n {
         case "film": op("film", nil, nil)
         case "pop": nc.togglePop()
+        case "popklip": nc.act("mode", "KLIP"); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.nc.togglePop() }
+        case "search": openGallery(); DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if let g = self.gal { g.searchOpen = true; g.query = "gold"; g.colorOpen = true } }
         case "menu": op("menu", nil, nil)
         case "sun": op("sheet", "sun", nil)
         case "klip": nc.act("mode", "KLIP")

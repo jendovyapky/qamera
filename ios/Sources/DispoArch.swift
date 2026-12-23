@@ -308,9 +308,8 @@ struct DispoSheet: View {
                 ForEach(Self.films, id: \.self) { c in
                     let on = c == film, cols = model.films[c]?.colors ?? []
                     Button { film = c; UISelectionFeedbackGenerator().selectionChanged() } label: {
-                        VStack(spacing: 6) {
-                            HStack(spacing: 0) { ForEach(0..<min(3, cols.count), id: \.self) { i in cols[i].frame(width: 7, height: 22) } }
-                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                        VStack(spacing: 3) {
+                            QCass(colors: cols, size: 30)
                             Text(c).font(QFont.pixel(9)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity).frame(height: 58).contentShape(Rectangle())

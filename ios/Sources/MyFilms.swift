@@ -331,7 +331,7 @@ struct MyFilmsView: View {
             }
             HStack(spacing: 7) {
                 if !f.colors.isEmpty {
-                    HStack(spacing: 0) { ForEach(0..<min(3, f.colors.count), id: \.self) { i in f.colors[i].frame(width: 4, height: 14) } }.clipShape(RoundedRectangle(cornerRadius: 2))
+                    QCass(colors: f.colors, size: 24)
                 }
                 Text(f.id).font(QFont.pixel(10)).foregroundStyle(QC.fg)
                 if f.v2 { Text("V2").font(QFont.pixel(7)).foregroundStyle(.black).padding(.horizontal, 3).padding(.vertical, 1).background(QC.amber, in: RoundedRectangle(cornerRadius: 2)) }

@@ -31,7 +31,7 @@ targets:
       properties:
         CFBundleDisplayName: Qamera DEV
         CFBundleShortVersionString: "0.8.104"
-        CFBundleVersion: "121"
+        CFBundleVersion: "122"
         UILaunchScreen:
           UIColorName: LaunchBG
         UIStatusBarStyle: UIStatusBarStyleLightContent

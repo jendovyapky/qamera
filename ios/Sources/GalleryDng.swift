@@ -267,9 +267,8 @@ struct ClipViewer: View {
     }
     private func filmChip(_ f: String) -> some View {
         let c = model.films[f]?.colors ?? []
-        return HStack(spacing: 8) {
-            HStack(spacing: 0) { ForEach(0..<Swift.min(3, c.count), id: \.self) { i in c[i].frame(width: 5, height: 18) } }
-                .clipShape(RoundedRectangle(cornerRadius: 2))
+        return HStack(spacing: 4) {
+            QCass(colors: c, size: 28)
             Text(f).font(QFont.pixel(11)).foregroundStyle(QC.fg)
         }
         .padding(.horizontal, 14).frame(height: 44).qGlass(Capsule())
