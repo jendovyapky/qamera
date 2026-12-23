@@ -20,6 +20,7 @@ struct GalItem: Identifiable {
     let key: String
     var ar: CGFloat
     var dng: URL? = nil
+    var dirty = false     // upravená, ještě neexportovaná (žlutý bod)
     var csrc = false      // klip má uložený originál → jde změnit film
 }
 
@@ -100,7 +101,7 @@ final class GalleryModel: ObservableObject {
             ar = CGFloat(o >= 5 ? h / w : w / h)
         }
         return GalItem(id: Int(idn), file: file, P: P, film: film, date: Date(timeIntervalSince1970: (Self.num(r["date"]) ?? 0) / 1000), clip: clip, arch: arch,
-                       key: Self.hash(pj + file.lastPathComponent), ar: max(0.3, min(3, ar)), dng: Self.ref(r["dng"]), csrc: r["csrc"] is String)
+                       key: Self.hash("v2" + pj + file.lastPathComponent), ar: max(0.3, min(3, ar)), dng: Self.ref(r["dng"]), dirty: (r["dirty"] as? Bool) ?? false, csrc: r["csrc"] is String)
     }
 
     func load() {
@@ -163,7 +164,7 @@ final class GalleryModel: ObservableObject {
             Ladeni.log("export z galerie \(it.id): \(ok == true ? "ok" : "chyba") \(data.count / 1000) kB")
         }
         if ok == nil { say("Qamera nemá povolené ukládání do Fotek (Nastavení → Qamera)", 3.5) }
-        if ok == true { UINotificationFeedbackGenerator().notificationOccurred(.success); onWeb?("window.__qGalExported && __qGalExported(\(it.id))") }
+        if ok == true { UINotificationFeedbackGenerator().notificationOccurred(.success); onWeb?("window.__qGalExported && __qGalExported(\(it.id))"); if let i = items.firstIndex(where: { $0.id == it.id }) { items[i].dirty = false } }
         return ok
     }
     /// uložit do Fotek (data nebo soubor); nil = bez povolení
@@ -183,8 +184,25 @@ final class GalleryModel: ObservableObject {
 
     static func hash(_ s: String) -> String { var h: UInt64 = 5381; for b in s.utf8 { h = (h &* 33) ^ UInt64(b) }; return String(h, radix: 36) }
 
+    // hledání: film (kód i název), den, měsíc, datum, klip / arch / dng – bez diakritiky a velikosti písmen
+    @Published var searchOpen = false
+    @Published var query = ""
+    private static func plain(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "cs_CZ")) }
+    private static let hayFmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "cs_CZ"); f.dateFormat = "EEEE d. MMMM LLLL yyyy d.M. d.M.yyyy"; return f }()
+    private func hay(_ it: GalItem) -> String {
+        var a = [it.film, films[it.film]?.sub ?? "", Self.hayFmt.string(from: it.date), GalleryDays.title(it.date)]
+        if it.clip != nil { a.append("klip video") }
+        if it.arch { a.append("arch") }
+        if it.dng != nil { a.append("dng raw") }
+        if it.dirty { a.append("upravené") }
+        return Self.plain(a.joined(separator: " "))
+    }
+    func closeSearch() { searchOpen = false; colorOpen = false; query = ""; setColor(nil) }
+
     var shown: [GalItem] {
-        let base = filter == nil ? items : items.filter { $0.film == filter }
+        var base = filter == nil ? items : items.filter { $0.film == filter }
+        let ws = Self.plain(query).split(separator: " ")
+        if !ws.isEmpty { base = base.filter { let h = hay($0); return ws.allSatisfy { h.contains($0) } } }
         guard let C = color else { return base }
         return ColorSearch.matches(base.map { cidx[$0.id] }, C).map { base[$0] }
     }
@@ -207,8 +225,9 @@ final class GalleryModel: ObservableObject {
             guard let self else { return }
             var img: UIImage? = (try? Data(contentsOf: cu)).flatMap { UIImage(data: $0) }
             if img == nil {
-                img = self.renderItem(it)
+                img = self.renderItem(it, side: it.ar >= 1.15 ? 900 : 680)   // na šířku přes celou obrazovku
                 if let d = img?.jpegData(compressionQuality: 0.85) {
+                    img = UIImage(data: d) ?? img   // z JPEGu: rozbalený obrázek nezůstává v paměti u každé fotky
                     for n in ((try? FileManager.default.contentsOfDirectory(atPath: Self.cache.path)) ?? []) where n.hasPrefix("\(it.id)-") { try? FileManager.default.removeItem(at: Self.cache.appendingPathComponent(n)) }
                     try? d.write(to: cu)
                 }
@@ -308,6 +327,58 @@ final class GalleryModel: ObservableObject {
     }
 }
 
+/// galerie po dnech: na výšku 2 v řádku (víc úzkých), na šířku přes celou šířku; řádek vyplní šířku, poslední nedoplněný se neroztáhne
+enum GalleryDays {
+    static let gap: CGFloat = 3
+    struct Row: Identifiable {
+        let items: [GalItem]
+        let sum: CGFloat      // součet poměrů stran, na který se řádek počítá (u nedoplněného víc než má)
+        var id: Int { items.first?.id ?? 0 }
+        func height(_ W: CGFloat) -> CGFloat { let n = CGFloat(max(1, items.count) - 1); return max(40, ((W - gap * n) / sum).rounded(.down)) }
+        func width(_ it: GalItem, _ W: CGFloat) -> CGFloat {
+            let h = height(W)
+            guard let l = items.last, l.id == it.id, items.reduce(CGFloat(0), { $0 + $1.ar }) >= sum - 0.001 else { return (it.ar * h).rounded(.down) }
+            return max(20, W - items.dropLast().reduce(CGFloat(0)) { $0 + ($1.ar * h).rounded(.down) + gap })   // poslední doplní zbytek po zaokrouhlení
+        }
+    }
+    struct Section: Identifiable { let id: String; let title: String; let count: Int; let rows: [Row] }
+    private static let fmt: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "cs_CZ"); f.dateFormat = "EEEE d. MMMM"; return f }()
+    private static let fmtY: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "cs_CZ"); f.dateFormat = "d. MMMM yyyy"; return f }()
+    static func title(_ d: Date) -> String {
+        let c = Calendar.current
+        if c.isDateInToday(d) { return "Dnes" }
+        if c.isDateInYesterday(d) { return "Včera" }
+        let t = c.isDate(d, equalTo: Date(), toGranularity: .year) ? fmt.string(from: d) : fmtY.string(from: d)
+        return t.prefix(1).uppercased() + t.dropFirst()
+    }
+    static func rows(_ a: [GalItem]) -> [Row] {
+        var out: [Row] = [], cur: [GalItem] = [], sum: CGFloat = 0
+        func flush() {
+            guard !cur.isEmpty else { return }
+            out.append(Row(items: cur, sum: max(sum, 1.4))); cur = []; sum = 0
+        }
+        for it in a {
+            if it.ar >= 1.15 { flush(); out.append(Row(items: [it], sum: it.ar)); continue }
+            cur.append(it); sum += it.ar
+            if sum >= 1.4 { out.append(Row(items: cur, sum: sum)); cur = []; sum = 0 }
+        }
+        flush()
+        return out
+    }
+    static func sections(_ a: [GalItem], byDay: Bool) -> [Section] {
+        guard byDay else { return a.isEmpty ? [] : [Section(id: "all", title: "", count: a.count, rows: rows(a))] }
+        var out: [Section] = [], day: Date?, cur: [GalItem] = []
+        func flush() { if let d = day, !cur.isEmpty { out.append(Section(id: "\(Int(d.timeIntervalSince1970))", title: title(d), count: cur.count, rows: rows(cur))) } }
+        for it in a {
+            let d = Calendar.current.startOfDay(for: it.date)
+            if d != day { flush(); day = d; cur = [] }
+            cur.append(it)
+        }
+        flush()
+        return out
+    }
+}
+
 struct GalleryView: View {
     /// dojet doprava a zavřít až po doběhnutí animace (bez druhé animace zavření)
     private func finish(_ w: CGFloat) {
@@ -345,11 +416,12 @@ struct GalleryView: View {
             QC.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 header
+                if model.searchOpen { searchRow.transition(.move(edge: .top).combined(with: .opacity)) }
                 chips.padding(.top, 6)
                 ScrollView {
-                    masonry.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 40)
+                    days.padding(.bottom, 40)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
             }
             if let s = model.sel {
                 HStack(spacing: 10) {
@@ -462,31 +534,23 @@ struct GalleryView: View {
                 if !peeking { peeking = true; model.onWeb?("window.__qGalPeek && __qGalPeek(1)") }
                 withAnimation(.spring(response: 0.34, dampingFraction: 0.95)) { shown = false } completion: { model.noAnim = true; model.onClose?(nil) }
             } label: {
-                PixelIcon("back", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
+                PixelIcon("camera", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
             }
-            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
-            Text("GALERIE").font(QFont.pixel(13)).foregroundStyle(QC.fg).padding(.leading, 4)
-            Text("\(model.shown.count)").font(QFont.mono(12)).foregroundStyle(QC.mute).contentTransition(.numericText())
+            .buttonStyle(.plain).qGlass(Circle(), interactive: true).accessibilityLabel("Foťák")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Galerie").font(QFont.text(20, .semibold)).foregroundStyle(QC.fg)
+                Text("\(model.shown.count)").font(QFont.text(20)).foregroundStyle(QC.mute).contentTransition(.numericText())
+            }
+            .lineLimit(1)
             Spacer(minLength: 0)
-            if let C = model.color {
-                HStack(spacing: 0) {
-                    Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.colorOpen = true } } label: {
-                        HStack(spacing: 7) {
-                            Circle().fill(Color(qc: C)).frame(width: 12, height: 12)
-                            Text(ColorSearch.name(C).uppercased()).font(QFont.pixel(9)).foregroundStyle(QC.fg)
-                        }
-                        .padding(.leading, 12).padding(.trailing, 4).frame(height: 36).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { model.setColor(nil) } } label: {
-                        PixelIcon("x", px: 1, color: QC.mute).frame(width: 26, height: 36).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-                .padding(.trailing, 4).qGlass(Capsule(), interactive: true).transition(.scale(scale: 0.6).combined(with: .opacity))
+            HStack(spacing: 0) {
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { if model.searchOpen { model.closeSearch() } else { model.searchOpen = true } }
+            } label: {
+                PixelIcon("search", px: 2, color: model.searchOpen ? QC.amber : QC.fg.opacity(0.85)).frame(width: 48, height: 44).contentShape(Rectangle())
             }
-            Button { UISelectionFeedbackGenerator().selectionChanged(); withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.colorOpen.toggle() } } label: {
-                ColorDot(color: model.color).frame(width: 44, height: 44).contentShape(Circle())
-            }
-            .buttonStyle(.plain).qGlass(Circle(), interactive: true)
+            .buttonStyle(.plain).accessibilityLabel("Hledat")
             Menu {
                 // import, jednorázovka i arch bez zavření galerie (ukládá appka); start jednorázovky zavře galerii do foťáku
                 Button { model.onWeb?("natPick(true)") } label: { Label("Importovat z Fotek", systemImage: "photo.on.rectangle") }
@@ -504,87 +568,129 @@ struct GalleryView: View {
                     Button { model.storageOpen = true } label: { Label("Úložiště", systemImage: "internaldrive") }
                 }
             } label: {
-                PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 44, height: 44).contentShape(Circle())
+                PixelIcon("plus", px: 2, color: QC.fg.opacity(0.85)).frame(width: 48, height: 44).contentShape(Rectangle())
             }
-            .menuStyle(.button).buttonStyle(.plain).qGlass(Circle(), interactive: true)
+            .menuStyle(.button).buttonStyle(.plain).accessibilityLabel("Přidat")
+            }
+            .qGlass(Capsule(), interactive: true)
         }
-        .padding(.horizontal, 16).padding(.top, 4)
+        .padding(.horizontal, 12).padding(.top, 4)
+    }
+
+    /// hledání podle filmu, data a barvy (duhový bod otevře kolečko)
+    private var searchRow: some View {
+        HStack(spacing: 8) {
+            PixelIcon("search", px: 1.5, color: QC.mute)
+            TextField("Film nebo datum", text: $model.query)
+                .font(QFont.text(16)).foregroundStyle(QC.fg).tint(QC.amber).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+            if !model.query.isEmpty || model.color != nil {
+                Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { model.query = ""; model.colorOpen = false; model.setColor(nil) } } label: {
+                    PixelIcon("x", px: 1.5, color: QC.mute).frame(width: 36, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Vymazat hledání")
+            }
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { model.colorOpen.toggle() }
+            } label: { ColorDot(color: model.color).frame(width: 44, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(.plain).accessibilityLabel("Hledat podle barvy")
+        }
+        .padding(.leading, 14).padding(.trailing, 2).frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(QC.panel))
+        .padding(.horizontal, 12).padding(.top, 8)
     }
 
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip(nil, "VŠE", model.items.count)
+                chip(nil, model.items.count)
                 ForEach(model.rolls) { r in rollChip(r) }
-                Rectangle().fill(QC.line).frame(width: 1, height: 30)
-                ForEach(model.filmCounts, id: \.0) { f in chip(f.0, f.0, f.1) }
+                ForEach(model.filmCounts, id: \.0) { f in chip(f.0, f.1) }
             }
-            .padding(.horizontal, 16).padding(.vertical, 4)
+            .padding(.horizontal, 12).padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
     }
     /// zamčená role jednorázovky (jako webová karta role): ťuknutí = nabídka Vyvolat hned
     private func rollChip(_ r: Roll) -> some View {
-        let cols = model.films[r.film]?.colors ?? []
-        return Button { UISelectionFeedbackGenerator().selectionChanged(); rollMenu = r } label: {
-            HStack(spacing: 8) {
-                if !cols.isEmpty {
-                    HStack(spacing: 0) { ForEach(0..<min(3, cols.count), id: \.self) { i in cols[i].frame(width: 5, height: 18) } }
-                        .clipShape(RoundedRectangle(cornerRadius: 2))
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(r.name.uppercased()).font(QFont.pixel(9)).foregroundStyle(QC.fg.opacity(0.9)).lineLimit(1)
-                    Text(r.meta).font(QFont.mono(9)).foregroundStyle(QC.amber).lineLimit(1)
+        Button { UISelectionFeedbackGenerator().selectionChanged(); rollMenu = r } label: {
+            HStack(spacing: 4) {
+                QCass(colors: model.films[r.film]?.colors ?? [], size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.name).font(QFont.text(14, .medium)).foregroundStyle(QC.fg).lineLimit(1)
+                    Text(r.meta).font(QFont.text(12)).foregroundStyle(QC.amber).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+            .padding(.leading, 8).padding(.trailing, 16).frame(height: 60)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(QC.panel)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .qGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
     }
-    private func chip(_ f: String?, _ t: String, _ n: Int) -> some View {
-        let on = model.filter == f, cols = f.flatMap { model.films[$0]?.colors } ?? []
+    private func chip(_ f: String?, _ n: Int) -> some View {
+        let on = model.filter == f
         return Button {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { model.filter = f }
             UISelectionFeedbackGenerator().selectionChanged()
         } label: {
-            HStack(spacing: 8) {
-                if !cols.isEmpty {
-                    HStack(spacing: 0) { ForEach(0..<min(3, cols.count), id: \.self) { i in cols[i].frame(width: 5, height: 18) } }
-                        .clipShape(RoundedRectangle(cornerRadius: 2))
+            HStack(spacing: 4) {
+                if let f { QCass(colors: model.films[f]?.colors ?? [], size: 44) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(f ?? "Vše").font(f == nil ? QFont.text(15, .semibold) : QFont.pixel(13)).foregroundStyle(on ? QC.ink : QC.fg).lineLimit(1)
+                    Text(Self.count(n)).font(QFont.text(12)).foregroundStyle(on ? QC.ink : QC.mute).lineLimit(1)
                 }
-                Text(t).font(QFont.pixel(10)).foregroundStyle(on ? QC.amber : QC.fg.opacity(0.85))
-                Text("\(n)").font(QFont.mono(11)).foregroundStyle(QC.mute)
             }
-            .padding(.horizontal, 14).frame(height: 40).contentShape(Rectangle())
+            .padding(.leading, f == nil ? 16 : 8).padding(.trailing, 16).frame(height: 60)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? QC.amber : QC.panel)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .qGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(on ? QC.amber : .clear, lineWidth: 1.5))
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// dva sloupce, každá fotka do kratšího (horní hrany sedí jako ve webu)
-    private var masonry: some View {
+    /// dny pod sebou, řádky od kraje ke kraji; při hledání podle barvy jeden seznam podle shody
+    private var days: some View {
         let list = model.shown
-        var cols: [[GalItem]] = [[], []], hg: [CGFloat] = [0, 0], order: [Int: Int] = [:]
-        for (n, it) in list.enumerated() { let i = hg[0] <= hg[1] ? 0 : 1; cols[i].append(it); hg[i] += 1 / it.ar + 0.04; order[it.id] = n }
-        return HStack(alignment: .top, spacing: 8) {
-            ForEach(0..<2, id: \.self) { c in
-                LazyVStack(spacing: 8) { ForEach(cols[c]) { it in
-                    let n = order[it.id] ?? 0
-                    cell(it)
-                        .opacity(tilesIn || n > 11 ? 1 : 0)
-                        .offset(y: tilesIn || n > 11 ? 0 : 26)
-                        .scaleEffect(tilesIn || n > 11 ? 1 : 0.96)
-                        .animation(.spring(response: 0.48, dampingFraction: 0.8).delay(Double(min(n, 11)) * 0.035), value: tilesIn)
-                } }.frame(maxWidth: .infinity)
+        var order: [Int: Int] = [:]
+        for (n, it) in list.enumerated() { order[it.id] = n }
+        let secs = GalleryDays.sections(list, byDay: model.color == nil)
+        return LazyVStack(alignment: .leading, spacing: GalleryDays.gap) {
+            if list.isEmpty {
+                Text(model.items.isEmpty ? "Zatím tu nic není" : "Nic neodpovídá hledání").font(QFont.text(15)).foregroundStyle(QC.mute)
+                    .frame(maxWidth: .infinity).padding(.top, 80)
+            }
+            ForEach(secs) { s in
+                if !s.title.isEmpty {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(s.title).font(QFont.text(15, .semibold)).foregroundStyle(QC.fg)
+                        Spacer(minLength: 8)
+                        Text(Self.count(s.count)).font(QFont.text(13)).foregroundStyle(QC.mute)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 5)
+                }
+                ForEach(s.rows) { r in row(r, order) }
             }
         }
     }
-    private func cell(_ it: GalItem) -> some View {
+    private func row(_ r: GalleryDays.Row, _ order: [Int: Int]) -> some View {
+        let W = fullW, h = r.height(W)
+        return HStack(spacing: GalleryDays.gap) {
+            ForEach(r.items) { it in
+                let n = order[it.id] ?? 0
+                cell(it, CGSize(width: r.width(it, W), height: h))
+                    .opacity(tilesIn || n > 11 ? 1 : 0)
+                    .offset(y: tilesIn || n > 11 ? 0 : 26)
+                    .scaleEffect(tilesIn || n > 11 ? 1 : 0.96)
+                    .animation(.spring(response: 0.48, dampingFraction: 0.8).delay(Double(min(n, 11)) * 0.035), value: tilesIn)
+            }
+        }
+        .frame(width: W, alignment: .leading)
+    }
+    private func cell(_ it: GalItem, _ sz: CGSize) -> some View {
         ZStack(alignment: .bottomLeading) {
-            Color(hex: "#1a1816")
-            if let im = model.thumbs[it.id] { Image(uiImage: im).resizable().aspectRatio(contentMode: .fill).transition(.opacity) }
+            QC.panel
+            if let im = model.thumbs[it.id] { Image(uiImage: im).resizable().aspectRatio(contentMode: .fill).frame(width: sz.width, height: sz.height).clipped().transition(.opacity) }
+            if it.dirty, model.sel == nil {   // upravená, ještě neexportovaná
+                Rectangle().fill(QC.amber).frame(width: 8, height: 8).padding(9).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).accessibilityLabel("Neexportované úpravy")
+            }
             if it.clip != nil {
                 PixelIcon("clip", px: 1.5, color: QC.fg).padding(7).background(Circle().fill(Color.black.opacity(0.45))).padding(8)
             }
@@ -599,9 +705,9 @@ struct GalleryView: View {
                 }; Spacer() }
             }
         }
-        .aspectRatio(it.ar, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(width: sz.width, height: sz.height)
+        .clipped()
+        .contentShape(Rectangle())
         .animation(.easeOut(duration: 0.25), value: model.thumbs[it.id] != nil)
         .onAppear { model.want(it) }
         .onTapGesture { model.open(it) }

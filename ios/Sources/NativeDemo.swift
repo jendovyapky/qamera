@@ -27,18 +27,23 @@ enum QFont {
             var err: Unmanaged<CFError>?
             if CTFontManagerRegisterFontsForURL(u as CFURL, .process, &err) { n += 1 }
         }
-        Ladeni.log("fonty appky: \(n) (\(UIFont.familyNames.filter { $0.contains("Geist") || $0.contains("Silkscreen") || $0.contains("Doto") }.joined(separator: ", ")))")
+        Ladeni.log("fonty appky: \(n) (\(UIFont.familyNames.filter { $0.contains("Geist") || $0.contains("Silkscreen") || $0.contains("Qamera") || $0.contains("Doto") }.joined(separator: ", ")))")
     }
     private static func has(_ f: String) -> Bool { UIFont.familyNames.contains(f) }
-    static func pixel(_ s: CGFloat) -> Font { has("Silkscreen") ? .custom("Silkscreen", size: s) : .system(size: s, weight: .bold, design: .monospaced) }
+    /// Qamera Pixel = Silkscreen doplněný o Č Ď Ě Ň Ř Ť Ů (ios/Fonts, OFL); nejmenší velikost 11
+    static func pixel(_ s0: CGFloat) -> Font {
+        let s = max(11, s0)
+        return has("Qamera Pixel") ? .custom("Qamera Pixel", size: s) : has("Silkscreen") ? .custom("Silkscreen", size: s) : .system(size: s, weight: .bold, design: .monospaced)
+    }
     static func mono(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { has("Geist Mono") ? .custom("Geist Mono", size: s).weight(w) : .system(size: s, weight: w, design: .monospaced) }
     static func text(_ s: CGFloat, _ w: Font.Weight = .regular) -> Font { has("Geist") ? .custom("Geist", size: s).weight(w) : .system(size: s, weight: w) }
     static func dot(_ s: CGFloat) -> Font { has("Doto") ? .custom("Doto", size: s).weight(.black) : .system(size: s, weight: .heavy, design: .monospaced) }
 }
 
 enum QC {
-    static let bg = Color(hex: "#0c0b0a"), fg = Color(hex: "#f3eee6"), mute = Color(hex: "#8d847a"), dim = Color(hex: "#5a534c")
-    static let line = Color(hex: "#2e2a26"), amber = Color(hex: "#ffc43d")
+    static let bg = Color(hex: "#0c0b0a"), fg = Color(hex: "#f3eee6"), mute = Color(hex: "#a59c91"), dim = Color(hex: "#8a8178")
+    static let line = Color(hex: "#34302b"), amber = Color(hex: "#ffc43d"), ink = Color(hex: "#2a1804")
+    static let panel = Color(hex: "#1a1816"), up = Color(hex: "#26231f"), icon = Color(hex: "#cfc7bc")
 }
 
 /// Pixelová ikona z webu (ICONS 12×12 nebo QSIS 7 bodů), opticky vycentrovaná v mřížce
@@ -1158,6 +1163,8 @@ struct DemoView: View {
     var close: () -> Void
     @Namespace private var ns
     @State private var bzBase: CGFloat = 1
+    @State private var pressW: DispatchWorkItem?   // „před“ se ukáže až po chvilce držení, krátké ťuknutí = celá obrazovka
+    @State private var wasHeld = false
     private let tick = UISelectionFeedbackGenerator()
 
     var body: some View {
@@ -1165,13 +1172,13 @@ struct DemoView: View {
             QC.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                photo.padding(.horizontal, 12).padding(.top, 6)
+                photo.padding(.top, 8)
                 pages.frame(height: panelH).padding(.top, 6)
                     .animation(.spring(response: 0.42, dampingFraction: 0.86), value: panelH)
-                Color.clear.frame(height: brushing ? 4 : 56)
+                Color.clear.frame(height: brushing ? 4 : 70)
             }
             .animation(.spring(response: 0.42, dampingFraction: 0.86), value: brushing)
-            if !brushing { tabBar.padding(.horizontal, 40).padding(.bottom, 2).transition(.move(edge: .bottom).combined(with: .opacity)) }
+            if !brushing { tabBar.padding(.horizontal, 36).padding(.bottom, 0).transition(.move(edge: .bottom).combined(with: .opacity)) }
             if let t = model.toast { toastView(t) }
             if let im = model.full { FullView(image: im, before: model.beforeImg ?? model.original) { withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { model.full = nil } }.transition(.opacity).zIndex(5) }
         }
@@ -1190,23 +1197,29 @@ struct DemoView: View {
         .onAppear { tick.prepare(); model.scheduleThumbs(); model.refreshBefore() }
     }
 
-    // ← (uloží a zavře) · ↶ ↷ · reset · export
+    // ← (uloží a zavře) · ↶ ↷ výchozí · Export
     private var topBar: some View {
-        HStack(spacing: 10) {
-            glassIcon("back") { model.onSave?(model.json); close() }
+        ZStack {
+            HStack {
+                glassIcon("back") { model.onSave?(model.json); close() }
+                Spacer(minLength: 0)
+                Button { tick.selectionChanged(); model.export() } label: {
+                    ZStack {
+                        Text("Export").font(QFont.text(15, .semibold)).foregroundStyle(QC.ink).opacity(model.exporting ? 0 : 1)
+                        if model.exporting { ProgressView().tint(QC.ink) }
+                    }
+                    .padding(.horizontal, 18).frame(height: 44).background(Capsule().fill(QC.amber)).contentShape(Capsule())
+                }
+                .buttonStyle(.plain).disabled(model.exporting)
+            }
             HStack(spacing: 0) {
                 iconBtn("undo") { model.undo() }
                 iconBtn("redo") { model.redo() }
-            }
-            .qGlass(Capsule(), interactive: true)
-            Spacer(minLength: 0)
-            HStack(spacing: 0) {
                 iconBtn("reset") { model.resetSection() }
-                iconBtn(model.exporting ? "clock" : "share") { model.export() }
             }
             .qGlass(Capsule(), interactive: true)
         }
-        .padding(.horizontal, 16).padding(.top, 4)
+        .padding(.horizontal, 12).padding(.top, 4)
     }
     private func iconBtn(_ ic: String, _ a: @escaping () -> Void) -> some View {
         Button { tick.selectionChanged(); a() } label: { PixelIcon(ic, px: 2, color: QC.fg.opacity(0.85)).frame(width: 46, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -1235,18 +1248,21 @@ struct DemoView: View {
             }
         }
         .aspectRatio(model.cropAR, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .clipped()
         .contentShape(Rectangle())
+        .onTapGesture { photoTap() }
         .overlay { if model.tab == 2 { CropGestureLayer(model: model) } }
         .overlay { if model.tab == 1 && model.adv == "mask" && model.brush != nil { BrushLayer(model: model) } }
         .overlay { if model.tab == 3 && model.fxOpen == "depth" && model.depStr("mode", "bokeh") != "map" { FocusLayer(model: model) } }
         .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 12, pressing: { p in
             if p, model.tab == 1 && model.adv == "mask" && model.brush != nil { return }   // při štětci žádné před
-            let on = model.before || model.beforeP != nil
-            if p != on { UIImpactFeedbackGenerator(style: p ? .light : .soft).impactOccurred() }
-            if p, let sb = model.sectionBefore() { model.beforeLabel = sb.1; withAnimation(.easeOut(duration: 0.1)) { model.beforeP = sb.0 }; return }
-            if !p, model.beforeP != nil { withAnimation(.easeOut(duration: 0.1)) { model.beforeP = nil }; return }
-            withAnimation(.easeOut(duration: 0.1)) { model.before = p }
+            pressW?.cancel()
+            if p {
+                wasHeld = false
+                let w = DispatchWorkItem { wasHeld = true; showBefore(true) }
+                pressW = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: w)
+            } else { showBefore(false) }
         }, perform: {})
         .scaleEffect(brushing ? model.bz : 1, anchor: model.bzA)
         .simultaneousGesture(MagnifyGesture()
@@ -1258,16 +1274,21 @@ struct DemoView: View {
             .onEnded { _ in model.pinching = false; if model.bz < 1.08 { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { model.bz = 1 } } },
             including: brushing ? .all : .subviews)
         .clipped()
-        // tlačítko celá obrazovka až nad gesty fotky (štětec ani před/po ho nechytí), kolem něj mrtvá zóna
-        .overlay(alignment: .topTrailing) {
-            Button { model.openFull() } label: {
-                PixelIcon("expand", px: 1.5, color: QC.fg).frame(width: 38, height: 38)
-                    .qGlass(RoundedRectangle(cornerRadius: 11, style: .continuous), interactive: true)
-                    .padding(10).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// ťuknutí na fotku = celá obrazovka (v Ořezu, Hloubce a se štětcem má dotyk jiný význam)
+    private func photoTap() {
+        if wasHeld { wasHeld = false; return }
+        guard !brushing, model.tab != 2, !(model.tab == 3 && model.fxOpen != nil) else { return }
+        tick.selectionChanged(); model.openFull()
+    }
+    private func showBefore(_ p: Bool) {
+        let on = model.before || model.beforeP != nil
+        if p != on { UIImpactFeedbackGenerator(style: p ? .light : .soft).impactOccurred() }
+        if p, let sb = model.sectionBefore() { model.beforeLabel = sb.1; withAnimation(.easeOut(duration: 0.1)) { model.beforeP = sb.0 }; return }
+        if !p, model.beforeP != nil { withAnimation(.easeOut(duration: 0.1)) { model.beforeP = nil }; return }
+        withAnimation(.easeOut(duration: 0.1)) { model.before = p }
     }
 
     private var brushing: Bool { model.tab == 1 && model.adv == "mask" && model.brush != nil }
@@ -1275,9 +1296,9 @@ struct DemoView: View {
     private var panelH: CGFloat {
         if brushing { return 84 }
         switch model.tab {
-        case 0: return 186
-        case 2: return 156
-        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 422 : 388) : model.adv != nil ? 214 : 156
+        case 0: return model.film == "NONE" ? 118 : 196
+        case 2: return 132
+        case 1: return model.adv == "grade" ? 176 : model.adv == "mask" ? (model.maskSel == "depth" ? 422 : 388) : model.adv != nil ? 214 : 172
         default: return model.fxOpen == "depth" ? (model.depStr("mode", "bokeh") == "bokeh" ? 196 : ["fog", "hal"].contains(model.depStr("mode", "bokeh")) ? 150 : 104) : 100
         }
     }
@@ -1296,9 +1317,9 @@ struct DemoView: View {
         .clipped()
     }
     private var filmsPage: some View {
-        VStack(spacing: 4) {
-            rulerFor(DemoModel.strP, label: model.film == "NONE" ? "BEZ FILMU" : "SÍLA FILMU · \(model.film)")
+        VStack(spacing: 8) {
             filmStrip
+            if model.film != "NONE" { rulerFor(DemoModel.strP, label: "Síla filmu").transition(.opacity) }   // bez filmu není co nastavit
         }
     }
     private var adjPage: some View {
@@ -1306,9 +1327,9 @@ struct DemoView: View {
             if let a = model.adv { AdvPanel(model: model, kind: a).transition(.move(edge: .trailing).combined(with: .opacity)) }
             else {
                 let p = DemoModel.adj.first { $0.id == model.param } ?? DemoModel.adj[0]
-                VStack(spacing: 2) {
-                    rulerFor(p, label: p.label.uppercased())
+                VStack(spacing: 6) {
                     adjChips
+                    rulerFor(p, label: p.label)
                 }
                 .transition(.move(edge: .leading).combined(with: .opacity))
             }
@@ -1317,7 +1338,7 @@ struct DemoView: View {
     /// Ořez: pravítko narovnání, tlačítko narovnat horizont, poměry stran, reset; prsty na fotce = posun a zoom
     private var cropPage: some View {
         VStack(spacing: 6) {
-            QRuler(value: model.crop["rot"] ?? 0, p: DemoModel.rotP, def: 0, label: "NAROVNÁNÍ",
+            QRuler(value: model.crop["rot"] ?? 0, p: DemoModel.rotP, def: 0, label: "Narovnání",
                    set: { v in var c = model.crop; c["rot"] = v; model.setCrop(c) }, end: { model.commit() },
                    reset: { var c = model.crop; c["rot"] = 0; model.setCrop(c); model.commit() })
             HStack(spacing: 5) {
@@ -1398,49 +1419,57 @@ struct DemoView: View {
     private var filmStrip: some View {
         ScrollViewReader { sp in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    VStack(spacing: 6) {
-                        PixelIcon("recipe", px: 2, color: QC.fg.opacity(0.75))
-                            .frame(width: 60, height: 75)
-                            .qGlass(RoundedRectangle(cornerRadius: 10, style: .continuous), interactive: true)
-                            .padding(3)
-                        Text("RECEPTY").font(QFont.mono(9.5)).foregroundStyle(QC.mute).lineLimit(1)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { tick.selectionChanged(); model.recipesOpen = true }
-                    ForEach(model.films) { f in
-                        let on = f.id == model.film
-                        VStack(spacing: 6) {
-                            ZStack(alignment: .topTrailing) {
-                                Group {
-                                    if let t = model.thumbs[f.id] { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill) }
-                                    else if let o = model.original { Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).opacity(0.35) }
-                                    else { Color.white.opacity(0.06) }
-                                }
-                                .frame(width: 60, height: 75)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                if f.v2 { Text("V2").font(QFont.pixel(7)).foregroundStyle(Q.ink).padding(.horizontal, 3).padding(.vertical, 1).background(QC.amber, in: RoundedRectangle(cornerRadius: 2)).padding(4) }
-                            }
-                            .padding(3)
-                            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(on ? QC.amber : .clear, lineWidth: 2))
-                            .qGlow(on, 5)
-                            Text(f.id).font(QFont.mono(9.5)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
-                        }
-                        .id(f.id)
-                        .scaleEffect(model.peek == f.id ? 1.06 : 1)
-                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.peek)
-                        .onTapGesture {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.setFilm(f.id) }
-                            tick.selectionChanged()
-                        }
-                        .onLongPressGesture(minimumDuration: 0.035, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
-                                            perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
+                HStack(spacing: 10) {
+                    ForEach([model.films.first { $0.id == "NONE" } ?? DemoModel.FilmItem(id: "NONE", sub: "", colors: [], v2: false, gl: 0)] + [DemoModel.FilmItem(id: "+rec", sub: "", colors: [], v2: false, gl: 0)] + model.films.filter { $0.id != "NONE" }) { f in
+                        if f.id == "+rec" { recipeTile } else { filmTile(f) }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 14).padding(.vertical, 4)
             }
             .onAppear { sp.scrollTo(model.film, anchor: .center) }
         }
+        .frame(height: 110)
+    }
+    private var recipeTile: some View {
+        VStack(spacing: 7) {
+            PixelIcon("recipe", px: 2, color: QC.icon).frame(width: 80, height: 80)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(QC.panel))
+            Text("Recepty").font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).frame(height: 14)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { tick.selectionChanged(); model.recipesOpen = true }
+    }
+    private func filmTile(_ f: DemoModel.FilmItem) -> some View {
+        let on = f.id == model.film, none = f.id == "NONE"
+        return VStack(spacing: 7) {
+            ZStack(alignment: .bottom) {
+                Group {
+                    if let t = model.thumbs[f.id] { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill) }
+                    else if let o = model.original { Image(uiImage: o).resizable().aspectRatio(contentMode: .fill).opacity(none ? 1 : 0.35) }
+                    else { QC.up }
+                }
+                .frame(width: 80, height: 80).clipped()
+                if !none, !f.colors.isEmpty {   // proužek = barvy kazety
+                    HStack(spacing: 0) { ForEach(0..<min(3, f.colors.count), id: \.self) { i in f.colors[i] } }.frame(width: 80, height: 6)
+                }
+            }
+            .frame(width: 80, height: 80)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(3).overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(on ? QC.amber : .clear, lineWidth: 2)).padding(-3)
+            Text(none ? "Bez filmu" : f.id).font(none ? QFont.text(12) : QFont.pixel(12)).foregroundStyle(on ? QC.amber : QC.mute)
+                .lineLimit(1).minimumScaleFactor(0.8).frame(width: 80, height: 14)
+        }
+        .contentShape(Rectangle())
+        .id(f.id)
+        .scaleEffect(model.peek == f.id ? 1.05 : 1)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.peek)
+        .onTapGesture {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { if !(none && on) { model.setFilm(f.id) } }
+            tick.selectionChanged()
+        }
+        .onLongPressGesture(minimumDuration: 0.035, maximumDistance: 12, pressing: { p in if !p, model.peek != nil { model.peek = nil; UIImpactFeedbackGenerator(style: .soft).impactOccurred() } },
+                            perform: { model.peek = f.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() })
+        .accessibilityLabel(none ? "Bez filmu" : "Film \(f.id)").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
     private var adjChips: some View {
@@ -1448,8 +1477,8 @@ struct DemoView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(DemoModel.adj) { a in
-                        chip(on: a.id == model.param, dotOn: model.changed(a), label: a.label) {
-                            PixelIcon(a.icon, px: 2, color: a.id == model.param ? QC.amber : QC.fg.opacity(0.6)).qGlow(a.id == model.param, 5)
+                        chip(on: a.id == model.param, dotOn: model.changed(a), label: a.label, val: a.text(model.value(a))) {
+                            PixelIcon(a.icon, px: 2, color: a.id == model.param ? QC.amber : QC.icon)
                         } tap: { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { model.param = a.id } }
                         .id(a.id)
                     }
@@ -1466,14 +1495,19 @@ struct DemoView: View {
     }
     private var curveChanged: Bool { model.curve.values.contains { $0.count != 2 || abs($0[0][1]) > 1e-6 || abs($0[1][1] - 1) > 1e-6 } }
     private func openAdv(_ k: String) { withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { model.adv = k }; tick.selectionChanged() }
-    private func chip<I: View>(on: Bool, dotOn: Bool, label: String, @ViewBuilder icon: () -> I, tap: @escaping () -> Void) -> some View {
+    /// pod ikonou je hodnota, když je změněná (u Křivky, HSL… jen bod); místo pro ni je vždycky
+    private func chip<I: View>(on: Bool, dotOn: Bool, label: String, val: String? = nil, @ViewBuilder icon: () -> I, tap: @escaping () -> Void) -> some View {
         Button { tap(); tick.selectionChanged() } label: {
             VStack(spacing: 5) {
                 icon().frame(height: 24)
-                Text(label).font(QFont.text(10, .medium)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1)
-                Circle().fill(dotOn ? QC.amber : .clear).frame(width: 4, height: 4)
+                Text(label).font(QFont.text(12)).foregroundStyle(on ? QC.fg : QC.mute).lineLimit(1).minimumScaleFactor(0.85)
+                ZStack {
+                    if dotOn { if let val { Text(val).font(QFont.mono(12)).foregroundStyle(QC.amber).lineLimit(1) } else { Rectangle().fill(QC.amber).frame(width: 5, height: 5) } }
+                }
+                .frame(height: 14)
             }
-            .frame(width: 58, height: 62)
+            .frame(width: 72, height: 80)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? QC.up : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1489,10 +1523,10 @@ struct DemoView: View {
                     tick.selectionChanged()
                 } label: {
                     VStack(spacing: 2) {
-                        PixelIcon(ic, px: 1.5, color: on ? QC.amber : QC.fg.opacity(0.45)).qGlow(on, 4)
-                        Text(t).font(QFont.text(9.5, .medium)).foregroundStyle(on ? QC.fg : QC.fg.opacity(0.45))
+                        PixelIcon(ic, px: 1.5, color: on ? QC.amber : QC.icon)
+                        Text(t).font(QFont.text(12, .medium)).foregroundStyle(on ? QC.amber : QC.mute)
                     }
-                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .frame(maxWidth: .infinity).frame(height: 52)
                     .background { if on { Capsule().fill(Color.white.opacity(0.09)).matchedGeometryEffect(id: "tab", in: ns) } }
                     .contentShape(Capsule())
                 }
@@ -1552,9 +1586,13 @@ struct QRuler: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(p.text(cur.map { snap($0) } ?? value)).font(QFont.dot(23)).foregroundStyle(QC.fg).monospacedDigit().frame(height: 26)
-                .onTapGesture(count: 2) { reset() }
-            Text(label).font(QFont.mono(9.5)).tracking(1.5).foregroundStyle(QC.dim).lineLimit(1).frame(height: 13)
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).font(QFont.text(14)).foregroundStyle(QC.mute).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(p.text(cur.map { snap($0) } ?? value)).font(QFont.dot(24)).foregroundStyle(QC.fg).monospacedDigit()
+            }
+            .padding(.horizontal, 20).frame(height: 28).contentShape(Rectangle())
+            .onTapGesture(count: 2) { reset() }
             GeometryReader { g in
                 let vi = ((cur ?? value) - p.min) / p.step
                 Canvas { ctx, size in
@@ -1566,10 +1604,10 @@ struct QRuler: View {
                         let x = (mid + CGFloat(Double(i) - vi) * gap).rounded()
                         let big = (i - di) % major == 0, fill = i >= a && i <= b
                         let h: CGFloat = big ? 16 : 8, w: CGFloat = big ? 1.5 : 1
-                        let col: Color = fill ? (big ? QC.amber : Color(red: 1, green: 196 / 255, blue: 61 / 255).opacity(0.75)) : (big ? Color(hex: "#a0978c") : Color(hex: "#4a443e"))
+                        let col: Color = fill ? (big ? QC.amber : Color(red: 1, green: 196 / 255, blue: 61 / 255).opacity(0.75)) : (big ? QC.mute : Color(hex: "#5e574e"))
                         ctx.fill(Path(CGRect(x: x, y: 20 - h, width: w, height: h)), with: .color(col))
                         if (i - di) % nums == 0 {
-                            ctx.draw(Text(fmtNum(p.min + Double(i) * p.step)).font(QFont.mono(8.5)).foregroundColor(i == di ? Color(hex: "#9a9187") : Color(hex: "#5f584f")),
+                            ctx.draw(Text(fmtNum(p.min + Double(i) * p.step)).font(QFont.mono(10)).foregroundColor(i == di ? QC.fg : QC.mute),
                                      at: CGPoint(x: x + 0.5, y: 30))
                         }
                     }
@@ -1604,9 +1642,9 @@ struct QRuler: View {
                 })
                 .simultaneousGesture(TapGesture(count: 2).onEnded { coast?.invalidate(); coast = nil; cur = nil; reset(); thump.impactOccurred() })
             }
-            .frame(height: 40).padding(.top, 4)
+            .frame(height: 40).padding(.top, 6)
         }
-        .frame(height: 84)
+        .frame(height: 78)
     }
     private func step() {
         guard coast != nil else { return }

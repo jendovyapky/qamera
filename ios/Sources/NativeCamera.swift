@@ -59,7 +59,11 @@ final class NcModel: ObservableObject {
     @Published var bw: CGFloat = 44
     @Published var ev: String? = nil
     @Published var evOn = false
-    @Published var evCmp = false
+    @Published var torch = false
+    @Published var front = false
+    @Published var timer = 0
+    static let evVals: [String] = (-9...9).map { i in i == 0 ? "±0" : (i > 0 ? "+" : "\u{2212}") + String(format: "%.1f", Double(abs(i)) / 3).replacingOccurrences(of: ".", with: ",") }
+    private var evI = 9
     @Published var modes: [String] = []
     @Published var mode = ""
     @Published var chips: [NcChip] = []
@@ -142,7 +146,8 @@ final class NcModel: ObservableObject {
         set(\.lensHide, (s["lh"] as? Bool) ?? false)
         set(\.ev, s["ev"] as? String)
         set(\.evOn, (s["evOn"] as? Bool) ?? false)
-        set(\.evCmp, (s["evCmp"] as? Bool) ?? false)
+        set(\.torch, (s["tc"] as? Bool) ?? false); set(\.front, (s["fr"] as? Bool) ?? false)
+        evI = max(0, min(18, Int(((s["evN"] as? Double) ?? 0) * 3 + 9.5)))
         if let cq {
             rt = CoreRt(cq["rt"] as? [String: Any] ?? [:]); lit = Self.num(cq["lit"])
             if Date() > coreHold { core = CoreSt(cq["st"] as? [String: Any] ?? [:]) }
@@ -210,7 +215,10 @@ final class NcModel: ObservableObject {
                 sa[i] = ["k": "cadj", "kind": "cadj", "ic": "adj", "t": cadj.isEmpty ? "ÚPRAVY" : "ÚPRAVY •"]
             }
         }
+        // film je na obrazovce jednou (kazeta u palce), na jeho místě v pásku je expozice
+        if (sa.first?["k"] as? String) == "film" { sa[0] = ["k": "ev", "kind": "pk", "ic": "ev", "t": ev ?? "±0", "vals": Self.evVals, "i": evI] }
         set(\.chips, Self.chipsOf(sa))
+        set(\.timer, core.timer)
         let sh = CamCore.shut(core, rt)
         set(\.shut, NcShut(clip: (sh["clip"] as? Bool) ?? false, rec: (sh["rec"] as? Bool) ?? false, long: (sh["long"] as? Bool) ?? false,
                           busy: (sh["busy"] as? Bool) ?? false, hold: (sh["hold"] as? Bool) ?? false, lit: lit))
@@ -218,7 +226,7 @@ final class NcModel: ObservableObject {
         set(\.filmC, ((CamSheet.info(core.film, QStore.shared.sheetIn(SheetIn()))?["c"] as? [String]) ?? []).map { Color(hex: $0) })
         set(\.push, CamCore.push(core))
         let ex = popExtra?() ?? []
-        set(\.dot, core.grid || core.timer != 0 || core.zebra != 0 || ex.contains { ($0["on"] as? Bool) == true })
+        set(\.dot, core.grid || core.zebra != 0 || ex.contains { ($0["on"] as? Bool) == true && !["#tFlip", "#tTorch"].contains(($0["id"] as? String) ?? "") })
         if let p = pk, !chips.contains(where: { $0.k == p && $0.kind == "pk" }) { pk = nil }
         if let px {
             var a = CamPop.pop(core, rt, px)
@@ -302,10 +310,11 @@ final class NcModel: ObservableObject {
         pkWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: w)
     }
+    func closePop() { withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { popOpen = false } }
     func togglePop() {
         let on = !popOpen
         if on { call("pop") }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { popOpen = on }
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) { popOpen = on }
         UISelectionFeedbackGenerator().selectionChanged()
     }
 }
@@ -322,10 +331,11 @@ final class NcHost: UIView {
 }
 
 private enum NcC {
-    static let lcd = Color(hex: "#efa73b"), lcdHi = Color(hex: "#f7c15a"), ink = Color(hex: "#2a1804"), red = Color(hex: "#e6493a")
-    static let teal = Color(hex: "#5fd4e6"), icon = Color(hex: "#b4aca2"), panel = Color(hex: "#191715"), panel2 = Color(hex: "#221f1c")
+    static let lcd = QC.amber, lcdHi = QC.amber, ink = QC.ink, red = Color(hex: "#e6493a")
+    static let teal = Color(hex: "#5fd4e6"), icon = QC.icon, panel = QC.panel, panel2 = QC.up
     static let small: [String: [String]] = [
         "q": ["#####..", "#....#.", "#....#.", "#####..", "#..#...", "#...#..", "#....#."],
+        "ev": ["...#...", ".#...#.", "..###..", "#.###.#", "..###..", ".#...#.", "...#..."],
         "adj": ["..#....", "#######", "..#....", ".......", "....#..", "#######", "....#.."],
     ]
     static func smallRows(_ n: String) -> [String] { PixelIcons.small[n] ?? small[n] ?? [] }
@@ -368,16 +378,15 @@ struct NcView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            if m.popOpen {
-                Color.black.opacity(0.001).contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) { m.popOpen = false } }
-            }
             if m.top.width > 0 { topBar.at(m.top) }
             if m.vf.width > 0 { vfControls }
             if m.strip.width > 0 { NcStrip(m: m).at(m.strip) }
             if m.modesR.width > 0 { NcModes(m: m).at(m.modesR) }
             if m.bot.width > 0 { bottom.at(m.bot) }
-            if m.popOpen { popView.transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity)) }
+            if m.popOpen {
+                Color.black.opacity(0.001).contentShape(Rectangle()).onTapGesture { m.closePop() }
+                VStack(spacing: 0) { Spacer(minLength: 0); NcToolsPanel(m: m) }.transition(.move(edge: .bottom))
+            }
             if !m.sheet.isEmpty {
                 Color.black.opacity(m.sheet == "film" || m.sheet == "cadj" ? 0.001 : 0.38).contentShape(Rectangle()).onTapGesture { m.closeSheet() }
                     .transition(.opacity)
@@ -394,49 +403,53 @@ struct NcView: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: horní lišta: menu · film · pomůcky
+    // MARK: horní lišta: menu · světlo, samospoušť, přední kamera · pomůcky
     private var topBar: some View {
         ZStack {
             HStack {
-                iconBtn("menu") { UISelectionFeedbackGenerator().selectionChanged(); m.call("menu") }
+                iconBtn("menu", "Menu") { UISelectionFeedbackGenerator().selectionChanged(); m.call("menu") }
                 Spacer(minLength: 0)
-                iconBtn("sliders", on: m.popOpen, dot: m.dot) { m.togglePop() }
+                iconBtn("sliders", "Pomůcky", on: m.popOpen, dot: m.dot) { m.togglePop() }
             }
-            .padding(.horizontal, 14)
-            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: {
-                HStack(spacing: 8) {
-                    NcCass(colors: m.filmC, w: 22, h: 16)
-                    Text(m.film).font(QFont.pixel(11)).foregroundStyle(QC.fg)
-                    if !m.push.isEmpty { Text(m.push).font(QFont.pixel(11)).foregroundStyle(QC.amber) }
-                    PixelIcon("down", px: 1.5, color: QC.mute)
+            .padding(.horizontal, 12)
+            HStack(spacing: 0) {
+                capBtn("Světlo", on: m.torch, "#tTorch") { PixelIcon("flash", px: 2, color: m.torch ? QC.amber : NcC.icon).opacity(m.front ? 0.4 : 1) }
+                capBtn("Samospoušť", on: m.timer != 0, "#tTimer") {
+                    if m.timer != 0 { Text("\(m.timer)S").font(QFont.pixel(16)).foregroundStyle(QC.amber).fixedSize() } else { PixelIcon("timer", px: 2, color: NcC.icon) }
                 }
-                .padding(.leading, 6).padding(.trailing, 12).frame(minWidth: 128).frame(height: 36).contentShape(Capsule())
+                capBtn("Přední kamera", on: m.front, "#tFlip") { PixelIcon("flip", px: 2, color: m.front ? QC.amber : NcC.icon) }
             }
-            .buttonStyle(NcPress(k: 0.95)).qGlass(Capsule(), interactive: true)
+            .qGlass(Capsule(), interactive: true)
         }
+        .frame(height: 44)
     }
-    private func iconBtn(_ ic: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
+    private func capBtn<V: View>(_ name: String, on: Bool, _ id: String, @ViewBuilder _ v: () -> V) -> some View {
+        Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", id) } label: {
+            v().rotationEffect(.degrees(m.rot)).qGlow(on, 4).frame(width: 52, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(NcPress()).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private func iconBtn(_ ic: String, _ name: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             PixelIcon(ic, px: 2, color: on ? QC.amber : NcC.icon)
-                .frame(width: 40, height: 40).contentShape(Rectangle())
+                .frame(width: 44, height: 44).contentShape(Circle())
                 .overlay(alignment: .topTrailing) {
-                    if dot { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(9) }
+                    if dot { Rectangle().fill(QC.amber).frame(width: 5, height: 5).padding(9) }
                 }
         }
-        .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 13, style: .continuous), interactive: true)
+        .buttonStyle(NcPress()).qGlass(Circle(), interactive: true).accessibilityLabel(name)
     }
 
-    // MARK: objektivy a EV dole v hledáčku
+    // MARK: objektivy dole v hledáčku
     private var vfControls: some View {
-        let vf = m.vf, y = vf.maxY - 10 - 21
-        return ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
             if !m.lenses.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(Array(m.lenses.enumerated()), id: \.offset) { _, l in
                         Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("zoom", l.z) } label: {
                             NcLensLabel(t: l.t, on: l.on, rot: m.rot)
-                                .frame(width: m.bw, height: 34)
-                                .background(Capsule().fill(l.on ? QC.amber.opacity(0.18) : .clear))
+                                .frame(width: m.bw, height: 38)
+                                .background(Capsule().fill(l.on ? QC.amber : .clear))
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -445,111 +458,49 @@ struct NcView: View {
                 .padding(3).qGlass(Capsule())
                 .ncHot("lens", m)
                 .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
-                .position(x: m.zr.width > 0 ? m.zr.midX : vf.midX, y: m.zr.height > 0 ? m.zr.midY : y)
-            }
-            if let ev = m.ev {
-                let w: CGFloat = m.er.width > 0 ? m.er.width : (m.evCmp ? 54 : 82)
-                Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("ev") } label: {
-                    Text(ev).font(QFont.pixel(11)).tracking(0.6).lineLimit(1).fixedSize().foregroundStyle(m.evOn ? QC.amber : QC.fg.opacity(0.9))
-                        .frame(width: w, height: 42).contentShape(Capsule())
-                }
-                .buttonStyle(NcPress()).qGlass(Capsule(), interactive: true)
-                .ncHot("ev", m)
-                .opacity(m.lensHide ? 0 : 1).allowsHitTesting(!m.lensHide)
-                .position(x: m.er.width > 0 ? m.er.midX : vf.maxX - 10 - w / 2, y: m.er.height > 0 ? m.er.midY : y)
+                .position(x: m.zr.width > 0 ? m.zr.midX : m.vf.midX, y: m.zr.height > 0 ? m.zr.midY : m.vf.maxY - 34)
             }
         }
         .animation(.easeOut(duration: 0.18), value: m.lensHide)
     }
 
-    // MARK: spodní řada: film · spoušť · galerie
+    // MARK: spodní řada: kazeta s kódem filmu · spoušť · galerie
     private var bottom: some View {
-        HStack {
-            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: {
-                NcCass(colors: m.filmC, w: 34, h: 24).rotationEffect(.degrees(m.rot))
-                    .frame(width: 60, height: 60).contentShape(Rectangle())
-            }
-            .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-            Spacer(minLength: 0)
-            Button { m.shoot() } label: { NcShutter(s: m.shut).frame(width: 80, height: 80).contentShape(Circle()) }
-                .buttonStyle(NcPress(k: 0.93))
-            Spacer(minLength: 0)
-            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("gal") } label: {
-                ZStack {
-                    NcC.panel2
-                    if let t = m.thumb { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill).rotationEffect(.degrees(m.rot)) }
+        ZStack {
+            Button { m.shoot() } label: { NcShutter(s: m.shut).frame(width: 80, height: 80).scaleEffect(1.1).frame(width: 88, height: 88).contentShape(Circle()) }
+                .buttonStyle(NcPress(k: 0.94)).accessibilityLabel("Spoušť")
+            HStack {
+                Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: {
+                    VStack(spacing: 2) {
+                        QCass(colors: m.filmC, code: m.film, size: 64).rotationEffect(.degrees(m.rot))
+                        HStack(spacing: 4) {
+                            Text(m.film).foregroundStyle(QC.fg)
+                            if !m.push.isEmpty { Text(m.push).foregroundStyle(QC.amber) }
+                        }
+                        .font(QFont.pixel(13)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(width: 100, height: 88).contentShape(Rectangle())
                 }
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(hex: "#3b3631"), lineWidth: 2))
-                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .background(GeometryReader { g in Color.clear.onAppear { m.galRect = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { _, v in m.galRect = v } })
+                .buttonStyle(NcPress()).accessibilityLabel("Film \(m.film)")
+                Spacer(minLength: 0)
+                Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("gal") } label: {
+                    ZStack {
+                        NcC.panel2
+                        if let t = m.thumb { Image(uiImage: t).resizable().aspectRatio(contentMode: .fill).rotationEffect(.degrees(m.rot)) }
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color(hex: "#3f3a34"), lineWidth: 2))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(GeometryReader { g in Color.clear.onAppear { m.galRect = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { _, v in m.galRect = v } })
+                }
+                .buttonStyle(NcPress()).frame(width: 100).accessibilityLabel("Galerie")
             }
-            .buttonStyle(NcPress())
+            .padding(.horizontal, 6)
         }
-        .padding(.horizontal, 12)
     }
-
-    // MARK: Pomůcky
     /// telefon na šířku: kolik je natočený (−90 / 90), jinak 0
     private var land: Bool { let r = Int(m.rot.rounded()) % 180; return abs(r) == 90 }
-    // na šířku zůstává panel na výšku (otočený byl nepraktický), otáčí se jen ikony
-    private var popView: some View {
-        popPanel(maxH: max(200, UIScreen.main.bounds.height - m.top.maxY - 2 - 40)).frame(width: 252)
-            .padding(.top, m.top.maxY + 2).padding(.trailing, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-    }
-    private func popPanel(maxH: CGFloat) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(m.pop.enumerated()), id: \.offset) { _, it in popItem(it) }
-            }
-            .padding(8)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: maxH).fixedSize(horizontal: false, vertical: true)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(NcC.panel.opacity(0.82)))
-        .qGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 25, y: 20)
-    }
-    @ViewBuilder private func popItem(_ it: NcPopItem) -> some View {
-        switch it.t {
-        case "h":
-            Text(it.s).font(QFont.pixel(10)).tracking(1.4).foregroundStyle(QC.mute).padding(.horizontal, 8).padding(.vertical, 6)
-        case "i":
-            Text(it.s).font(QFont.mono(10, .semibold)).foregroundStyle(QC.amber).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 9).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(QC.amber.opacity(0.08))).padding(.top, 2).padding(.bottom, 6)
-        case "s":
-            HStack(spacing: 4) {
-                ForEach(Array(it.seg.enumerated()), id: \.offset) { _, b in
-                    Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", b.q) } label: {
-                        Text(b.s).font(QFont.pixel(it.seg.count > 3 || b.s.count > 6 ? 9 : 11)).lineLimit(1).minimumScaleFactor(0.7)
-                            .foregroundStyle(b.on ? NcC.ink : QC.mute)
-                            .frame(maxWidth: .infinity).frame(height: 32)
-                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(b.on ? NcC.lcd : .clear))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(4).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NcC.panel2))
-            .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 6)
-        default:
-            let col = it.on ? (it.on2 ? NcC.teal : QC.amber) : NcC.icon
-            Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", it.id) } label: {
-                HStack(spacing: 10) {
-                    PixelIcon(rows: NcC.bigRows(it.ic), px: 2, color: col).shadow(color: it.on ? col.opacity(0.6) : .clear, radius: 4)
-                    Text(it.l).font(QFont.text(14)).foregroundStyle(QC.fg).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(it.v).font(QFont.pixel(11)).tracking(0.6).foregroundStyle(it.on ? col : QC.mute).lineLimit(1)
-                }
-                .padding(.horizontal, 8).frame(height: 46).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).opacity(it.dis ? 0.45 : 1)
-        }
-    }
 
     // MARK: toast
     @ViewBuilder private var toastView: some View {
@@ -573,22 +524,9 @@ struct NcView: View {
             .id(t.id)
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: land ? .center : .bottom)
-            .padding(.bottom, land ? 0 : 120)
+            .padding(.bottom, land ? 0 : m.vf.height > 0 ? H - m.vf.maxY + 68 : 120)
             .frame(height: H)
         }
-    }
-}
-
-/// kazeta filmu: tři barvy filmu ve skleněném rámečku
-struct NcCass: View {
-    let colors: [Color]
-    var w: CGFloat, h: CGFloat
-    var body: some View {
-        let cs = colors.isEmpty ? [QC.dim] : Array(colors.prefix(3))
-        HStack(spacing: 0) { ForEach(0..<cs.count, id: \.self) { i in cs[i] } }
-            .frame(width: w, height: h)
-            .clipShape(RoundedRectangle(cornerRadius: h * 0.22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: h * 0.22, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
     }
 }
 
@@ -598,35 +536,25 @@ struct NcStrip: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: "#f2ad44"), Color(hex: "#e99c33")], startPoint: .top, endPoint: .bottom))
+                .fill(QC.amber)
             Canvas { ctx, size in
                 var p = Path()
                 var y: CGFloat = 1.5
                 while y < size.height { var x: CGFloat = 1.5; while x < size.width { p.addEllipse(in: CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5)); x += 3 }; y += 3 }
-                ctx.fill(p, with: .color(NcC.ink.opacity(0.13)))
+                ctx.fill(p, with: .color(NcC.ink.opacity(0.1)))
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).allowsHitTesting(false)
             RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(NcC.ink.opacity(0.18), lineWidth: 1).allowsHitTesting(false)
             if let k = m.pk, let c = m.chips.first(where: { $0.k == k }) { picker(c).transition(.opacity) } else { items.transition(.opacity) }
         }
-        .frame(height: 44)
-        .padding(.horizontal, 12).padding(.top, 10)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(height: 46)
+        .padding(.horizontal, 12)
         .foregroundStyle(NcC.ink)
     }
 
+    /// stejně široké sloupce, prostřední je na ose spouště
     private var items: some View {
-        let c = m.chips
-        return ZStack {
-            if let f = c.first { HStack { chip(f); Spacer(minLength: 0) } }
-            if c.count == 2 { HStack { Spacer(minLength: 0); chip(c[1]) } }
-            if c.count >= 3 {
-                chip(c[1])
-                HStack { Spacer(minLength: 0); chip(c[2]) }
-            }
-        }
-        .padding(.horizontal, 16)
-        .animation(.spring(response: 0.3, dampingFraction: 0.86), value: c.map { $0.kind + $0.k })
+        HStack(spacing: 0) { ForEach(Array(m.chips.enumerated()), id: \.offset) { _, c in chip(c).frame(maxWidth: .infinity) } }
     }
 
     @ViewBuilder private func chip(_ c: NcChip) -> some View {
@@ -639,19 +567,19 @@ struct NcStrip: View {
                     .overlay(Rectangle().fill(NcC.ink.opacity(0.6)).frame(height: 2).rotationEffect(.degrees(-14)))
             } else {
                 if !c.ic.isEmpty { PixelIcon(rows: NcC.smallRows(c.ic), small: true, px: 2, color: NcC.ink) }
-                if !c.t.isEmpty { Text(c.t).font(QFont.pixel(16)).lineLimit(1).fixedSize() }
+                if !c.t.isEmpty { Text(c.t).font(QFont.pixel(17)).lineLimit(1).fixedSize() }
                 if !c.k2.isEmpty { Text(c.k2).font(QFont.pixel(16)).opacity(0.6).fixedSize() }
             }
         }
         .opacity(c.wait ? 0.55 : 1)
-        .frame(height: 44).padding(.horizontal, 8).contentShape(Rectangle())
+        .frame(maxWidth: .infinity).frame(height: 46).contentShape(Rectangle())
         switch c.kind {
         case "film":
             Button { UISelectionFeedbackGenerator().selectionChanged(); m.call("film") } label: { body }.buttonStyle(NcPress(k: 0.94))
         case "cadj":
             Button { UISelectionFeedbackGenerator().selectionChanged(); m.openSheet("cadj") } label: { body }.buttonStyle(NcPress(k: 0.94))
         case "pk":
-            body.gesture(stepGesture(c))
+            body.gesture(stepGesture(c)).accessibilityAddTraits(.isButton)
         default:
             body
         }
@@ -725,29 +653,22 @@ private struct NcBlink: View {
 /// režimy DOUBLE · HALF · FOTO · KLIP · DLOUHÁ: vybraný uprostřed, ťuknutí nebo tah do strany
 struct NcModes: View {
     @ObservedObject var m: NcModel
-    @State private var widths: [String: CGFloat] = [:]
+    private let w: CGFloat = 78
     var body: some View {
         GeometryReader { g in
             let L = m.modes, i = L.firstIndex(of: m.mode) ?? 0
-            let before = L.prefix(i).reduce(CGFloat(0)) { $0 + (widths[$1] ?? 50) + 22 }
-            let off = g.size.width / 2 - before - (widths[m.mode] ?? 50) / 2
-            HStack(spacing: 22) {
+            HStack(spacing: 0) {
                 ForEach(L, id: \.self) { md in
                     let on = md == m.mode
                     Button { if !on { m.act("mode", md) } } label: {
-                        Text(md).font(QFont.pixel(12)).tracking(1.7)
-                            .foregroundStyle(on ? QC.amber : QC.dim).shadow(color: on ? QC.amber.opacity(0.5) : .clear, radius: 5)
-                            .fixedSize()
-                            .frame(height: g.size.height)
-                            .overlay(alignment: .bottom) { if on { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(.bottom, 6) } }
-                            .background(GeometryReader { q in Color.clear.onAppear { widths[md] = q.size.width }.onChange(of: q.size.width) { _, w in widths[md] = w } })
-                            .contentShape(Rectangle())
+                        Text(md).font(QFont.pixel(12)).tracking(0.8).foregroundStyle(on ? QC.amber : QC.mute).fixedSize()
+                            .frame(width: w, height: g.size.height).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             .fixedSize()
-            .offset(x: off)
+            .offset(x: g.size.width / 2 - w * (CGFloat(i) + 0.5))
             .animation(.spring(response: 0.3, dampingFraction: 0.85), value: m.mode)
             .frame(width: g.size.width, height: g.size.height, alignment: .leading)
             .contentShape(Rectangle())
@@ -758,7 +679,6 @@ struct NcModes: View {
             })
         }
         .clipped()
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18), .init(color: .black, location: 0.82), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
     }
 }
 
@@ -780,17 +700,17 @@ struct NcShutter: View {
         return out
     }()
     var body: some View {
-        let n = 48, lit = Int((s.lit * Double(n)).rounded())
+        let n = 60, lit = Int((s.lit * Double(n)).rounded())
         ZStack {
             Canvas { ctx, size in
                 let c = CGPoint(x: size.width / 2, y: size.height / 2), k = size.width / 80
                 for i in 0..<n {
-                    let an = Double(i) / Double(n) * .pi * 2 - .pi / 2, bigT = i % 6 == 0
+                    let an = Double(i) / Double(n) * .pi * 2 - .pi / 2, bigT = i % 5 == 0
                     let r0 = (bigT ? 33.5 : 35) * k, r1 = 38.5 * k
                     var p = Path()
                     p.move(to: CGPoint(x: c.x + CGFloat(cos(an)) * r0, y: c.y + CGFloat(sin(an)) * r0))
                     p.addLine(to: CGPoint(x: c.x + CGFloat(cos(an)) * r1, y: c.y + CGFloat(sin(an)) * r1))
-                    let col: Color = i < lit ? (s.rec ? NcC.red : QC.amber) : Color(hex: "#f3eee6").opacity(0.55)
+                    let col: Color = i < lit ? (s.rec ? NcC.red : QC.amber) : QC.mute
                     ctx.stroke(p, with: .color(col), lineWidth: (bigT ? 2 : 1.4) * k)
                 }
                 ctx.fill(Path(CGRect(x: c.x - 1.5 * k, y: 0, width: 3 * k, height: 3 * k)), with: .color(QC.amber))
@@ -823,31 +743,33 @@ struct NcShutter: View {
 
 // MARK: - okna: výběr filmu a menu (nativní náhrada webových #filmSheet / #menuSheet)
 
-/// přepínač po tlačítkách (jako .seg na webu)
+/// přepínač po tlačítkách; px = kódy a čísla pixelovým písmem, jinak slova v Geistu
 private struct NcSeg: View {
     let items: [NcOpt]
-    var h: CGFloat = 32
+    var h: CGFloat = 38
+    var px = true
     let tap: (Int) -> Void
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, b in
                 Button { UISelectionFeedbackGenerator().selectionChanged(); tap(i) } label: {
-                    Text(b.t).font(QFont.pixel(items.count > 4 || b.t.count > 6 ? 9 : 11)).lineLimit(1).minimumScaleFactor(0.6)
-                        .foregroundStyle(b.on ? NcC.ink : QC.mute)
+                    Text(b.t).font(px ? QFont.pixel(items.count > 4 || b.t.count > 6 ? 11 : 13) : QFont.text(14, b.on ? .medium : .regular)).lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(b.on ? NcC.ink : NcC.icon)
                         .frame(maxWidth: .infinity).frame(height: h)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(b.on ? NcC.lcd : .clear))
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(b.on ? QC.amber : .clear))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).accessibilityAddTraits(b.on ? .isSelected : [])
             }
         }
-        .padding(4).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NcC.panel2))
+        .padding(3).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NcC.panel2))
     }
 }
 
 /// spodní skleněný panel s úchytem; stažení dolů = zavřít
 private struct NcPanel<Content: View>: View {
     @ObservedObject var m: NcModel
+    var onClose: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @State private var drag: CGFloat = 0
     var body: some View {
@@ -860,7 +782,7 @@ private struct NcPanel<Content: View>: View {
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { v in drag = max(0, v.translation.height) }
                 .onEnded { v in
-                    if v.translation.height > 90 || v.predictedEndTranslation.height > 260 { m.closeSheet(); drag = 0 }
+                    if v.translation.height > 90 || v.predictedEndTranslation.height > 260 { if let onClose { onClose() } else { m.closeSheet() }; drag = 0 }
                     else { withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { drag = 0 } }
                 })
             content()
@@ -868,9 +790,9 @@ private struct NcPanel<Content: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, bottom + 14 + 30)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 30, style: .continuous).fill(NcC.panel.opacity(0.86)))
-        .qGlass(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(NcC.panel.opacity(0.86)))
+        .qGlass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(QC.line, lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 30, y: -6)
         .offset(y: 30 + drag)
     }
@@ -879,87 +801,120 @@ private struct NcPanel<Content: View>: View {
 struct NcFilmPanel: View {
     @ObservedObject var m: NcModel
     @State private var sel: String?
+    @State private var grp = 0
+    @State private var last: [Int: String] = [:]     // naposledy vybraný film ve skupině
     @State private var tune = false
     @State private var userAt = Date.distantPast
     @State private var live: [String: Double] = [:]
     @AppStorage("nc.tuneK") private var tk = "str"
-    private let iw: CGFloat = 66
+    private let iw: CGFloat = 78
+    private func group(_ c: String, _ fs: NcFilmSheet) -> Int { FilmGroup.of(c, own: fs.films.first { $0.c == c }?.own ?? false) }
     var body: some View {
         let fs = m.fs
+        let list = fs.films.filter { FilmGroup.of($0.c, own: $0.own) == grp }
         NcPanel(m: m) {
             VStack(spacing: 12) {
-                header(fs)
-                if tune { tunePanel(fs).transition(.opacity) }
+                if tune { header(fs); tunePanel(fs).transition(.opacity) }
                 else {
-                    carousel(fs)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(fs.desc).font(QFont.text(13.5)).foregroundStyle(QC.fg.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
-                        Text("Číslo v kódu je citlivost ISO: vyšší = víc grainu a lepší do tmy.").font(QFont.text(11.5)).foregroundStyle(QC.mute)
-                            .fixedSize(horizontal: false, vertical: true)
+                    NcSeg(items: FilmGroup.names.enumerated().map { NcOpt(v: "\($0.offset)", t: $0.element, on: $0.offset == grp) }, px: false) { pick(group: $0, fs) }
+                    if !list.isEmpty {
+                        carousel(list).id(grp)
+                        header(fs)
+                        SwatchBar(code: fs.code)
+                    } else {
+                        Text("Tady budou tvoje filmy.").font(QFont.text(15)).foregroundStyle(QC.mute).frame(height: 96)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                    .transition(.opacity)
-                    if !fs.fmt.isEmpty { NcSeg(items: fs.fmt) { i in m.call("fmt", fs.fmt[i].v) } }
-                    HStack(spacing: 10) {
-                        Text("PUSH / PULL").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(QC.mute).fixedSize()
-                        NcSeg(items: fs.pp) { i in m.call("pp", Int(fs.pp[i].v) ?? 0) }
-                        Text(fs.iso).font(QFont.pixel(10)).foregroundStyle(QC.amber).lineLimit(1).fixedSize().frame(width: 66, alignment: .trailing)
+                    if grp == 3 {
+                        HStack(spacing: 8) {
+                            wordBtn("Film z fotky", main: list.isEmpty) { m.call("newFilm") }
+                            wordBtn("Recepty") { m.call("menuK", "recipes"); m.closeSheet() }
+                            wordBtn("Moje filmy") { m.call("menuK", "films"); m.closeSheet() }
+                        }
+                    }
+                    if !list.isEmpty {
+                        HStack(spacing: 14) {
+                            Text("Push / pull").font(QFont.text(15)).foregroundStyle(QC.fg).fixedSize()
+                            NcSeg(items: fs.pp) { i in m.call("pp", Int(fs.pp[i].v) ?? 0) }
+                        }
                     }
                 }
             }
+            .padding(.horizontal, 4)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: tune)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: grp)
         }
+        .onAppear { sel = fs.code; grp = group(fs.code, fs) }
+        .onChange(of: sel) { _, v in
+            guard let v, v != m.fs.code else { return }
+            userAt = Date()
+            UISelectionFeedbackGenerator().selectionChanged()
+            last[grp] = v
+            m.act("setFilm", v)
+        }
+        .onChange(of: fs.code) { _, c in
+            // film změněný jinde (boční tlačítko, nový film); během vlastního posouvání ignorovat
+            if sel != c, Date().timeIntervalSince(userAt) > 0.9 { grp = group(c, m.fs); withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { sel = c } }
+            live = [:]
+        }
+    }
+    /// jiná skupina: vybere se film z ní naposledy použitý, jinak první
+    private func pick(group g: Int, _ fs: NcFilmSheet) {
+        guard g != grp else { return }
+        let list = fs.films.filter { FilmGroup.of($0.c, own: $0.own) == g }.map { $0.c }
+        last[grp] = fs.code
+        grp = g
+        guard let t = list.contains(fs.code) ? fs.code : last[g].flatMap({ list.contains($0) ? $0 : nil }) ?? list.first else { return }
+        userAt = Date(); sel = t
+    }
+    private func wordBtn(_ t: String, main: Bool = false, _ act: @escaping () -> Void) -> some View {
+        Button { UISelectionFeedbackGenerator().selectionChanged(); act() } label: {
+            Text(t).font(QFont.text(14, .medium)).foregroundStyle(main ? NcC.ink : QC.fg).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity).frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(main ? QC.amber : NcC.panel2)).contentShape(Rectangle())
+        }
+        .buttonStyle(NcPress(k: 0.96))
     }
 
     private func header(_ fs: NcFilmSheet) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(fs.code).font(QFont.pixel(20)).foregroundStyle(QC.fg).lineLimit(1)
-                Spacer(minLength: 4)
-                roundBtn(fs.fav ? "heart" : "heartO", on: fs.fav) { m.call("fav") }
-                roundBtn("sliders", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
-                if m.native != nil { roundBtn("plus") { m.call("newFilm") } }
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fs.code).font(QFont.pixel(24)).foregroundStyle(QC.fg).lineLimit(1).minimumScaleFactor(0.6)
+                Text(fs.sub).font(QFont.text(14)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.75)
             }
-            Text(fs.sub).font(QFont.text(12)).foregroundStyle(QC.mute).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            roundBtn(fs.fav ? "heart" : "heartO", "Oblíbený", on: fs.fav) { m.call("fav") }
+            roundBtn("sliders", "Nastavení filmu", on: tune, dot: fs.set) { tune.toggle(); live = [:] }
         }
-        .padding(.horizontal, 4)
     }
-    private func roundBtn(_ ic: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
+    private func roundBtn(_ ic: String, _ name: String, on: Bool = false, dot: Bool = false, _ act: @escaping () -> Void) -> some View {
         Button { UISelectionFeedbackGenerator().selectionChanged(); act() } label: {
             PixelIcon(ic, px: 2, color: on ? QC.amber : NcC.icon)
-                .shadow(color: on ? QC.amber.opacity(0.6) : .clear, radius: 4)
-                .frame(width: 40, height: 40).contentShape(Rectangle())
-                .overlay(alignment: .topTrailing) {
-                    if dot { Rectangle().fill(QC.amber).frame(width: 4, height: 4).shadow(color: QC.amber, radius: 3).padding(8) }
-                }
+                .frame(width: 44, height: 44).contentShape(Circle())
+                .overlay(alignment: .topTrailing) { if dot { Rectangle().fill(QC.amber).frame(width: 5, height: 5).padding(9) } }
         }
-        .buttonStyle(NcPress()).qGlass(RoundedRectangle(cornerRadius: 13, style: .continuous), interactive: true)
+        .buttonStyle(NcPress()).background(Circle().fill(NcC.panel2)).accessibilityLabel(name)
     }
 
-    private func carousel(_ fs: NcFilmSheet) -> some View {
+    private func carousel(_ films: [NcFilmItem]) -> some View {
         let W = UIScreen.main.bounds.width - 32
-        let cur = sel ?? fs.code
+        let cur = sel ?? m.fs.code
         return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 4) {
-                ForEach(fs.films, id: \.c) { f in
+            LazyHStack(spacing: 0) {
+                ForEach(films, id: \.c) { f in
                     let on = f.c == cur
-                    VStack(spacing: 7) {
-                        NcCass(colors: f.fc.map { Color(hex: $0) }, w: 42, h: 30)
-                            .overlay(alignment: .topTrailing) {
-                                if f.v2 {
-                                    Text("V2").font(QFont.pixel(7)).foregroundStyle(NcC.ink).padding(.horizontal, 2)
-                                        .background(Rectangle().fill(QC.amber)).offset(x: 5, y: -5)
-                                }
-                            }
+                    ZStack(alignment: .bottom) {
+                        // kreslená rovnou ve velikosti vybrané, ostatní zmenšené (ostré při zvětšení)
+                        QCass(colors: f.fc.map { Color(hex: $0) }, code: f.c, v2: f.v2, size: 96)
+                            .scaleEffect(on ? 1 : 0.58).offset(x: 5, y: on ? 0 : -8)
+                            .frame(width: iw, height: 104)
                         HStack(spacing: 3) {
                             if f.fav { PixelIcon("heart", px: 1, color: QC.amber) }
-                            Text(f.c).font(QFont.pixel(10)).foregroundStyle(on ? QC.amber : QC.mute).lineLimit(1).fixedSize()
+                            Text(f.c).font(QFont.pixel(11)).foregroundStyle(QC.mute).lineLimit(1).fixedSize()
                         }
+                        .opacity(on ? 0 : 1)
                     }
-                    .frame(width: iw, height: 84)
-                    .scaleEffect(on ? 1.16 : 0.9)
-                    .opacity(on ? 1 : 0.55)
+                    .frame(width: iw, height: 104)
+                    .opacity(on ? 1 : 0.7).zIndex(on ? 1 : 0)
                     .animation(.spring(response: 0.28, dampingFraction: 0.8), value: on)
                     .contentShape(Rectangle())
                     .onTapGesture {
@@ -972,23 +927,15 @@ struct NcFilmPanel: View {
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, max(0, (W - iw) / 2), for: .scrollContent)
+        .contentMargins(.horizontal, max(0, (W - 8 - iw) / 2), for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $sel, anchor: .center)
-        .frame(height: 96)
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
-                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-        .onAppear { sel = fs.code }
-        .onChange(of: sel) { _, v in
-            guard let v, v != m.fs.code else { return }
-            userAt = Date()
-            UISelectionFeedbackGenerator().selectionChanged()
-            m.act("setFilm", v)
-        }
-        .onChange(of: fs.code) { _, c in
-            // film změněný jinde (boční tlačítko); během vlastního posouvání starší stav z webu ignorovat
-            if sel != c, Date().timeIntervalSince(userAt) > 0.9 { withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { sel = c } }
-            live = [:]
+        .frame(height: 104)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1),
+                                     .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        .onAppear {
+            let t = films.contains { $0.c == cur } ? cur : films.first?.c
+            sel = nil; DispatchQueue.main.async { sel = t }   // nový seznam: posunout na vybraný
         }
     }
 
@@ -1014,7 +961,7 @@ struct NcFilmPanel: View {
                             chip(r.l, val: nil, on: k == r.k, changed: abs(v - r.d) > 0.5) { tk = r.k }.id(r.k)
                         }
                         Button { UISelectionFeedbackGenerator().selectionChanged(); live = [:]; m.call("tuneDef") } label: {
-                            Text("VÝCHOZÍ").font(QFont.pixel(9)).tracking(0.8).foregroundStyle(fs.set ? QC.fg : QC.dim)
+                            Text("Výchozí").font(QFont.text(13, .medium)).foregroundStyle(fs.set ? QC.fg : QC.dim)
                                 .padding(.horizontal, 12).frame(height: 32).contentShape(Capsule())
                         }
                         .buttonStyle(NcPress()).disabled(!fs.set)
@@ -1028,7 +975,7 @@ struct NcFilmPanel: View {
                 NcSeg(items: sg.b, h: 34) { i in m.call("tuneSeg", sg.k, sg.b[i].v) }.frame(height: 82)
             } else if let r = fs.rows.first(where: { $0.k == k }) {
                 let p = DemoParam(id: r.n ? "nexp" : "nc." + r.k, label: r.l, icon: "", min: r.a / 100, max: r.b / 100, step: 0.01, def: r.d / 100)
-                QRuler(value: (live[r.k] ?? r.v) / 100, p: p, def: r.d / 100, label: r.l.uppercased(),
+                QRuler(value: (live[r.k] ?? r.v) / 100, p: p, def: r.d / 100, label: r.l,
                        set: { v in
                            let iv = Double(Int((v * 100).rounded()))
                            if live[r.k] != iv { live[r.k] = iv; m.call("tune", r.k, Int(iv)) }
@@ -1051,6 +998,99 @@ struct NcFilmPanel: View {
         .buttonStyle(NcPress())
         .background(Capsule().fill(on ? QC.amber.opacity(0.14) : Color.white.opacity(0.05)))
         .overlay(Capsule().strokeBorder(on ? QC.amber.opacity(0.55) : Color.clear, lineWidth: 1))
+    }
+}
+
+/// Pomůcky: dlaždice u palce (zapnuté žlutě), kvalita, přepínače senzoru a DNG, v KLIPu zvuk a rozlišení, nejbližší zlatá hodina.
+/// Obsah i podmínky dává CamPop (m.pop), panel ho jen jinak rozkládá; světlo, samospoušť a kamera jsou v horní liště.
+struct NcToolsPanel: View {
+    @ObservedObject var m: NcModel
+    private func it(_ id: String) -> NcPopItem? { m.pop.first { $0.t == "r" && $0.id == id } }
+    private func seg(_ p: String) -> NcPopItem? { m.pop.first { $0.t == "s" && ($0.seg.first?.q.hasPrefix(p) ?? false) } }
+    private func tap(_ id: String) { UISelectionFeedbackGenerator().selectionChanged(); m.call("click", id) }
+    var body: some View {
+        NcPanel(m: m, onClose: { m.closePop() }) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    tile("#tGrid", "Mřížka", "grid"); tile("#tMeter", "Zebra", "meter"); tile("#tSpot", "Měření bodu", "spot"); tile("#tMist", "Mist filtr", "mist")
+                }
+                if let q = seg("#popQ") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        head("Kvalita fotky")
+                        NcSeg(items: q.seg.map { NcOpt(v: $0.q, t: $0.s.replacingOccurrences(of: "PRORAW", with: "ProRAW"), on: $0.on) }, px: false) { i in m.call("click", q.seg[i].q) }
+                    }
+                }
+                if let f = seg("#popFmt"), ["DLOUHÁ", "DOUBLE"].contains(m.mode) {   // ve FOTO je formát na displeji
+                    VStack(alignment: .leading, spacing: 8) {
+                        head("Formát")
+                        NcSeg(items: f.seg.map { NcOpt(v: $0.q, t: $0.s, on: $0.on) }) { i in m.call("click", f.seg[i].q) }
+                    }
+                }
+                VStack(spacing: 0) {
+                    sw("#tMic", "Zvuk klipu", nil)
+                    sw("#t4k", "Plné rozlišení klipu", "4K místo 1080p, u celého senzoru 1440p")
+                    sw("#tOgF", "Celý senzor pro fotky", "Větší záběr, měkčí hledáček")
+                    sw("#tOg", "Celý senzor pro klipy", "4:3 místo 16:9")
+                    sw("#tKeepDng", "Ukládat i DNG", nil)
+                }
+                if let i = m.pop.first(where: { $0.t == "i" }) {
+                    Text(i.s).font(QFont.mono(12)).foregroundStyle(QC.mute).fixedSize(horizontal: false, vertical: true)
+                }
+                if let g = Self.nextGold() {
+                    Button { tap("#pSun") } label: {
+                        HStack(spacing: 12) {
+                            PixelIcon("sun", px: 2, color: QC.amber)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Zlatá hodina").font(QFont.text(15)).foregroundStyle(QC.fg)
+                                Text(g).font(QFont.text(12)).foregroundStyle(QC.mute)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).frame(height: 54)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(NcC.panel2)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(NcPress(k: 0.97))
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+    private func head(_ t: String) -> some View { Text(t).font(QFont.text(14)).foregroundStyle(QC.mute) }
+    @ViewBuilder private func tile(_ id: String, _ l: String, _ ic: String) -> some View {
+        let r = it(id), on = r?.on ?? false
+        Button { tap(id) } label: {
+            VStack(spacing: 6) {
+                PixelIcon(rows: NcC.bigRows(ic), px: 2, color: on ? NcC.ink : NcC.icon)
+                VStack(spacing: 1) {
+                    Text(l).font(QFont.text(12, on ? .medium : .regular))
+                    // stav u voleb s víc možnostmi (zebra, filtr); místo je vždycky, ať se nic neposune
+                    Text(on && r?.v != "ZAP" ? (r?.v ?? "") : " ").font(QFont.text(12, .semibold))
+                }
+                .foregroundStyle(on ? NcC.ink : NcC.icon).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 4).padding(.top, 6)
+            .frame(maxWidth: .infinity).frame(height: 84)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(on ? QC.amber : NcC.panel2)).contentShape(Rectangle())
+        }
+        .buttonStyle(NcPress(k: 0.95)).accessibilityLabel(l).accessibilityValue(r?.v ?? "")
+    }
+    @ViewBuilder private func sw(_ id: String, _ l: String, _ sub: String?) -> some View {
+        if let r = it(id) {
+            Toggle(isOn: Binding(get: { r.on }, set: { _ in tap(id) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(l).font(QFont.text(15)).foregroundStyle(QC.fg)
+                    if let t = r.dis ? "Tenhle objektiv to neumí" : sub { Text(t).font(QFont.text(12)).foregroundStyle(QC.mute) }
+                }
+            }
+            .tint(QC.amber).disabled(r.dis).opacity(r.dis ? 0.6 : 1).frame(minHeight: 48)
+        }
+    }
+    /// nejbližší zlatá hodina, která ještě neskončila
+    static func nextGold() -> String? {
+        let p = SunCalc.pos(), now = Date(), n = now.timeIntervalSince1970 * 1000, D = SunCalc.day(now, p)
+        for r in [D.goldAm, D.goldPm] { if r.count > 1, r[0] != nil, let b = r[1], b > n { return "dnes " + SunCalc.range(r) } }
+        let T = SunCalc.day(now.addingTimeInterval(86400), p)
+        return T.goldAm.count > 1 && T.goldAm[0] != nil && T.goldAm[1] != nil ? "zítra " + SunCalc.range(T.goldAm) : nil
     }
 }
 
@@ -1094,7 +1134,7 @@ struct NcClipAdjPanel: View {
                     Text("Úpravy klipu").font(QFont.text(17, .semibold)).foregroundStyle(QC.fg)
                     Spacer()
                     Button { UIImpactFeedbackGenerator(style: .light).impactOccurred(); m.cadj = [:]; m.call("cadj", [String: Double]()) } label: {
-                        Text("VÝCHOZÍ").font(QFont.pixel(10)).foregroundStyle(m.cadj.isEmpty ? QC.dim : QC.amber)
+                        Text("Výchozí").font(QFont.text(13, .medium)).foregroundStyle(m.cadj.isEmpty ? QC.dim : QC.amber)
                             .padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain).disabled(m.cadj.isEmpty)
@@ -1320,7 +1360,7 @@ struct NcLensLabel: View {
     let rot: Double
     var body: some View {
         Text(t).font(QFont.pixel(12)).lineLimit(1).fixedSize().minimumScaleFactor(0.6)
-            .foregroundStyle(on ? QC.amber : Color(hex: "#cfc7bc"))
+            .foregroundStyle(on ? NcC.ink : QC.fg)
             .rotationEffect(.degrees(rot))
             .animation(.spring(response: 0.6, dampingFraction: 0.62), value: rot)
     }

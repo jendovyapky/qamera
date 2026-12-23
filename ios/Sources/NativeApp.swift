@@ -56,7 +56,7 @@ final class NativeApp {
     static let slowMs: [Int: Double] = [1: 250, 2: 500, 3: 1000, 4: 2000, 5: 4000, 6: 8000, 7: 15000]
     static let slowNames = ["STOPY", "POHYB", "HEDVÁBÍ"]
 
-    struct Lay { var top = CGRect.zero, strip = CGRect.zero, modes = CGRect.zero, bot = CGRect.zero, vf = CGRect.zero, zr = CGRect.zero, er = CGRect.zero, cmp = false }
+    struct Lay { var top = CGRect.zero, strip = CGRect.zero, modes = CGRect.zero, bot = CGRect.zero, vf = CGRect.zero, zr = CGRect.zero }
     static let isoStops = ["100", "200", "400", "800", "1600", "3200"]
 
     init(ctl: AppController, nc: NcModel, mvf: MetalViewfinder, touch: NativeTouch) {
@@ -71,7 +71,7 @@ final class NativeApp {
         nc.native = { [weak self] op, a, b in self?.op(op, a, b) }
         nc.modeFilter = nil
         ghost.isUserInteractionEnabled = false; ghost.contentMode = .scaleAspectFill; ghost.clipsToBounds = true
-        ghost.layer.cornerRadius = 22; ghost.alpha = 0; ghost.isHidden = true
+        ghost.layer.cornerRadius = 20; ghost.alpha = 0; ghost.isHidden = true
         ctl.view.insertSubview(ghost, aboveSubview: mvf)
         nc.menu = [NcMenuItem(k: "gallery", ic: "gallery", l: "Galerie"), NcMenuItem(k: "films", ic: "film", l: "Moje filmy"), NcMenuItem(k: "scan", ic: "ref", l: "Film scan"), NcMenuItem(k: "recipes", ic: "recipe", l: "Recepty"),
                    NcMenuItem(k: "sun", ic: "sun", l: "Světlo dnes"), NcMenuItem(k: "about", ic: "info", l: "O appce")]
@@ -242,20 +242,18 @@ final class NativeApp {
         let W = v.bounds.width, H = v.bounds.height, sT = v.safeAreaInsets.top, sB = v.safeAreaInsets.bottom
         guard W > 10 else { return }
         var l = Lay()
-        l.top = CGRect(x: 0, y: sT, width: W, height: 56)
-        l.bot = CGRect(x: 0, y: H - max(sB, 8) - 92, width: W, height: 92)
-        l.modes = CGRect(x: 0, y: l.bot.minY - 46, width: W, height: 46)
-        l.strip = CGRect(x: 0, y: l.modes.minY - 54, width: W, height: 54)
-        let y0 = l.top.maxY + 2, y1 = l.strip.minY - 2, aw = W - 24, ah = max(10, y1 - y0)
+        // odspodu: spoušť 88, režimy 36, žlutý displej 46; na vysokých telefonech je spoušť výš, ať je u palce
+        l.top = CGRect(x: 0, y: sT, width: W, height: 44)
+        l.bot = CGRect(x: 0, y: H - max(sB, 8) - (H > 840 ? 28 : 6) - 88, width: W, height: 88)
+        l.modes = CGRect(x: 0, y: l.bot.minY - 42, width: W, height: 36)
+        l.strip = CGRect(x: 0, y: l.modes.minY - 54, width: W, height: 46)
+        let y0 = l.top.maxY + 8, y1 = l.strip.minY - 8, aw = W - 24, ah = max(10, y1 - y0)
         let ar = vfAr()
         let vw = min(aw, ah * ar), vh = vw / ar
         l.vf = CGRect(x: ((W - vw) / 2).rounded(), y: (y0 + (ah - vh) / 2).rounded(), width: vw.rounded(), height: vh.rounded())
         let n = CGFloat(lenses().count)
         let zw = n * 44 + max(0, n - 1) * 2 + 6
-        l.zr = CGRect(x: l.vf.midX - zw / 2, y: l.vf.maxY - 52, width: zw, height: 42)
-        var ew: CGFloat = 82
-        if l.vf.maxX - 10 - ew < l.zr.maxX + 8 { ew = 54; l.cmp = true }
-        l.er = CGRect(x: l.vf.maxX - 10 - ew, y: l.zr.minY, width: ew, height: 42)
+        l.zr = CGRect(x: l.vf.midX - zw / 2, y: l.vf.maxY - 56, width: zw, height: 44)
         L = l
         touch.vf = l.vf
         touch.grid = st.grid
@@ -279,7 +277,7 @@ final class NativeApp {
     private func configureVf() {
         let (pw, ph) = pxSize()
         mvf.configure(["on": screen == "camera" && rt.live && rt.nlog, "x": Double(L.vf.minX), "y": Double(L.vf.minY), "w": Double(L.vf.width), "h": Double(L.vf.height),
-                       "pw": pw, "ph": ph, "r": 22, "mir": lens == "front", "zoom": st.vz, "blur": blur])
+                       "pw": pw, "ph": ph, "r": 20, "mir": lens == "front", "zoom": st.vz, "blur": blur])
     }
 
     // MARK: objektivy
@@ -340,7 +338,8 @@ final class NativeApp {
         case "editor", "editfilm", "editadj":
             openGallery()
             let ids = ((try? JSONSerialization.jsonObject(with: GalleryStore.list())) as? [[String: Any]] ?? []).compactMap { FilmParams.num($0["id"]).map { Int($0) } }.sorted()
-            if let id = ids.last { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.openEditor(id) } }
+            UserDefaults.standard.set(n == "editadj" ? 1 : 0, forKey: "demo.tab")
+            if let id = ids.first { DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.openEditor(id) } }
         case "clipview", "clipframe":
             SimShots.seedClip(); openGallery()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { if let g = self.gal { g.frameOnOpen = n == "clipframe"; g.playing = g.items.first { $0.clip != nil }?.clip } }
@@ -488,7 +487,7 @@ final class NativeApp {
         let rot = Double(o == 90 ? -90 : o == 270 ? 90 : o == 180 ? 180 : 0)
         var s: [String: Any] = ["v": screen == "camera", "vf": r4(L.vf), "top": r4(L.top), "sr": r4(L.strip), "mr": r4(L.modes), "bot": r4(L.bot),
                                 "lens": lenses().map { l -> [String: Any] in ["z": l.z, "t": l.t, "on": abs(l.z - zsel) < 0.01] }, "narrow": false, "lh": false,
-                                "zr": r4(L.zr), "er": r4(L.er), "bw": 44, "ev": (L.cmp ? "" : "EV ") + Self.fmtEv(ev), "evOn": abs(ev) > 0.01, "evCmp": L.cmp,
+                                "zr": r4(L.zr), "bw": 44, "ev": Self.fmtEv(ev), "evN": ev, "evOn": abs(ev) > 0.01, "tc": torchOn, "fr": lens == "front",
                                 "cq": ["st": st.dict, "rt": rtd, "lit": rt.busy == "exp" ? expK : 0] as [String: Any], "px": px, "rot": rot, "sh": sheet]
         if sheet == "film" { s["fq"] = ["film": st.film, "iso": st.iso, "fmt": st.fmt, "klip": mode == "KLIP"] as [String: Any] }
         nc.apply(["s": s])
@@ -510,6 +509,8 @@ final class NativeApp {
         case "sheet": sheet = (a as? String) ?? ""; push()
         case "zoom": if let z = FilmParams.num(a) { setLens(z) }
         case "ev": if abs(ev) > 0.01 { ev = 0; saveState(); brain(); push(); UIImpactFeedbackGenerator(style: .light).impactOccurred() } else { flipHint() }
+        case "step" where (a as? String) == "ev": setEv(ev + Double((b as? Int) ?? 0) / 3)
+        case "set" where (a as? String) == "ev": setEv(Double(((b as? Int) ?? 9) - 9) / 3)
         case "mode", "step", "set", "setFilm": coreChanged(nc.core)
         case "shoot": shootFallback()
         case "gal": openGallery()
@@ -693,6 +694,13 @@ final class NativeApp {
         cam.focus(x: x, y: y, lock: lock, expo: !spot)
         if spot { cam.spotPt = CGPoint(x: x, y: y); touch.spotAt(p) }
         UISelectionFeedbackGenerator().selectionChanged()
+    }
+    /// EV ze žlutého displeje (po třetinách)
+    private func setEv(_ v: Double) {
+        let e = max(-3, min(3, (v * 3).rounded() / 3))
+        guard abs(e - ev) > 0.001 else { return }
+        ev = abs(e) < 0.01 ? 0 : e
+        saveState(); brain(); push()
     }
     private func evDrag(_ dy: CGFloat, _ end: Bool) {
         if dy == 0 && !end { evT0 = ev; return }
@@ -1036,7 +1044,7 @@ final class NativeApp {
 
     private func flash() {
         guard let v = ctl?.view else { return }
-        let f = UIView(frame: L.vf); f.backgroundColor = .black; f.layer.cornerRadius = 22; f.isUserInteractionEnabled = false
+        let f = UIView(frame: L.vf); f.backgroundColor = .black; f.layer.cornerRadius = 20; f.isUserInteractionEnabled = false
         v.insertSubview(f, aboveSubview: mvf)
         UIView.animate(withDuration: 0.28, delay: 0.05, options: .curveEaseOut, animations: { f.alpha = 0 }) { _ in f.removeFromSuperview() }
     }
@@ -1464,7 +1472,7 @@ final class NativeTouch: UIView {
         box.frame = CGRect(x: 0, y: 0, width: 70, height: 70)
         box.layer.borderColor = UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1).cgColor
         box.layer.borderWidth = 1.5; box.layer.cornerRadius = 4; box.alpha = 0; box.isUserInteractionEnabled = false
-        lockL.font = UIFont(name: "Silkscreen-Regular", size: 9) ?? .systemFont(ofSize: 9, weight: .bold)
+        lockL.font = UIFont(name: "QameraPixel", size: 11) ?? .systemFont(ofSize: 9, weight: .bold)
         lockL.textColor = UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1); lockL.textAlignment = .center
         lockL.frame = CGRect(x: -40, y: -16, width: 150, height: 12)
         box.addSubview(lockL)
@@ -1483,7 +1491,7 @@ final class NativeTouch: UIView {
         addSubview(countL)
         // ukazatel při tahu: co se mění, velká hodnota a stupnice (bez okna přes hledáček – malý a jen během tahu)
         hud.layer.cornerRadius = 18; hud.clipsToBounds = true; hud.alpha = 0; hud.isUserInteractionEnabled = false
-        hudT.font = UIFont(name: "Silkscreen-Regular", size: 9) ?? .systemFont(ofSize: 9, weight: .bold)
+        hudT.font = UIFont(name: "QameraPixel", size: 11) ?? .systemFont(ofSize: 9, weight: .bold)
         hudT.textColor = UIColor.white.withAlphaComponent(0.6); hudT.textAlignment = .center
         hudV.font = UIFont(name: "Doto-Black", size: 40) ?? .systemFont(ofSize: 36, weight: .heavy)
         hudV.textColor = UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1); hudV.textAlignment = .center

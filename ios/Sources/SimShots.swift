@@ -21,7 +21,7 @@ enum SimShots {
             let bn = "\(id)-blob-sim.jpg"
             guard let sz = GalleryStore.putData(bn, jpg) else { continue }
             var P = FilmParams.db.def; P["film"] = f
-            let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "import", "tags": ["import", "moje"], "date": NSNumber(value: now - Int64(i) * 3_600_000),
+            let rec: [String: Any] = ["id": NSNumber(value: rid), "kind": "import", "tags": ["import", "moje"], "date": NSNumber(value: now - Int64(i) * 13 * 3_600_000),
                                       "P": P, "blob": ["__n": bn, "t": "image/jpeg", "n": sz], "depth": NSNull(), "hl": NSNull(), "raw": NSNull(),
                                       "clip": NSNull(), "csrc": NSNull(), "cframe": NSNull(), "dng": NSNull(), "dngx": NSNull(), "dirty": i == 0]
             if let d = try? JSONSerialization.data(withJSONObject: rec) { _ = GalleryStore.putRecord(id, data: d) }

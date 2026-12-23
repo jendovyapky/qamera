@@ -4,6 +4,13 @@ import SwiftUI
    Ke každé verzi appky, kterou Honza dostane, dopsat položky nahoru (krátce, česky, <b>…</b> = tučně). */
 enum AppNews {
     static let list: [(v: String, items: [String])] = [
+        ("0.8.104", [
+            "<b>Nový vzhled foťáku</b> – světlo, samospoušť a přední kamera jsou nahoře na jedno ťuknutí, expozice je na žlutém displeji a film je jen kazeta u spouště.",
+            "<b>Výběr filmu po skupinách</b> – Barevné, Kino, Černobílé a Moje. Osm vzorků ukáže, jak film nakreslí pleť, nebe nebo zeleň.",
+            "<b>Pomůcky u palce</b> – dlaždice místo dlouhého seznamu, zapnuté svítí žlutě.",
+            "<b>Editor</b> – fotka od kraje ke kraji, větší náhledy filmů a u úprav hodnota, když ji změníš. Ťuknutí na fotku ji otevře přes celou obrazovku.",
+            "<b>Galerie po dnech</b> – větší fotky, filmy jako kazety, pod lupou hledání podle filmu, data i barvy. Žlutý bod = upravená fotka, kterou jsi ještě neexportoval.",
+        ]),
         ("0.8.103", [
             "Fotka se zoomem má stejný jas jako hledáček.",
         ]),
